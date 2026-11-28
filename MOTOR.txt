@@ -1,0 +1,199 @@
+ISS42 MOTOR AND DRIVER — TECHNICAL REFERENCE
+==========================================
+
+1. OVERVIEW AND SOURCE NOTES
+----------------------------
+Two-phase stepper motor with an integrated driver and closed-loop
+position control.
+
+This document consolidates the supplied ISS42 information and the settings
+from an image titled "Nema 17 Closed Loop Stepper Driver Characteristics".
+The image does not identify an exact brand or model. Its settings are
+presented below as supplied; their applicability to the ISS42 is not
+independently confirmed. NEMA 17 refers to the motor mounting size.
+
+
+2. ELECTRICAL SPECIFICATIONS
+----------------------------
+Parameter                         Minimum   Typical   Maximum
+Supply voltage                    12 VDC    24 VDC    40 VDC
+Control input current             7 mA      10 mA     16 mA
+STEP pulse frequency              0 kHz     —         200 kHz
+Insulation resistance             50 MΩ     —         —
+
+Control input voltage (STEP, DIR, EN): +5 V to +24 V.
+
+
+3. TERMINALS AND MOTOR WIRING
+-----------------------------
+Upper terminal block, from left to right:
+DC+, GND, AM-, AM+, EN-, EN+, DR-, DR+, PU-, PU+
+
+Terminals    Function
+DC+          Positive power supply
+GND          Negative power supply / return
+AM+ / AM-    Alarm output
+EN+ / EN-    Enable/disable input
+DR+ / DR-    Direction input (DIR)
+PU+ / PU-    Pulse input (STEP)
+
+Motor connector, from top to bottom in the drawing:
+A+, A-, B+, B-
+
+Terminal   Phase connection   Wire color
+A+         Phase A positive   Red
+A-         Phase A negative   Probably blue; the manual says "Buld"
+B+         Phase B positive   Green
+B-         Phase B negative   Black
+
+The motor wiring is factory-configured. Do not change its sequence unless
+necessary. The settings image alone does not specify terminal electrical
+characteristics; use the exact model's wiring diagram for confirmation.
+
+
+4. CONTROL SIGNALS AND ALARM OUTPUT
+-----------------------------------
+STEP — PU+ / PU-
+- Rising-edge triggered: each low-to-high transition commands one microstep.
+- Pulse width must be greater than 2.5 µs.
+
+DIR — DR+ / DR-
+- Direction is selected by a high or low logic level.
+- Set DIR at least 50 µs before the STEP pulse.
+
+ENABLE — EN+ / EN-
+- Connecting EN+ to +5 V and holding EN- low cuts off the phase current.
+- While disabled, the motor is free to turn, has no holding torque, and
+  the driver does not respond to STEP pulses.
+- Leave EN terminals unconnected if this function is not needed.
+- EN can also clear the excessive position error alarm.
+
+ALARM — AM+ / AM-
+- Activated by overvoltage, undervoltage, phase loss, or excessive
+  position error.
+- Maximum output current: 50 mA.
+- Default state at power-up: normally open (NO).
+
+
+5. DIP SWITCH SETTINGS
+----------------------
+ON and OFF refer to the markings on the physical switches. The source
+image does not establish which physical direction corresponds to ON.
+
+SW1 — Rotation direction
+OFF: forward rotation (default according to the image).
+ON:  reverse rotation.
+
+"Forward" is not defined as clockwise or counterclockwise, and the
+viewing end of the shaft is not specified.
+
+SW2 — Closed-loop current
+Position   Current mode   Minimum (RMS)   Maximum (RMS)
+OFF        Low current    1 A             1.5 A
+ON         High current   1 A             2 A
+
+RMS means root mean square; these are not peak current values. The source
+does not explain how current varies within these ranges or specify the
+default current mode.
+
+SW3–SW6 — Command resolution
+Current project setting: 12800 pulses/revolution
+SW3 OFF, SW4 ON, SW5 OFF, SW6 ON.
+This corresponds to 64 microsteps per full step if the motor has
+200 full steps/revolution (1.8° per full step).
+
+Pulses/rev   Factor (*)   SW3   SW4   SW5   SW6
+----------   ----------   ---   ---   ---   ---
+400          2            ON    ON    ON    ON
+800          4            OFF   ON    ON    ON
+1600         8            ON    OFF   ON    ON
+3200         16           OFF   OFF   ON    ON
+6400         32           ON    ON    OFF   ON
+12800        64           OFF   ON    OFF   ON
+25600        128          ON    OFF   OFF   ON
+51200        256          OFF   OFF   OFF   ON
+1000         5            ON    ON    ON    OFF
+2000         10           OFF   ON    ON    OFF
+4000         20           ON    OFF   ON    OFF
+5000         25           OFF   OFF   ON    OFF
+8000         40           ON    ON    OFF   OFF
+10000        50           OFF   ON    OFF   OFF
+20000        100          ON    OFF   OFF   OFF
+40000        200          OFF   OFF   OFF   OFF
+
+(*) Command microsteps per full step, calculated assuming a 1.8° motor.
+The source does not confirm the motor step angle, internal driver
+resolution, or encoder resolution. Command resolution does not
+necessarily equal mechanical accuracy.
+
+No 200 pulses/revolution option or default resolution is shown.
+Each resolution can be combined with either SW1 and SW2 position:
+16 resolutions x 2 directions x 2 current modes = 64 combinations.
+
+Example: SW1 OFF, SW2 ON, SW3 OFF, SW4 OFF, SW5 ON, SW6 ON selects
+forward rotation, high-current mode, and 3200 pulses/revolution.
+
+
+6. MOTION CALCULATIONS
+----------------------
+For N command pulses per revolution:
+- Angle per pulse (degrees) = 360 / N.
+- Pulses for a given angle = angle (degrees) x N / 360.
+- Pulse frequency (Hz) = RPM x N / 60.
+- RPM = pulse frequency (Hz) x 60 / N.
+- Motor full steps/revolution = 360 / full-step angle (degrees).
+- Microstep factor = N / motor full steps per revolution.
+
+Example: at 3200 pulses/revolution with a 1.8° motor, the microstep
+factor is 16. Each pulse commands 0.1125°; a 90° move requires 800 pulses,
+and 60 RPM requires a pulse frequency of 3200 Hz.
+
+
+7. LED STATUS AND ALARM CODES
+-----------------------------
+Counts below indicate the number of green and red flashes.
+
+Green   Red   Meaning
+0       0     Driver enabled: green continuously on, red off
+1       0     Pulse received: green flashing, red off
+1       1     Normal position deviation alarm
+2       1     Pulses received while the driver was disabled
+3       1     Position deviation due to overvoltage
+4       1     Position deviation due to undervoltage
+1       2     Parameter restoration in progress
+2       2     Parameter saving in progress
+1       4     Overvoltage
+2       4     Undervoltage
+1       5     Overcurrent (reserved function)
+1       6     Phase A/B loss
+2       6     Phase A loss
+3       6     Phase B loss
+1       8     Homing timeout (reserved function)
+
+
+8. ENVIRONMENT AND INSTALLATION
+-------------------------------
+Cooling:                Natural convection; fan-assisted cooling permitted
+Operating temperature:  0 °C to 50 °C
+Operating humidity:     40% to 90% RH
+Vibration:              10–55 Hz; amplitude 0.15 mm
+Storage temperature:    -20 °C to 65 °C
+
+Do not install next to heat-generating equipment or in areas with dust
+(including conductive dust), oil mist, corrosive or combustible gases,
+excessive humidity, or strong vibration.
+
+
+9. INFORMATION REQUIRING MODEL-SPECIFIC CONFIRMATION
+---------------------------------------------------
+The settings image does not establish:
+- Exact motor and driver identification or applicability to the ISS42.
+- Motor step angle, torque, maximum speed, or inductance.
+- Encoder resolution and connections.
+- Closed-loop tuning parameters and alarm thresholds.
+- When DIP switches are read or whether changes require a restart.
+- Default current mode and resolution.
+
+Electrical specifications and signal timing in this document come from
+the supplied ISS42 text, not from the settings image. The exact model's
+manual is required to confirm these details and the alarm output type.
