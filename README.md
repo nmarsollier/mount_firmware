@@ -1,4 +1,4 @@
-# NRM-HA — Harmonic Drive Equatorial Mount
+# mount_firmware — Harmonic Drive Equatorial Mount
 
 Equatorial mount with harmonic drives for astrophotography, controlled by an
 ESP32-S3 over a USB CDC-ACM serial protocol. A desktop gateway (Go) translates
@@ -260,19 +260,16 @@ idf.py -B build/monturita -D MOUNT_PROFILE=monturita flash
 ### 3. Run the serial protocol suite
 
 ```sh
-idf.py -B build/nrm_ha -D MOUNT_PROFILE=nrm_ha build
 idf.py -B build/nrm_ha -D MOUNT_PROFILE=nrm_ha flash
 sleep 10 && make -C test test-cdc
 ```
 
 ```sh
-idf.py -B build/bft -D MOUNT_PROFILE=bft build
 idf.py -B build/bft -D MOUNT_PROFILE=bft flash
 sleep 10 && make -C test test-cdc
 ```
 
 ```sh
-idf.py -B build/monturita -D MOUNT_PROFILE=monturita build
 idf.py -B build/monturita -D MOUNT_PROFILE=monturita flash
 sleep 10 && make -C test test-cdc
 ```

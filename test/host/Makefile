@@ -1,4 +1,4 @@
-# NRM-HA — host test harness.
+# mount_firmware — host test harness.
 #
 #   make build     compile the production C (mount + motors scheduler/queue/
 #                  motion loop) into a shared library with RTOS/RMT/time mocked

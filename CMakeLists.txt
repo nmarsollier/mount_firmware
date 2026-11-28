@@ -21,4 +21,4 @@ endif()
 set(MOUNT_GEOMETRY_SRC "${MOUNT_GEOMETRY_SRC}" CACHE STRING "" FORCE)
 
 include($ENV{IDF_PATH}/tools/cmake/project.cmake)
-project(nrm_ha)
+project(mount_firmware)

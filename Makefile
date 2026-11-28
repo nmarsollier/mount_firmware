@@ -1,4 +1,4 @@
-# NRM-HA — top-level convenience Makefile.
+# mount_firmware — top-level convenience Makefile.
 #
 # Forwards the test/flash targets to test/Makefile so they can be invoked from
 # the project root without `cd test`:

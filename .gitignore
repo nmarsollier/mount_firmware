@@ -55,3 +55,18 @@ managed_components
 
 # debug information files
 *.dwo
+
+# macOS
+.DS_Store
+
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# ESP-IDF generated configuration
+sdkconfig
+sdkconfig.old
+
+# IDE CMake build directories
+cmake-build-*/

@@ -1,4 +1,4 @@
-# Reglas de Desarrollo del Proyecto NRM-HA
+# Reglas de Desarrollo del Proyecto mount_firmware
 
 Mantener este archivo en formato simple, para que pueda leerse y editarse rapidamente
 
