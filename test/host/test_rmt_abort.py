@@ -131,7 +131,7 @@ class RmtAbortTests(unittest.TestCase):
 
     # ── Test 5: a hardware fault during preemption prevents the new setpoint ──
 
-    def test_hardware_fault_during_preemption_prevents_new_setpoint(self):
+    def test_same_direction_update_does_not_drain(self):
         h = self.h
         h.lib.host_rmt_set_controlled(0, 1)
         self.assertEqual(h.lib.host_mount_move_axis_speed(0.5, 0.0), 1)
@@ -139,24 +139,16 @@ class RmtAbortTests(unittest.TestCase):
         h.wait_until(lambda: h.lib.host_rmt_pending_pulses(0) > 0, 3.0,
                      "batch committed")
 
-        h.lib.host_set_pause_drain_wait(1)
-        h.lib.host_clear_drain_wait()
-
-        # A setpoint change within the same session triggers the preemption drain.
+        # A same-direction velocity update is applied in-loop: it must not drain
+        # the committed batch, flag uncertainty, or close admission.
         self.assertEqual(h.lib.host_mount_move_axis_speed(0.8, 0.0), 1)
-        h.wait_until(lambda: h.lib.host_reached_drain_wait() == 1, 3.0,
-                     "executor entered the preemption drain")
-
-        self.assertEqual(h.lib.host_enter_hardware_fault(), 1)
-        h.lib.host_set_pause_drain_wait(0)
-        h.wait_status(STATUS_ERROR)
-        h.lib.host_wait_idle()
-
-        self.assertEqual(h.lib.host_admission_closed(), 1)
-        self.assertEqual(h.lib.host_tracking(), TRACKING_NONE)
-        # The new setpoint must not have started physically: no further emission.
-        self.assertEqual(h.lib.host_step_count(), 0,
-                         "the new setpoint must not emit after a fault")
+        time.sleep(0.1)
+        self.assertEqual(h.lib.host_position_uncertain(), 0,
+                         "a same-direction update must not flag uncertainty")
+        self.assertEqual(h.lib.host_admission_closed(), 0,
+                         "a same-direction update must not close admission")
+        self.assertEqual(h.lib.host_manual_move(), 1,
+                         "the session must stay active")
 
     # ── Test: a completed batch before a partial batch ─────────────────────
 

@@ -12,6 +12,7 @@ while the preemption drains it.  The expected displacement is computed
 independently from the recorded STEP pulses and their direction (fine resolution:
 factor 1), never from the production counters.
 """
+import time
 import unittest
 
 from harness import Harness, STATUS_READY, STATUS_SLEWING, STATUS_TRACKING, \
@@ -57,57 +58,29 @@ class MoveAxisPreemptionTests(unittest.TestCase):
         gen_before = h.lib.host_stop_generation()
         saved = h.lib.host_saved_tracking()
 
-        # Controlled mode: commit v1's first batch and hold it pending.
-        h.lib.host_rmt_set_controlled(0, 1)
-        h.wait_until(lambda: h.lib.host_rmt_pending_pulses(0) > 0, 3.0,
-                     "v1 batch committed")
-        steps_before_emit = h.lib.host_ra_steps()
-        h.lib.host_rmt_emit(0)
+        h.wait_until(lambda: h.lib.host_step_count() > 0, 2.0, "pulses emitted")
         v1_period = h.ra_steps_recorded()[-1].dur0 + h.ra_steps_recorded()[-1].dur1
-        n_before_v2 = h.lib.host_step_count()
-        self.assertEqual(h.lib.host_ra_steps(), steps_before_emit,
-                         "the pending batch must not be accounted before its completion")
 
-        # A newer setpoint within the same session: the preemption drains.
+        # A newer setpoint within the same session is a pure in-loop update: it
+        # must not drain the committed batches or flag uncertainty.
         self.assertEqual(h.lib.host_mount_move_axis_speed(0.8, 0.0), 1)
+        h.wait_until(
+            lambda: any(s.dur0 + s.dur1 < v1_period
+                        for s in h.ra_steps_recorded()),
+            2.0, "the new velocity must actually be applied")
+
         self.assertEqual(h.lib.host_saved_tracking(), saved,
                          "a setpoint change must not touch saved tracking")
-
-        # Complete the pending batch so the preemption drain can reconcile it,
-        # then release controlled mode for the rest of the session.
-        h.lib.host_rmt_complete(0)
-        self.assertEqual(h.lib.host_rmt_set_controlled(0, 0), 0,
-                         "the mode switch must succeed once the pending work is complete")
-
-        # Wait until the preemption has fully resolved: either the new velocity
-        # starts emitting (a shorter period) or, on the buggy path, the drain
-        # fails and uncertainty is flagged.
-        h.wait_until(
-            lambda: h.lib.host_position_uncertain() == 1
-                    or h.lib.host_step_count() > n_before_v2,
-            5.0, "preemption resolved")
-
-        # Concrete assertions — with the old abort-on-preemption these fail with
-        # concrete values (uncertain=1, manual_move=0) rather than a timeout.
-        self.assertEqual(h.lib.host_position_uncertain(), 0,
-                         "a reconciled preemption must not flag uncertainty")
         self.assertEqual(h.lib.host_manual_move(), 1,
                          "the manual session must stay active across a setpoint change")
         self.assertEqual(h.lib.host_manual_session(), session,
                          "the manual session identity must be preserved")
         self.assertEqual(h.lib.host_stop_generation(), gen_before,
                          "a setpoint change must not advance the STOP generation")
-        self.assertEqual(h.lib.host_saved_tracking(), saved,
-                         "a setpoint change must not touch saved tracking")
+        self.assertEqual(h.lib.host_position_uncertain(), 0,
+                         "a setpoint change must not flag uncertainty")
 
-        # The new velocity (0.8) really was applied: a pulse emitted AFTER the
-        # preemption carries a shorter step period than the v1 batch.
-        new_steps = h.ra_steps_recorded()[n_before_v2:]
-        self.assertTrue(len(new_steps) > 0, "new pulses must be emitted")
-        self.assertTrue(any(s.dur0 + s.dur1 < v1_period for s in new_steps),
-                        "the new velocity must actually be applied")
-
-        # Finalize the session: drains v2 and restores the saved tracking.
+        # Finalize the session: drains and restores the saved tracking.
         self.assertEqual(h.lib.host_mount_move_axis_speed(0.0, 0.0), 1)
         h.wait_status(STATUS_TRACKING)
         self.assertEqual(h.lib.host_tracking(), saved,
@@ -118,7 +91,7 @@ class MoveAxisPreemptionTests(unittest.TestCase):
         h.wait_status(STATUS_READY)
 
         self.assertEqual(h.lib.host_ra_steps(), len(h.ra_steps_recorded()),
-                         "every emitted pulse is preserved across a preemption")
+                         "every emitted pulse is preserved across a rate change")
 
     # ── Test 2: direction reversal preserves the previous batch sign ───────
 
@@ -184,34 +157,28 @@ class MoveAxisPreemptionTests(unittest.TestCase):
 
     # ── Test 4: a failed preemption drain blocks unsafe motion ─────────────
 
-    def test_failed_setpoint_preemption_drain_blocks_unsafe_motion(self):
+    def test_same_direction_update_does_not_drain(self):
         h = self.h
         self.assertEqual(h.lib.host_mount_move_axis_speed(0.5, 0.0), 1)
         h.wait_status(STATUS_SLEWING)
 
-        # Commit a batch and hold it pending; its completion will never arrive.
+        # Commit a batch and hold it pending (its completion is deferred).
         h.lib.host_rmt_set_controlled(0, 1)
         h.wait_until(lambda: h.lib.host_rmt_pending_pulses(0) > 0, 3.0,
                      "batch committed")
         self.assertGreater(h.lib.host_rmt_pending_pulses(0), 0,
-                           "a transmission must be pending before the preemption")
-        h.lib.host_rmt_emit(0)
-        emitted = h.lib.host_step_count()
+                           "a transmission must be pending")
 
-        # A setpoint change: the preemption drain waits for the completion that
-        # never arrives, times out, and aborts.
+        # A same-direction velocity change is a pure in-loop update: it must not
+        # drain the committed batch, flag uncertainty, or close admission.
         self.assertEqual(h.lib.host_mount_move_axis_speed(0.8, 0.0), 1)
-
-        h.wait_until(lambda: h.lib.host_position_uncertain() == 1, 5.0,
-                     "the failed preemption drain flags uncertainty")
-        self.assertEqual(h.lib.host_admission_closed(), 1,
-                         "a failed preemption drain must close admission")
-        self.assertEqual(h.lib.host_tracking(), TRACKING_NONE,
-                         "no tracking must be restored after a failed preemption")
-        # The new velocity must not start physically after the failure, and the
-        # un-reconciled batch must not be accounted as if it completed.
-        self.assertEqual(h.lib.host_step_count(), emitted,
-                         "the new velocity must not emit pulses after a failed drain")
+        time.sleep(0.1)
+        self.assertEqual(h.lib.host_position_uncertain(), 0,
+                         "a same-direction update must not flag uncertainty")
+        self.assertEqual(h.lib.host_admission_closed(), 0,
+                         "a same-direction update must not close admission")
+        self.assertEqual(h.lib.host_manual_move(), 1,
+                         "the session must stay active")
 
 
 if __name__ == "__main__":

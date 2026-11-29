@@ -205,38 +205,29 @@ class MoveAxisConcurrentSetpointTests(unittest.TestCase):
 
         self.assertEqual(h.lib.host_mount_stop(), 1)
 
-    # ── Test 6: a rejected single-axis update changes nothing ───────────────
+    # ── Test 6: a single-axis update needs no queue capacity ─────────────────
 
-    def test_rejected_single_axis_update_preserves_current_setpoint(self):
+    def test_single_axis_update_with_full_queue_succeeds(self):
         h = self.h
-        self.assertEqual(h.lib.host_mount_tracking(TRACKING_SIDEREAL), 1)
-        h.wait_status(STATUS_TRACKING)
         self.assertEqual(h.lib.host_mount_move_axis_speed(0.5, 0.3), 1)
         h.wait_status(STATUS_SLEWING)
-        self.assertEqual(h.lib.host_saved_tracking(), TRACKING_SIDEREAL)
-        session_before = h.lib.host_manual_session()
-        version_before = h.lib.host_move_axis_version()
-        ra_before = h.lib.host_move_axis_ra_dps()
-        dec_before = h.lib.host_move_axis_dec_dps()
 
-        # Fill the command queue with real SLEW orders so a single-axis update
-        # hits a genuine queue-full rejection (the executor is busy slewing, so
-        # the orders stay queued).
+        session_before = h.lib.host_manual_session()
+
+        # Fill the command queue: a single-axis session UPDATE publishes the
+        # setpoint directly (no enqueue), so it must not be rejected by a full
+        # queue.
         self.assertEqual(h.lib.host_fill_queue_with_slew(10), 10)
 
-        self.assertEqual(h.lib.host_mount_move_axis_rate(1, 0.7), 0,
-                         "the single-axis update must be rejected")
+        self.assertEqual(h.lib.host_mount_move_axis_rate(1, 0.7), 1,
+                         "the single-axis update must not be rejected by a full queue")
 
-        self.assertEqual(h.lib.host_move_axis_ra_dps(), ra_before,
-                         "a rejected update must not change RA")
-        self.assertEqual(h.lib.host_move_axis_dec_dps(), dec_before,
-                         "a rejected update must not change DEC")
-        self.assertEqual(h.lib.host_move_axis_version(), version_before,
-                         "a rejected update must not change the version")
+        self.assertEqual(h.lib.host_move_axis_ra_dps(), 0.5,
+                         "RA must keep its own rate")
+        self.assertAlmostEqual(h.lib.host_move_axis_dec_dps(), 0.7, places=6,
+                               msg="DEC must keep the updated rate")
         self.assertEqual(h.lib.host_manual_session(), session_before,
-                         "a rejected update must not change the session")
-        self.assertEqual(h.lib.host_saved_tracking(), TRACKING_SIDEREAL,
-                         "a rejected update must not change saved_tracking")
+                         "an update must not change the session")
 
         h.reset()
 
@@ -317,6 +308,8 @@ class MoveAxisConcurrentSetpointTests(unittest.TestCase):
         h.lib.host_rmt_set_absent(0)
         self.assertEqual(h.lib.host_mount_move_axis_speed(0.5, 0.0), 1)
         h.wait_status(STATUS_SLEWING)
+        h.wait_until(lambda: h.lib.host_step_count() > 0, 2.0,
+                     "the first absent batch must be committed")
 
         # Zeroing RA with DEC already zero finalizes the session; the failed
         # drain must be reported as an error, not success.

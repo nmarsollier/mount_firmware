@@ -71,6 +71,27 @@ void __attribute__((weak)) motors_test_hook_after_motion_loop(void) {}
 #define TRACKING_STEP_TIMEOUT_US 500000
 #define TRACKING_STEP_SLICE_MS   50
 
+/* MoveAxis continuous-motion batch ceiling: bounds the committed-but-unconfirmed
+ * work so a setpoint update is applied within a bounded window.  Independent of
+ * RMT_BATCH_TARGET_TICKS (GoTo's ramp granularity), which is tuned for long
+ * slews, not for frequent re-steering. */
+#define MOVE_AXIS_BATCH_MAX      100U
+/* MoveAxis sleep ceiling: even at a very slow rate the executor wakes at least
+ * this often, so a setpoint update or STOP is never delayed by a long idle. */
+#define MOVE_AXIS_MAX_SLEEP_US   50000U
+/* Max step period (RMT ticks) that still fits a STEP pulse + idle in a single
+ * RMT symbol (15-bit duration field).  Above it the idle is handled as a sleep
+ * (interruptible), never as a long RMT transmission. */
+#define MOVE_AXIS_FAST_MAX_PERIOD_TICKS 32767U
+/* MoveAxis batch horizon: target duration of one committed batch, so a setpoint
+ * update is applied within a bounded window and a drain stays well under
+ * MOTION_DRAIN_TIMEOUT_US.  Independent of GoTo's RMT_BATCH_TARGET_TICKS. */
+#define MOVE_AXIS_HORIZON_TICKS 40000U
+
+/* Forward declarations for the MoveAxis executor helpers (defined later). */
+static double move_axis_period_ticks(double deg_per_step, float vel);
+static uint32_t move_axis_batch_size(double period_ticks);
+
 TaskHandle_t motors_motion_task_handle = NULL;
 
 /* Stop epoch — bumped on every stop (atomically with admission) so commands
@@ -128,6 +149,17 @@ static struct {
     int64_t dec_guide_deadline_us;
     float ra_guide_offset_dps;
     float dec_guide_offset_dps;
+
+    /* Continuous MoveAxis per-axis executor state (single-writer, motion task).
+     * The signed applied velocity and fractional accumulator live here — not in
+     * motors_state — because motors_state.ra_speed/dec_speed are magnitudes
+     * reported to the protocol, while the executor needs the signed setpoint. */
+    struct {
+        float vel_dps;      /* signed applied velocity (deg/s) */
+        double phase;       /* unsubmitted owed accumulator (canonical microsteps) */
+        int64_t last_us;    /* integration reference (esp_timer_get_time) */
+        int dir;            /* +1 / -1 applied physical direction, 0 = unset */
+    } move_axis[2];
 } s_motion;
 
 /* =========================================================================
@@ -332,7 +364,6 @@ static void begin_move_axis(const MotionCommand *cmd) {
     /* MoveAxis is a setpoint: read the newest published rate (guarded by the
      * admission lock), not the possibly-stale queued value. */
     float ra_sp, dec_sp;
-    uint32_t ver;
 
     /* Discard a MoveAxis whose manual session no longer matches the active one
      * (finalised or replaced).  A discarded MoveAxis marks its session finished. */
@@ -359,7 +390,6 @@ static void begin_move_axis(const MotionCommand *cmd) {
     portENTER_CRITICAL(&motors_admission_lock);
     ra_sp = motors_move_axis_ra_dps;
     dec_sp = motors_move_axis_dec_dps;
-    ver = motors_move_axis_version;
     portEXIT_CRITICAL(&motors_admission_lock);
 
     /* Capture the tracking mode to restore when the manual session ends — the
@@ -376,20 +406,19 @@ static void begin_move_axis(const MotionCommand *cmd) {
     motors_state.tracking = TRACKING_NONE;
     portEXIT_CRITICAL(&motors_state_lock);
 
-    s_motion.ra_target = (ra_sp > 0.0f)
-                             ? motors_deg_to_steps(motors_state.limits.ra_max)
-                             : (ra_sp < 0.0f)
-                                   ? motors_deg_to_steps(motors_state.limits.ra_min)
-                                   : motors_state.ra_steps;
-    s_motion.dec_target = (dec_sp > 0.0f)
-                              ? motors_deg_to_steps(motors_state.limits.dec_max)
-                              : (dec_sp < 0.0f)
-                                    ? motors_deg_to_steps(motors_state.limits.dec_min)
-                                    : motors_state.dec_steps;
+    /* Initialise the continuous per-axis executor state.  `dir` starts unset (0)
+     * so the first emission always drives the DIR pin; the accumulator starts at
+     * zero — the first pulse is owed only after a real integration interval. */
+    int64_t now = esp_timer_get_time();
+    s_motion.move_axis[0].vel_dps = ra_sp;
+    s_motion.move_axis[0].phase = 0.0;
+    s_motion.move_axis[0].last_us = now;
+    s_motion.move_axis[0].dir = 0;
+    s_motion.move_axis[1].vel_dps = dec_sp;
+    s_motion.move_axis[1].phase = 0.0;
+    s_motion.move_axis[1].last_us = now;
+    s_motion.move_axis[1].dir = 0;
 
-    s_motion.ra_start = motors_state.ra_steps;
-    s_motion.dec_start = motors_state.dec_steps;
-    s_motion.move_axis_version = ver;
     s_motion.move_axis_session = cmd->session;
     s_motion.active = true;
 
@@ -1276,6 +1305,381 @@ static void tracking_loop_rmt(void) {
 }
 
 /* =========================================================================
+ * MoveAxis — continuous velocity executor (accumulator + adaptive emission)
+ * ========================================================================= */
+
+/* Time to the next whole step boundary for one MoveAxis axis, in µs (bounded by
+ * MOVE_AXIS_MAX_SLEEP_US), or that bound when the axis is idle.  The remaining
+ * fraction is measured in the velocity's direction, so a reversal where the
+ * accumulator still carries the old sign yields a positive wait until it crosses
+ * zero. */
+static int64_t move_axis_next_step_us(int axis) {
+    float vel = s_motion.move_axis[axis].vel_dps;
+    if (vel == 0.0f) {
+        return MOVE_AXIS_MAX_SLEEP_US;
+    }
+    double phase = s_motion.move_axis[axis].phase;
+    double remaining = (vel > 0.0f) ? (1.0 - phase) : (1.0 + phase);
+    if (remaining <= 0.0) {
+        return 0;   /* a whole step is already owed */
+    }
+    double us = remaining * motors_get_deg_per_microstep() / (double) fabsf(vel) * 1e6;
+    if (!isfinite(us) || us <= 0.0) {
+        return MOVE_AXIS_MAX_SLEEP_US;
+    }
+    if (us > (double) MOVE_AXIS_MAX_SLEEP_US) {
+        us = (double) MOVE_AXIS_MAX_SLEEP_US;
+    }
+    return (int64_t) us;
+}
+
+/* Account `steps` confirmed canonical steps for one axis (signed, already
+ * multiplied by the applied direction).  The accumulator was reserved at submit,
+ * so confirmation only advances the counter. */
+static void move_axis_account(int axis, int64_t steps) {
+    portENTER_CRITICAL(&motors_state_lock);
+    if (axis == 0) {
+        motors_state.ra_steps += steps;
+    } else {
+        motors_state.dec_steps += steps;
+    }
+    portEXIT_CRITICAL(&motors_state_lock);
+}
+
+/* Step period in RMT ticks for |velocity|, in double to avoid the uint32_t
+ * overflow step_period_ticks() would hit at a very low velocity. */
+static double move_axis_period_ticks(double deg_per_step, float vel) {
+    return (deg_per_step / (double) fabsf(vel)) * (double) RMT_RESOLUTION_HZ;
+}
+
+/* Steps in one MoveAxis batch: bounded by the horizon and the hard ceiling. */
+static uint32_t move_axis_batch_size(double period_ticks) {
+    uint32_t count = (period_ticks < MOVE_AXIS_HORIZON_TICKS)
+                     ? (uint32_t)(MOVE_AXIS_HORIZON_TICKS / period_ticks) : 1;
+    if (count > MOVE_AXIS_BATCH_MAX) count = MOVE_AXIS_BATCH_MAX;
+    return count;
+}
+
+/* Encode + transmit one batch/pulse for `axis`: a uniform `count`-step batch in
+ * the fast regime, a single 2 µs pulse (idle as sleep) in the slow regime.
+ * Returns the number of steps committed (0 = nothing encoded, or a hardware
+ * fault which is latched). */
+static uint32_t move_axis_emit(int axis, double period_ticks, uint32_t count,
+                               rmt_symbol_word_t *buf) {
+    uint32_t syms;
+    uint32_t steps = count;
+
+    if (period_ticks <= (double) MOVE_AXIS_FAST_MAX_PERIOD_TICKS) {
+        syms = motors_rmt_encode_steps(buf, RMT_BUFFER_SYMBOLS,
+                                       (uint32_t) period_ticks, count);
+        if (syms == 0) {
+            return 0;   /* could not encode — leave the displacement unsubmitted */
+        }
+    } else {
+        motors_rmt_encode_pulse(buf);
+        syms = 1;
+        steps = 1;
+    }
+
+    esp_err_t tx_err = (axis == 0)
+        ? motors_rmt_transmit_no_drain_ra(buf, syms)
+        : motors_rmt_transmit_no_drain_dec(buf, syms);
+    if (tx_err != ESP_OK) {
+        abort_rmt_hardware_fault();
+        return 0;
+    }
+    return steps;
+}
+
+/* Per-axis double-buffer.  Slot 0 is the oldest committed transmission, slot 1
+ * the newest.  The buffer POINTERS swap when the oldest slot completes, so each
+ * physical buffer is only reused after its own transmission has confirmed. */
+typedef struct {
+    rmt_symbol_word_t storage[2][RMT_BUFFER_SYMBOLS];
+    rmt_symbol_word_t *buf[2];
+    uint32_t batch[2];
+    int64_t committed_us[2];   /* commit instant per slot (stuck-transmission timeout) */
+    bool at_limit;             /* true once the axis reached its limit and stopped */
+} move_axis_dbuf_t;
+
+/* Process one axis for one loop iteration.  Confirms the completed oldest batch,
+ * applies a non-blocking direction change, and commits the next batch (look-ahead
+ * in the fast regime, a single pulse in the slow) into the free newest slot. */
+static void move_axis_step(int axis, double deg_per_step, float vel,
+                           move_axis_dbuf_t *db) {
+    int target_dir = (vel > 0.0f) ? 1 : (vel < 0.0f) ? -1 : 0;
+    int dir = s_motion.move_axis[axis].dir;
+
+    /* Account the completed oldest transmission (slot 0), then check the
+     * stuck-transmission timeout on whatever remains pending — never faulting a
+     * transmission whose completion was just consumed. */
+    if (db->batch[0] != 0) {
+        bool done = (axis == 0) ? motors_rmt_try_wait_ra() : motors_rmt_try_wait_dec();
+        if (done) {
+            move_axis_account(axis, (int64_t) dir * (int64_t) db->batch[0]);
+            db->batch[0] = 0;
+        }
+    }
+
+    if (db->batch[0] != 0
+        && esp_timer_get_time() - db->committed_us[0] > MOTION_DRAIN_TIMEOUT_US) {
+        abort_rmt_hardware_fault();
+        return;
+    }
+
+    /* Promote slot 1 → slot 0 (metadata, buffer pointer and commit instant) so
+     * the freed buffer is reused only after its transmission has confirmed. */
+    if (db->batch[0] == 0 && db->batch[1] != 0) {
+        db->batch[0] = db->batch[1];
+        db->batch[1] = 0;
+        rmt_symbol_word_t *t = db->buf[0];
+        db->buf[0] = db->buf[1];
+        db->buf[1] = t;
+        db->committed_us[0] = db->committed_us[1];
+    }
+
+    /* Direction change is non-blocking: stop scheduling on this axis, keep
+     * consuming its confirmations, and flip DIR only once it has no committed
+     * transmission — the other axis keeps its own pipeline undisturbed. */
+    if (target_dir != 0 && dir != target_dir) {
+        if (db->batch[0] != 0 || db->batch[1] != 0) {
+            return;
+        }
+        dir = target_dir;
+        s_motion.move_axis[axis].dir = dir;
+        if (axis == 0) {
+            motors_hw_set_direction_ra(dir > 0 ? MOTOR_DIRECTION_POSITIVE
+                                               : MOTOR_DIRECTION_NEGATIVE);
+        } else {
+            motors_hw_set_direction_dec(dir > 0 ? MOTOR_DIRECTION_POSITIVE
+                                                : MOTOR_DIRECTION_NEGATIVE);
+        }
+    }
+
+    /* Commit the next batch into the newest slot. */
+    if (target_dir == 0) {
+        db->at_limit = false;   /* idle: not stuck at a limit */
+        return;
+    }
+    if (db->batch[1] != 0) {
+        return;   /* slot full: at_limit keeps its previous value */
+    }
+
+    double period_ticks = move_axis_period_ticks(deg_per_step, vel);
+
+    /* The slow regime (a single pulse whose idle is the loop's sleep) must wait
+     * for a whole step to be owed, so consecutive pulses stay separated by the
+     * period.  The fast regime schedules ahead to keep the double-buffer busy,
+     * bounded to two batches of look-ahead debt, so the emission stays at the
+     * commanded rate rather than outpacing it. */
+    if (period_ticks > (double) MOVE_AXIS_FAST_MAX_PERIOD_TICKS) {
+        int64_t owed = (int64_t) s_motion.move_axis[axis].phase;
+        if (owed * dir <= 0) {
+            return;
+        }
+    } else {
+        double lookahead = 2.0 * (double) move_axis_batch_size(period_ticks);
+        if (s_motion.move_axis[axis].phase * (double) dir <= -lookahead) {
+            return;
+        }
+    }
+
+    uint32_t count = move_axis_batch_size(period_ticks);
+
+    /* Clamp to the limit headroom, accounting for committed-but-unconfirmed
+     * pulses (the projected position). */
+    int64_t committed = (int64_t)(db->batch[0] + db->batch[1]);
+    int64_t projected = ((axis == 0) ? motors_state.ra_steps : motors_state.dec_steps)
+                        + (int64_t) dir * committed;
+    count = (axis == 0) ? clamp_ra_batch(projected, dir, count, 1)
+                        : clamp_dec_batch(projected, dir, count, 1);
+    if (count == 0) {
+        /* At the limit: drop the pending positive whole-step displacement (the
+         * axis cannot advance) but keep the fractional remainder, so a reversal
+         * resumes at once without unbounded phase accumulation. */
+        double phase = s_motion.move_axis[axis].phase;
+        if (phase * (double) dir > 0.0) {
+            s_motion.move_axis[axis].phase -= (double)(int64_t) phase;
+        }
+        db->at_limit = true;
+        return;
+    }
+    db->at_limit = false;
+
+    uint32_t steps = move_axis_emit(axis, period_ticks, count, db->buf[1]);
+    if (steps > 0) {
+        s_motion.move_axis[axis].phase -= (double)((int64_t) steps * dir);
+        db->batch[1] = steps;
+        db->committed_us[1] = esp_timer_get_time();
+    }
+}
+
+/* Continuous MoveAxis executor: one loop, per-axis independent accumulator and
+ * double-buffered emission.  The setpoint is re-read every iteration, so a
+ * rate/direction change is applied at the next batch boundary without draining
+ * or re-entering — the accumulator carries the pending sub-step displacement
+ * across the update. */
+static void move_axis_loop_rmt(void) {
+    const double deg_per_step = motors_get_deg_per_microstep();
+    const float max_dps = mount_profile.max_manual_dps;
+    const int64_t fine_margin_us = 2000;
+
+    move_axis_dbuf_t ra_db = {0};
+    move_axis_dbuf_t dec_db = {0};
+    ra_db.buf[0] = ra_db.storage[0];
+    ra_db.buf[1] = ra_db.storage[1];
+    dec_db.buf[0] = dec_db.storage[0];
+    dec_db.buf[1] = dec_db.storage[1];
+
+    /* Drain any stale completion from a prior aborted motion. */
+    while (motors_rmt_try_wait_ra()) { }
+    while (motors_rmt_try_wait_dec()) { }
+
+    while (s_motion.active) {
+        motors_test_hook_loop_top();
+
+        /* Coherent read of both setpoints + session validity. */
+        float ra_sp, dec_sp;
+        uint32_t setpoint_version;
+        bool session_ok;
+        portENTER_CRITICAL(&motors_admission_lock);
+        ra_sp = motors_move_axis_ra_dps;
+        dec_sp = motors_move_axis_dec_dps;
+        setpoint_version = motors_move_axis_version;
+        session_ok = motors_manual_move
+                     && motors_manual_session == s_motion.move_axis_session;
+        portEXIT_CRITICAL(&motors_admission_lock);
+
+        if (!session_ok) {
+            s_motion.active = false;
+            s_motion.graceful = true;
+            break;
+        }
+
+        /* Clamp defensively (the producer clamps; keep the executor safe), then
+         * publish the magnitude to the public speed state. */
+        if (ra_sp > max_dps) ra_sp = max_dps;
+        else if (ra_sp < -max_dps) ra_sp = -max_dps;
+        if (dec_sp > max_dps) dec_sp = max_dps;
+        else if (dec_sp < -max_dps) dec_sp = -max_dps;
+        portENTER_CRITICAL(&motors_state_lock);
+        motors_state.ra_speed = fabsf(ra_sp);
+        motors_state.dec_speed = fabsf(dec_sp);
+        portEXIT_CRITICAL(&motors_state_lock);
+
+        /* Integrate + step each axis independently. */
+        int64_t now_us = esp_timer_get_time();
+        for (int axis = 0; axis < 2; axis++) {
+            /* A fault/STOP/invalidation observed while processing the previous
+             * axis must not start a new transmission on this one. */
+            if (!s_motion.active) {
+                break;
+            }
+            float sp = (axis == 0) ? ra_sp : dec_sp;
+            double dt = (double)(now_us - s_motion.move_axis[axis].last_us) / 1000000.0;
+            s_motion.move_axis[axis].last_us = now_us;
+            /* Integrate with the velocity that was in effect for the elapsed
+             * interval, then apply the new velocity to the NEXT interval — a new
+             * consigna is never applied retroactively. */
+            s_motion.move_axis[axis].phase +=
+                (double) s_motion.move_axis[axis].vel_dps * dt / deg_per_step;
+            s_motion.move_axis[axis].vel_dps = sp;
+
+            if (axis == 0) {
+                move_axis_step(0, deg_per_step, sp, &ra_db);
+            } else {
+                move_axis_step(1, deg_per_step, sp, &dec_db);
+            }
+        }
+
+        if (!s_motion.active) {
+            break;
+        }
+
+        /* The motion completes (matching the prior executor) once every axis has
+         * either zero velocity or has reached its limit and drained its committed
+         * batches.  This is a graceful completion (not a fault): it publishes the
+         * manual-session completion so a subsequent zero/STOP finalises the
+         * session and restores tracking.  Stopping emission on one axis is
+         * distinct from finalising the whole operation. */
+        bool ra_done = (ra_sp == 0.0f) || ra_db.at_limit;
+        bool dec_done = (dec_sp == 0.0f) || dec_db.at_limit;
+        bool no_in_flight = (ra_db.batch[0] == 0 && ra_db.batch[1] == 0
+                             && dec_db.batch[0] == 0 && dec_db.batch[1] == 0);
+        if (ra_done && dec_done && no_in_flight) {
+            /* Do not complete if a setpoint was published while this iteration
+             * ran: it must be re-read and applied instead of being lost.  The
+             * version check and the "executor no longer running" flag are one
+             * critical section, so a concurrent setpoint publication is never
+             * lost by the completion decision. */
+            portENTER_CRITICAL(&motors_admission_lock);
+            if (motors_move_axis_version != setpoint_version) {
+                portEXIT_CRITICAL(&motors_admission_lock);
+                continue;
+            }
+            motors_manual_running = false;
+            portEXIT_CRITICAL(&motors_admission_lock);
+
+            s_motion.graceful = true;
+            s_motion.active = false;
+            break;
+        }
+
+        /* Poll while a transmission is in flight, so a STOP is observed within a
+         * tick; otherwise sleep until the next step boundary (interruptible),
+         * never busy-looping. */
+        if (ra_db.batch[0] || ra_db.batch[1] || dec_db.batch[0] || dec_db.batch[1]) {
+            vTaskDelay(pdMS_TO_TICKS(1));
+            continue;
+        }
+
+        int64_t w_us = INT64_MAX;
+        for (int axis = 0; axis < 2; axis++) {
+            int64_t axis_us = move_axis_next_step_us(axis);
+            if (axis_us < w_us) {
+                w_us = axis_us;
+            }
+        }
+        if (w_us > MOVE_AXIS_MAX_SLEEP_US) {
+            w_us = MOVE_AXIS_MAX_SLEEP_US;
+        }
+
+        if (w_us > fine_margin_us) {
+            uint32_t sm = (uint32_t)((w_us - fine_margin_us) / 1000);
+            if (sm > 50) sm = 50;
+            if (sm < 1) sm = 1;
+            ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(sm));
+        } else {
+            /* Owed (or nearly owed): a 1 ms tick both serves the owed pulse and
+             * bounds the wait when nothing can be scheduled (limit, reversal,
+             * no free buffer). */
+            ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(1));
+        }
+    }
+
+    /* Post-loop: reconcile committed batches.  A STOP or session invalidation is
+     * graceful (bounded drain, abort on timeout); a fault or failed drain aborts
+     * (non-blocking drain). */
+    if (s_motion.graceful && !s_motion.aborted) {
+        int64_t deadline_us = esp_timer_get_time() + MOTION_DRAIN_TIMEOUT_US;
+        bool ra_ok = drain_axis_batches(ra_db.batch, 0, 1, s_motion.move_axis[0].dir, 1,
+                                        &motors_state.ra_steps, motors_rmt_try_wait_ra,
+                                        deadline_us);
+        bool dec_ok = drain_axis_batches(dec_db.batch, 0, 1, s_motion.move_axis[1].dir, 1,
+                                         &motors_state.dec_steps, motors_rmt_try_wait_dec,
+                                         deadline_us);
+        if (!ra_ok || !dec_ok) {
+            s_motion.aborted = true;
+        }
+    } else if (s_motion.aborted) {
+        (void) drain_axis_batches(ra_db.batch, 0, 1, s_motion.move_axis[0].dir, 1,
+                                  &motors_state.ra_steps, motors_rmt_try_wait_ra, 0);
+        (void) drain_axis_batches(dec_db.batch, 0, 1, s_motion.move_axis[1].dir, 1,
+                                  &motors_state.dec_steps, motors_rmt_try_wait_dec, 0);
+    }
+}
+
+/* =========================================================================
  * Motion lifecycle and finalization
  * ========================================================================= */
 
@@ -1318,6 +1722,8 @@ static void motion_loop(void) {
          && motors_state.tracking != TRACKING_NONE)
         || motors_state.guiding) {
         tracking_loop_rmt();
+    } else if (s_motion.active_cmd_type == MOTION_CMD_MOVE_AXIS) {
+        move_axis_loop_rmt();
     } else {
         slewing_loop_rmt();
 

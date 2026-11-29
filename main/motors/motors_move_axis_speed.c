@@ -13,6 +13,8 @@
 #include "motors.h"
 #include "motors_internal.h"
 
+#include "freertos/task.h"
+
 #include <math.h>
 
 /*
@@ -37,6 +39,7 @@ volatile uint32_t motors_move_axis_version = 0;
 volatile bool motors_manual_move = false;
 TrackingMode motors_saved_tracking = TRACKING_NONE;
 volatile uint32_t motors_manual_session = 0;
+volatile bool motors_manual_running = false;
 
 MotorResultCode motors_set_move_axis_speed(float ra_speed, float dec_speed) {
     if (motors_status_is_error(motors_state.status)) {
@@ -70,18 +73,36 @@ MotorResultCode motors_set_move_axis_speed(float ra_speed, float dec_speed) {
 
     MotionCommand cmd = {
         .type = MOTION_CMD_MOVE_AXIS,
-        .ra_target_deg = 0.0f, /* set by the task from limits */
+        .ra_target_deg = 0.0f, /* unused: the continuous loop reads the setpoint */
         .dec_target_deg = 0.0f,
         .ra_speed = ra_speed,
         .dec_speed = dec_speed,
         .tracking_mode = TRACKING_NONE,
     };
-    /* Enqueue + publish setpoint + open the session as one admission
-     * transaction.  The tracking mode to restore is captured by the motion task
-     * at the transition (not here, before admission), so a rejected order or a
-     * STOP in between never leaves a stale save. */
-    if (!motors_queue_put_move_axis(&cmd, ra_speed, dec_speed)) {
+    /* An active session whose executor is running is a pure setpoint update
+     * (published without enqueueing); a finished executor (or no session) must be
+     * re-started by enqueueing.  The decision and the write are one critical
+     * section under motors_admission_lock, so a STOP/PARK landing between the
+     * check and the write cannot leave a stale setpoint behind a closed admission. */
+    bool updated = false;
+    bool ok;
+    portENTER_CRITICAL(&motors_admission_lock);
+    if (motors_manual_move && motors_manual_running) {
+        ok = motors_move_axis_publish_update_under_lock(ra_speed, dec_speed);
+        updated = ok;
+    } else {
+        ok = motors_queue_put_move_axis_under_lock(&cmd, ra_speed, dec_speed);
+    }
+    portEXIT_CRITICAL(&motors_admission_lock);
+
+    if (!ok) {
         return MOTOR_ERR_BUSY;
+    }
+
+    /* A setpoint update must wake the executor: its sleep can be long (a slow
+     * rate), and the newest setpoint must apply without waiting it out. */
+    if (updated && motors_motion_task_handle != NULL) {
+        xTaskNotifyGive(motors_motion_task_handle);
     }
 
     /* Test hook: the order was accepted.  Pause here so a test can exercise a
@@ -172,10 +193,12 @@ MotorResultCode motors_set_move_axis_rate(int axis, float rate) {
     motors_test_hook_before_move_axis_enqueue();
 
     if (rate != 0.0f) {
-        /* Pure setpoint update: read the other axis, apply this axis, and
-         * enqueue+publish in one critical section.  When no manual session is
-         * live, the other axis's stale setpoint is meaningless (e.g. after a
-         * STOP it was never cleared), so it is treated as zero: a fresh session
+        /* Non-zero rate: a pure setpoint update when a session is live, else a
+         * session start.  The read-modify-write of the other axis's setpoint and
+         * the publication/enqueue are one critical section, so concurrent
+         * single-axis updates cannot lose each other's rate.  When no manual
+         * session is live, the other axis's stale setpoint is meaningless (it was
+         * never cleared by a STOP), so it is treated as zero: a fresh session
          * starts from scratch and never resurrects pre-STOP work. */
         MotionCommand cmd = {
             .type = MOTION_CMD_MOVE_AXIS,
@@ -183,21 +206,31 @@ MotorResultCode motors_set_move_axis_rate(int axis, float rate) {
             .dec_target_deg = 0.0f,
             .tracking_mode = TRACKING_NONE,
         };
+        bool updated = false;
         bool ok;
         portENTER_CRITICAL(&motors_admission_lock);
         {
+            bool live = motors_manual_move && motors_manual_running;
             float other = (axis == 0) ? motors_move_axis_dec_dps
                                       : motors_move_axis_ra_dps;
-            if (!motors_manual_move) {
+            if (!live) {
                 other = 0.0f;
             }
             float ra_new = (axis == 0) ? rate : other;
             float dec_new = (axis == 1) ? rate : other;
-            ok = motors_queue_put_move_axis_under_lock(&cmd, ra_new, dec_new);
+            if (live) {
+                ok = motors_move_axis_publish_update_under_lock(ra_new, dec_new);
+                updated = ok;
+            } else {
+                ok = motors_queue_put_move_axis_under_lock(&cmd, ra_new, dec_new);
+            }
         }
         portEXIT_CRITICAL(&motors_admission_lock);
         if (!ok) {
             return MOTOR_ERR_BUSY;
+        }
+        if (updated && motors_motion_task_handle != NULL) {
+            xTaskNotifyGive(motors_motion_task_handle);
         }
         motors_test_hook_before_move_axis_tracking_transition();
         motors_test_hook_after_move_axis_enqueue();
@@ -214,7 +247,7 @@ MotorResultCode motors_set_move_axis_rate(int axis, float rate) {
     bool finalize = false;
     uint32_t session = 0;
     TrackingMode restore = TRACKING_NONE;
-    bool enqueued = false;
+    bool updated = false;
 
     portENTER_CRITICAL(&motors_admission_lock);
     {
@@ -243,13 +276,9 @@ MotorResultCode motors_set_move_axis_rate(int axis, float rate) {
             finalize = true;
             motors_manual_invalidate_locked(&session, &restore);
         } else {
-            MotionCommand cmd = {
-                .type = MOTION_CMD_MOVE_AXIS,
-                .ra_target_deg = 0.0f,
-                .dec_target_deg = 0.0f,
-                .tracking_mode = TRACKING_NONE,
-            };
-            enqueued = motors_queue_put_move_axis_under_lock(&cmd, ra_new, dec_new);
+            /* The other axis keeps moving: a setpoint update (zero this axis
+             * only), not a finalization. */
+            updated = motors_move_axis_publish_update_under_lock(ra_new, dec_new);
         }
     }
     portEXIT_CRITICAL(&motors_admission_lock);
@@ -257,10 +286,13 @@ MotorResultCode motors_set_move_axis_rate(int axis, float rate) {
     MotorResultCode rc;
     if (finalize) {
         rc = motors_manual_finish(session, restore);
-    } else if (!enqueued) {
+    } else if (!updated) {
         rc = MOTOR_ERR_BUSY;
     } else {
         rc = MOTOR_OK;
+        if (motors_motion_task_handle != NULL) {
+            xTaskNotifyGive(motors_motion_task_handle);
+        }
         motors_test_hook_before_move_axis_tracking_transition();
         motors_test_hook_after_move_axis_enqueue();
     }

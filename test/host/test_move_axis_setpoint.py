@@ -20,15 +20,16 @@ class MoveAxisSetpointTests(unittest.TestCase):
 
     def test_newest_rate_wins(self):
         h = self.h
-        # Start RA forward; the motion task emits steps with dir_gpio 0.
+        pos = h.lib.host_dir_positive_level(0)
+        neg = 1 - pos
+
+        # Start RA forward, then reverse: the newest setpoint must win, so the
+        # executor emits steps in the negative direction.
         self.assertEqual(h.lib.host_mount_move_axis_speed(1.0, 0.0), 1)
         h.wait_status(STATUS_SLEWING)
-
-        # Reverse the rate.  The motion task must pick up the newest setpoint
-        # and emit steps in the new direction (RA negative -> dir_gpio 1).
         self.assertEqual(h.lib.host_mount_move_axis_speed(-1.0, 0.0), 1)
         h.wait_until(
-            lambda: any(s.axis == 0 and s.dir_gpio == 1 for s in h.step_records()),
+            lambda: any(s.axis == 0 and s.dir_gpio == neg for s in h.step_records()),
             2.0, "RA reversed direction")
 
         self.assertEqual(h.lib.host_mount_move_axis_speed(0.0, 0.0), 1)

@@ -102,6 +102,8 @@ class MoveAxisSessionResolutionTests(unittest.TestCase):
 
         self.assertEqual(h.lib.host_mount_move_axis_speed(0.5, 0.0), 1)
         h.wait_status(STATUS_SLEWING)
+        h.wait_until(lambda: h.lib.host_step_count() > 0, 2.0,
+                     "the first absent batch must be committed")
 
         self.assertEqual(h.lib.host_mount_move_axis_speed(0.0, 0.0), 0,
                          "a failed drain must be reported as an error")
@@ -123,6 +125,8 @@ class MoveAxisSessionResolutionTests(unittest.TestCase):
         h.lib.host_rmt_set_absent(0)
         self.assertEqual(h.lib.host_mount_move_axis_speed(0.5, 0.0), 1)
         h.wait_status(STATUS_SLEWING)
+        h.wait_until(lambda: h.lib.host_step_count() > 0, 2.0,
+                     "the first absent batch must be committed")
 
         a_results = []
 

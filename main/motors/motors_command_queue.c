@@ -197,11 +197,27 @@ bool motors_queue_put_move_axis_under_lock(MotionCommand *cmd, float ra_speed, f
     if (ok) {
         motors_manual_session = session;
         motors_manual_move = true;
+        /* The executor will consume this setpoint: mark it running so a later
+         * setpoint before the command is dequeued is an update, not a duplicate. */
+        motors_manual_running = true;
         motors_move_axis_ra_dps = ra_speed;
         motors_move_axis_dec_dps = dec_speed;
         motors_move_axis_version++;
     }
     return ok;
+}
+
+/* Publish a MoveAxis setpoint update for the ACTIVE manual session without
+ * enqueueing.  Assumes motors_admission_lock is already held.  See the
+ * declaration in motors_internal.h for the concurrency contract. */
+bool motors_move_axis_publish_update_under_lock(float ra_speed, float dec_speed) {
+    if (s_stopping || !motors_manual_move) {
+        return false;
+    }
+    motors_move_axis_ra_dps = ra_speed;
+    motors_move_axis_dec_dps = dec_speed;
+    motors_move_axis_version++;
+    return true;
 }
 
 /* Atomically verify no new manual session was admitted and enqueue the tracking

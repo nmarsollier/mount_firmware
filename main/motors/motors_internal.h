@@ -73,6 +73,11 @@ extern volatile uint32_t motors_move_axis_version;
 extern volatile bool motors_manual_move;
 extern TrackingMode motors_saved_tracking;
 extern volatile uint32_t motors_manual_session;
+/* True while the manual session's executor is running (a MOVE_AXIS command was
+ * dequeued and its loop has not yet completed).  Distinguishes "session alive"
+ * from "executor active" so a setpoint after the executor finished re-starts it.
+ * Owned by motors_admission_lock. */
+extern volatile bool motors_manual_running;
 
 /* Spinlock guarding the int64_t position counters against torn cross-core
  * reads (motors_current_state / motors_get_*_deg). */
@@ -104,6 +109,16 @@ bool motors_queue_put_move_axis(MotionCommand *cmd, float ra_speed, float dec_sp
  * motors_admission_lock is already held.  Exposed so the single-axis update can
  * read, modify and publish a setpoint as one atomic admission transaction. */
 bool motors_queue_put_move_axis_under_lock(MotionCommand *cmd, float ra_speed, float dec_speed);
+
+/* Publish a MoveAxis setpoint update for the ACTIVE manual session, WITHOUT
+ * enqueueing a new command.  The session-liveness check and the publication are
+ * one critical section under motors_admission_lock (already held), so a STOP/PARK
+ * that lands concurrently either invalidates the session first (rejecting the
+ * update) or invalidates the just-published setpoint with it — a stale update can
+ * never revive a finalised session.  Returns false (publishing nothing) when
+ * admission is closed or no manual session is active.  The caller notifies the
+ * executor after a successful publish. */
+bool motors_move_axis_publish_update_under_lock(float ra_speed, float dec_speed);
 
 /* Enqueue a command assuming motors_admission_lock is already held.  Performs
  * the admission check (s_stopping), the generation stamp and the non-blocking

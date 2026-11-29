@@ -3,6 +3,7 @@
 #   make flash         flash the firmware
 #   make test-cdc      serial protocol (CDC-ACM); auto-detects the profile
 #   make test-cdc NRM_TEST_PROFILE=bft   run only the BFT tests
+#   make test-cdc-move-axis  continuous MoveAxis group only (all mounts)
 #   make test-cdc-all  run the common + NRM-HA + BFT + Monturita suites (all mounts)
 #   make test-host     host harness (production C, RTOS/RMT mocked)
 
@@ -22,7 +23,7 @@ SERIAL_MONTURITA ?=
 # Active mount profile (nrm_ha|bft|monturita).  Empty = auto-detect from CAPABILITIES.
 NRM_TEST_PROFILE ?=
 
-.PHONY: flash test-cdc test-cdc-all test-host
+.PHONY: flash test-cdc test-cdc-move-axis test-cdc-all test-host
 
 # Flash the firmware.
 flash:
@@ -33,6 +34,13 @@ flash:
 test-cdc:
 	@echo "== Serial protocol (CDC-ACM) =="
 	@cd proto && NRM_SERIAL=$(SERIAL) NRM_TEST_PROFILE=$(NRM_TEST_PROFILE) python3 -m pytest -q
+
+# Continuous MoveAxis group only (auto-detect profile, or override with
+# NRM_TEST_PROFILE).  Runs the same fixtures/helpers as test-cdc, scoped to
+# test_move_axis_continuous.py.
+test-cdc-move-axis:
+	@echo "== Serial protocol — MoveAxis continuo =="
+	@cd proto && NRM_SERIAL=$(SERIAL) NRM_TEST_PROFILE=$(NRM_TEST_PROFILE) python3 -m pytest -q test_move_axis_continuous.py
 
 # Serial protocol suite for all profiles (common + per-profile tests).  Every
 # device must be selected explicitly and distinctly; each identity is validated

@@ -119,32 +119,30 @@ class MoveAxisTrackingTests(unittest.TestCase):
                          "ending the session must restore the saved tracking")
         self.assertEqual(h.lib.host_manual_move(), 0)
 
-    def test_rejected_move_axis_update_preserves_existing_session(self):
+    def test_move_axis_update_with_full_queue_succeeds_without_enqueue(self):
         h = self.h
         self.assertEqual(h.lib.host_mount_move_axis_speed(0.5, 0.0), 1)
         h.wait_status(STATUS_SLEWING)
         self.assertEqual(h.lib.host_manual_move(), 1)
 
-        ra_before = h.lib.host_move_axis_ra_dps()
-        dec_before = h.lib.host_move_axis_dec_dps()
-        ver_before = h.lib.host_move_axis_version()
-        saved_before = h.lib.host_saved_tracking()
+        session_before = h.lib.host_manual_session()
 
-        # Fill the queue: the MoveAxis slewing loop does not drain TRACK inline.
+        # Fill the queue: a session UPDATE must not need queue capacity — it
+        # publishes the setpoint directly (no enqueue), so the newest rate still
+        # wins under a full command queue.
         fill = [h.lib.host_mount_tracking(TRACKING_SIDEREAL) for _ in range(10)]
         self.assertEqual(fill, [1] * 10, "all ten fill commands must enqueue")
 
-        self.assertEqual(h.lib.host_mount_move_axis_speed(0.3, 0.0), 0,
-                         "the MoveAxis update must be rejected")
+        self.assertEqual(h.lib.host_mount_move_axis_speed(0.3, 0.0), 1,
+                         "a session update must not be rejected by a full queue")
         self.assertEqual(h.lib.host_manual_move(), 1,
                          "the existing session must remain valid")
-        self.assertEqual(h.lib.host_move_axis_ra_dps(), ra_before,
-                         "the setpoint must not change")
-        self.assertEqual(h.lib.host_move_axis_dec_dps(), dec_before)
-        self.assertEqual(h.lib.host_move_axis_version(), ver_before,
-                         "the version must not change")
-        self.assertEqual(h.lib.host_saved_tracking(), saved_before,
-                         "the saved tracking must not change")
+        self.assertAlmostEqual(h.lib.host_move_axis_ra_dps(), 0.3, places=6,
+                               msg="the setpoint must be updated")
+        self.assertEqual(h.lib.host_move_axis_dec_dps(), 0.0,
+                         "the DEC setpoint must be untouched")
+        self.assertEqual(h.lib.host_manual_session(), session_before,
+                         "an update must not open a new session")
 
         self.assertEqual(h.lib.host_mount_stop(), 1)
 

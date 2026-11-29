@@ -1,0 +1,208 @@
+# MA04 — Suite CDC de validación de MoveAxis continuo
+
+Estado: pruebas escritas y validadas estáticamente. Pendiente la ejecución física
+sobre Monturita, NRM-HA y BFT (la ejecutará el usuario; ver §11).
+
+## 1. Alcance
+
+Se incorpora un grupo de pruebas CDC dedicado al nuevo ejecutor continuo de
+MoveAxis (el de MA03), validando su comportamiento **observable** a través del
+protocolo CDC-ACM (STATE/CONTROL/ACTION/CAPABILITIES). No se validan por STATE
+propiedades internas (buffers, orden de pulsos, sesión interna): esas ya se
+cubren en el harness host (`test/host/test_move_axis_*.py`), que observa los
+pulsos STEP reales.
+
+Archivos tocados en esta etapa:
+
+- `test/proto/test_move_axis_continuous.py` — nuevo grupo de pruebas (22 casos).
+- `test/Makefile` — target `test-cdc-move-axis`.
+
+No se modificó código de producción, ni el ejecutor, ni el protocolo, ni los
+perfiles, ni el emulador. No se hizo commit.
+
+## 2. Pruebas existentes reutilizadas (no duplicadas)
+
+Se revisó la suite CDC antes de agregar casos y se **reutilizaron** (sin
+reescribir) los que ya cubren el comportamiento funcional básico:
+
+- `test_man.py` — movimiento manual básico: velocidad constante (humo),
+  rechazo de consigna estacionada sin fuga de tasa, inversión, detener un eje
+  conservando el otro, liberar repetido, cambio de tasa sin liberar, límite por
+  eje, cruce de polo en horquilla.
+- `test_trk_preserve.py` — ningún movimiento (move/MoveAxis/guide) pierde el
+  modo de tracking activo; incluye MoveAxis de uno y dos ejes y cero redundante.
+- `test_stp.py` — STOP y cancelación (drena lotes y mantiene posición exacta para
+  GOTO, cancelación de GOTO encolado, restauración de tracking con `scope=manual`).
+- `test_limits.py` — límite cambiado en runtime respetado; rango invertido rechazado.
+- `test_capabilities.py` — única prueba con expectativas independientes por perfil
+  (identidad, escala mecánica, velocidades, rampa, límites, flags).
+
+El grupo nuevo **amplía** estos escenarios con la validación cuantitativa
+(desplazamiento medido vs. esperado) y con los escenarios de ciclo de vida que
+ninguna prueba CDC existente ejercitaba para MoveAxis continuo.
+
+## 3. Nuevas pruebas incorporadas
+
+`test/proto/test_move_axis_continuous.py` (22 casos):
+
+| Sección | Prueba | Propósito |
+|---|---|---|
+| 3 | `test_constant_speed_displacement` (axis × fracción, ±signo) | proporcionalidad velocidad × tiempo a velocidades baja/intermedia/alta, positivas y negativas |
+| 4 | `test_frequent_updates_equivalent` (10/20 Hz) | consigna única vs. reenviada equivalentes; sin BUSY; frecuencia efectiva registrada |
+| 5 | `test_variable_speed_sequence` (axis) | integración de secuencia (incremento, reducción, inversión, signos) en una sesión |
+| 5 | `test_both_axes_atomic_updates` | actualización atómica de ambos ejes en una misma consigna |
+| 6 | `test_fractional_accumulation` | desplazamiento sub-microstep por actualización no se pierde |
+| 7 | `test_extremely_slow_stop_is_prompt` | STOP antes del siguiente pulso; sin fault/incertidumbre; velocidad actualizable |
+| 8 | `test_axis_independence` (permutación de ejes) | el eje no perturbado conserva su desplazamiento |
+| 9 | `test_max_speed_single_axis` | un eje a velocidad máxima; proporcionalidad y ausencia de fault |
+| 9 | `test_max_speed_both_axes` | ambos ejes a velocidad máxima simultánea |
+| 10 | `test_stop_during_motion_keeps_position_exact` | STOP global drena lotes y mantiene `position_uncertain=false` |
+| 10 | `test_limit_stop_other_continues_and_reactivate` | un eje llega al límite, el otro sigue; reactivación inversa sin cero previo |
+| 10 | `test_goto_accepted_during_move_axis` | GOTO durante MoveAxis se acepta y completa al cerrar la sesión |
+| 10 | `test_track_accepted_during_move_axis` | TRACK durante MoveAxis se acepta y queda activo al cerrar la sesión |
+| 10 | `test_park_preempts_move_axis` | PARK interrumpe el MoveAxis en curso |
+
+Los escenarios de "cero localizado" y "cero global" se ejercitan en las pruebas
+de independencia (cero de un eje mientras el otro sigue) y en el cierre de cada
+medición (cero de ambos ejes), además de los ya cubiertos por `test_man.py` y
+`test_stp.py`. "Restauración del tracking" queda cubierta por `test_trk_preserve.py`.
+
+## 4. Fuente de verdad
+
+- **CAPABILITIES** aporta la reducción mecánica (`gear_ratio`), el ángulo de paso
+  completo (`full_step_deg`), los microsteps canónicos (`canonical_microsteps`),
+  la resolución angular derivada y el techo MoveAxis (`move_axis_speeds_dps[-1]`).
+- **STATE** aporta la configuración operacional efectiva: `limits`, posición en
+  pasos (`ra_steps`/`dec_steps`) y grados de eje (`ra_axis_deg`/`dec_axis_deg`),
+  `state`, `position_uncertain`, `at_park`.
+- No hay constantes por montura en el grupo nuevo. La velocidad máxima se toma de
+  `move_axis_speeds_dps[-1]`; la resolución angular es
+  `deg_per_step = full_step_deg / (canonical_microsteps · gear_ratio)`.
+- Las velocidades de las pruebas son fracciones arbitrarias del techo (p. ej.
+  `0.06, 0.35, 0.85`), deliberadamente fuera de la tabla geométrica, y se prueban
+  en ambos signos.
+
+## 5. Método de cálculo de desplazamientos esperados
+
+- **Velocidad constante**: el desplazamiento esperado es `velocidad × duración`,
+  con la duración fijada por un *deadline* de reloj monotónico (sin `sleep` fijo).
+- **Secuencias**: el esperado es la integral `Σ velocidad_i × Δt_i`, con `Δt_i`
+  medido sobre los instantes reales de envío de cada consigna (no los intervalos
+  nominales), de modo que la deriva temporal del cliente no sesga el resultado.
+- **Medición**: la posición se lee en pasos canónicos exactos (`ra_steps`,
+  `dec_steps`) y se convierte a grados con `deg_per_step`. El reloj se arranca
+  después de confirmar el primer paso emitido (excluye la latencia de apertura de
+  sesión del encolado inicial).
+
+## 6. Estrategia de tolerancias
+
+La tolerancia se deriva de la resolución angular y de las condiciones de
+ejecución, no de valores por montura:
+
+- **Velocidad constante**:
+  `tol = |rate| · _LOOKAHEAD_S + _QUANT_STEPS · deg_per_step`
+  con `_LOOKAHEAD_S = 0.10 s` (deuda de doble buffer ≈ 2 lotes ≈ 40 ms + round-trip
+  CDC + jitter del cliente) y `_QUANT_STEPS = 4` (cuantización a pasos enteros).
+- **Secuencia**: se añade `Σ|Δv| · _TRANSITION_S` con `_TRANSITION_S = 0.08 s`
+  (latencia de aplicación de un cambio de consigna: el ejecutor re-lee la consigna
+  cada iteración, acotada por su ventana de wake). La deuda de lotes final se
+  cobra sobre el máximo `|v|` de la secuencia.
+- **Frecuente vs. única**: tolerancia de equivalencia
+  `|rate| · 0.06 s + _QUANT_STEPS · deg_per_step` (jitter entre dos corridas).
+- **Fraccional**: `_FRAC_STEPS_TOTAL = 20` pasos esperados con tolerancia
+  `± _FRAC_TOL_STEPS = 5` pasos (la incertidumbre del régimen lento es la ventana
+  de wake de 50 ms + el resto fraccional final < 1 paso).
+
+Rango típico de tolerancia relativa: 5–30 %, proporcional al régimen (la parte
+alta corresponde a secuencias que invierten sentido y tienen desplazamiento neto
+pequeño respecto del recorrido total). No son bandas "lo suficientemente anchas
+para esconder defectos": una pérdida sistemática de desplazamiento (p. ej. 0 en
+lugar de N pasos en la prueba fraccional) cae muy por debajo del umbral.
+
+## 7. Limitaciones de las mediciones mediante CDC
+
+- La posición informada avanza en pasos enteros y se publica en el STATE cuando un
+  lote confirma su transmisión; en el régimen rápido el ejecutor puede llevar
+  hasta ~2 lotes comprometidos por delante. Esa deuda se drena al cero/STOP y
+  queda incluida en `_LOOKAHEAD_S`.
+- La frecuencia de actualización conseguida depende de la latencia del enlace
+  serie y del sistema; las pruebas miden la frecuencia efectiva y no asumen que un
+  `sleep` fijo la garantice (usan *deadlines* monotónicos).
+- El resto fraccional final (< 1 paso) no se emite al cerrar la sesión: es
+  intrínseco a una posición representada en pasos enteros.
+- No se puede observar por CDC el orden de pulsos ni el estado de los buffers;
+  eso queda en el harness host.
+
+## 8. Observaciones sobre el comportamiento del firmware (fuente de verdad: código)
+
+- **STOP global** y **PARK** interrumpen una sesión MoveAxis activa (barrera de
+  parada que invalida la sesión y drena los lotes).
+- **GOTO** (`action goto`) y **TRACK** (`control tracking=…`) emitidos durante una
+  sesión MoveAxis activa **se aceptan y se ejecutan al cerrar la sesión** (no la
+  interrumpen): se encolan y el ejecutor continuo no re-lee la cola. Las pruebas
+  `test_goto_accepted_during_move_axis` y `test_track_accepted_during_move_axis`
+  validan ese comportamiento observable (la orden no se pierde). Si la
+  especificación MA03 exige interrupción inmediata, se documentará como defecto de
+  producción aparte; no se modificó código en esta etapa.
+
+## 9. Ejecución
+
+Suite específica (auto-detecta el perfil; opcional `NRM_TEST_PROFILE`):
+
+```sh
+make -C test test-cdc-move-axis
+make -C test test-cdc-move-axis NRM_TEST_PROFILE=nrm_ha
+```
+
+Suite CDC completa:
+
+```sh
+make -C test test-cdc
+make -C test test-cdc-all   # requiere SERIAL_NRM_HA / SERIAL_BFT / SERIAL_MONTURITA
+```
+
+Equivalente manual:
+
+```sh
+cd test/proto
+python3 -m pytest -q test_move_axis_continuous.py          # el grupo nuevo
+NRM_TEST_PROFILE=bft python3 -m pytest -q test_move_axis_continuous.py
+python3 -m pytest -q                                      # la suite completa
+```
+
+## 10. Validaciones estáticas realizadas
+
+- `python3 -m py_compile test/proto/test_move_axis_continuous.py` — sintaxis OK.
+- `python3 -m pytest --collect-only -q` — la suite completa recolecta **212 casos**
+  (incluidos los 22 nuevos) sin conectar hardware.
+- Revisión de la fuente de verdad (disco) antes de escribir: `motors_move_axis_speed.c`,
+  `motors_motion_task.c` (ejecutor `move_axis_loop_rmt`, deuda de doble buffer,
+  régimen lento/rápido), `motors_command_queue.c`, `motors_stop.c`,
+  `proto_control.c`, `proto_state.c`, `proto_action.c`, `proto_capabilities.c`,
+  `mount_profile.h`, `axis_units.c` — para derivar el modelo de tolerancias y los
+  campos del protocolo.
+- Confirmado que no se modificó código de producción: solo `test/Makefile` y el
+  archivo nuevo de pruebas.
+- Restricciones respetadas: sin flasheo, sin movimientos físicos automáticos, sin
+  rampas/watchdogs/refactors, sin commit.
+
+## 11. Pruebas físicas pendientes
+
+El usuario ejecutará posteriormente:
+
+```sh
+make -C test test-cdc-move-axis                        # Monturita (auto-detect)
+make -C test test-cdc-move-axis NRM_TEST_PROFILE=nrm_ha
+make -C test test-cdc-move-axis NRM_TEST_PROFILE=bft
+make -C test test-cdc-all
+```
+
+Ante un fallo temporal, el mensaje de aserción de cada prueba reporta: perfil,
+velocidades solicitadas, resolución angular, duración efectiva, frecuencia
+efectiva de actualización (cuando aplica), posición inicial/final, desplazamiento
+esperado/observado, tolerancia aplicada y últimos valores relevantes — para
+distinguir un defecto funcional de una limitación temporal del cliente CDC.
+
+Puntos a vigilar en la primera pasada física: valores de `_LOOKAHEAD_S`,
+`_TRANSITION_S` y `_FRAC_TOL_STEPS` si el enlace CDC muestra latencias
+superiores a las presupuestadas en el equipo de pruebas.

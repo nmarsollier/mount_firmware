@@ -299,6 +299,7 @@ void host_reset(void) {
     motors_move_axis_version = 0;
     motors_manual_move = false;
     motors_saved_tracking = TRACKING_NONE;
+    motors_manual_running = false;
     portEXIT_CRITICAL(&motors_admission_lock);
 
     mount_set_guide_rate_ra(TRACKING_SPEED_SIDEREAL_DPS * 0.5f);
@@ -535,6 +536,8 @@ int host_guiding(void) { return motors_current_state().guiding ? 1 : 0; }
 int host_guide_truncated(void) { return motors_current_state().guide_truncated ? 1 : 0; }
 int host_position_uncertain(void) { return motors_current_state().position_uncertain ? 1 : 0; }
 int host_has_hardware_fault(void) { return motors_has_hardware_fault() ? 1 : 0; }
+float host_ra_speed(void) { return motors_current_state().ra_speed; }
+float host_dec_speed(void) { return motors_current_state().dec_speed; }
 
 /* Manual-session observability — read the session globals under their own lock
  * (motors_admission_lock), matching the production writers/readers. */

@@ -228,7 +228,10 @@ class RmtHarnessTests(unittest.TestCase):
         self.assertEqual(h.lib.host_mount_move_axis_speed(0.5, 0.0), 1)
         h.wait_status(STATUS_SLEWING)
         h.wait_until(lambda: h.lib.host_rmt_pending_pulses(0) > 0, 3.0,
-                     "batch committed")
+                     "first batch committed")
+        batch_size = h.lib.host_rmt_front_batch_pulses(0)
+        h.wait_until(lambda: h.lib.host_rmt_pending_pulses(0) >= 2 * batch_size, 3.0,
+                     "two batches committed")
 
         # 2. Fully emit the front batch, leaving the later batch un-emitted.
         h.lib.host_rmt_emit_one(0)

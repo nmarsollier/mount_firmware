@@ -74,6 +74,8 @@ class Harness:
         self._bind("host_guide_truncated", C.c_int, [])
         self._bind("host_position_uncertain", C.c_int, [])
         self._bind("host_has_hardware_fault", C.c_int, [])
+        self._bind("host_ra_speed", C.c_float, [])
+        self._bind("host_dec_speed", C.c_float, [])
         self._bind("host_manual_move", C.c_int, [])
         self._bind("host_saved_tracking", C.c_int, [])
         self._bind("host_move_axis_ra_dps", C.c_float, [])

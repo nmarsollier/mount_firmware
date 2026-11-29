@@ -67,6 +67,8 @@ class FaultAdmissionTests(unittest.TestCase):
         h.lib.host_rmt_set_absent(0)
         self.assertEqual(h.lib.host_mount_move_axis_speed(0.5, 0.0), 1)
         h.wait_status(STATUS_SLEWING)
+        h.wait_until(lambda: h.lib.host_step_count() > 0, 2.0,
+                     "the first absent batch must be committed")
 
         self.assertEqual(h.lib.host_mount_stop(), 0,
                          "a failed drain must not report a clean stop")
@@ -142,6 +144,11 @@ class FaultAdmissionTests(unittest.TestCase):
         h.lib.host_rmt_set_absent(0)
         h.lib.host_set_pause_after_process_command(0)
 
+        # Wait for the first (absent) batch to be committed before finalizing, so
+        # the finalization's drain deterministically has a batch to reconcile.
+        h.wait_until(lambda: h.lib.host_step_count() > 0, 2.0,
+                     "the first absent batch must be committed")
+
         self.assertEqual(h.lib.host_saved_tracking(), TRACKING_SIDEREAL,
                          "the manual session must have saved tracking")
 
@@ -211,6 +218,8 @@ class FaultAdmissionTests(unittest.TestCase):
         h.lib.host_rmt_set_absent(0)
         self.assertEqual(h.lib.host_mount_move_axis_speed(0.5, 0.0), 1)
         h.wait_status(STATUS_SLEWING)
+        h.wait_until(lambda: h.lib.host_step_count() > 0, 2.0,
+                     "the first absent batch must be committed")
 
         results = []
 
@@ -250,6 +259,10 @@ class FaultAdmissionTests(unittest.TestCase):
 
         h.lib.host_rmt_set_absent(0)
         h.lib.host_set_pause_after_process_command(0)
+
+        # Wait for the first (absent) batch to be committed before finalizing.
+        h.wait_until(lambda: h.lib.host_step_count() > 0, 2.0,
+                     "the first absent batch must be committed")
 
         # Full-zero finalization (both axes) → the shared finalization fails.
         self.assertEqual(h.lib.host_mount_move_axis_speed(0.0, 0.0), 0,
