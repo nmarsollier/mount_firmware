@@ -67,6 +67,7 @@ idf_component_register(
         "motors/motors_hw.c"
         "motors/motors_limits.c"
         "motors/motors_rmt.c"
+        "motors/motors_axis_exec.c"
         "motors/motors_command_queue.c"
         "motors/motors_motion_task.c"
         "motors/motors_pulse_guide.c"

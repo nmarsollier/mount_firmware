@@ -168,10 +168,6 @@ bool motors_is_valid_ra(float value);
 
 bool motors_is_valid_dec(float value);
 
-bool motors_is_valid_ra_steps(int64_t steps);
-
-bool motors_is_valid_dec_steps(int64_t steps);
-
 /* =========================================================================
  * Mechanical conversion — degrees per canonical microstep.
  * ========================================================================= */
@@ -254,6 +250,9 @@ void motors_hw_reset_dir_cache(void);
 #define STEP_MIN_LOW_TICKS   4U    /* 2 us LOW floor */
 #define STEP_MIN_PERIOD_TICKS (STEP_PULSE_TICKS + STEP_MIN_LOW_TICKS)  /* 8 ticks = 4 us */
 
+/* Symbols in one motion-step buffer — fits one GDMA descriptor. */
+#define RMT_BUFFER_SYMBOLS 256U
+
 /* =========================================================================
  * Position representation — int64_t absolute microstep counters.
  *
@@ -275,6 +274,129 @@ static inline int64_t motors_deg_to_steps(float degrees) {
     return steps;
 }
 
+/* =========================================================================
+ * Per-axis motion executor (motors_axis_exec.c)
+ *
+ * One executor instance per axis materializes a signed velocity consigna into
+ * STEP pulses.  The planner (motors_motion_task.c) owns WHAT to move and the
+ * executor owns HOW: fractional accumulation, adaptive emission, double buffer,
+ * direction, limit clamp and accounting.
+ * ========================================================================= */
+
+/* Stop/drain timeout: the bounded window a graceful stop waits for the committed
+ * batches of both axes to confirm before degrading to an abort.  It must
+ * comfortably exceed the worst in-flight work (two batches per axis, each bounded
+ * by RMT_BATCH_MAX_STEPS) at the slowest coarse slew; a drain that cannot confirm
+ * within it surfaces as position-uncertain. */
+#define MOTION_DRAIN_TIMEOUT_US  500000
+
+/* Test hook — weak no-op overridden by the host harness.  Defined (weak) in
+ * motors_motion_task.c; referenced by the axis executor's drain. */
+void motors_test_hook_drain_wait(void);
+
+/* Per-axis execution state.  Owned by the motion task (single writer), embedded
+ * in its `s_motion` state.  The planner reads the completion status (`at_limit`
+ * and the in-flight batches) and drives it through the functions below; it never
+ * writes the buffers, DIR, canonical counters or this struct directly. */
+/* Fine-motion batch geometry shared by MoveAxis and tracking/guide: the batch
+ * horizon (temporal budget of one committed batch) and the pulse ceiling.  A
+ * coarse slew overrides both with the slew's own RMT_BATCH_* constants. */
+#define AXIS_EXEC_HORIZON_TICKS  40000U
+#define AXIS_EXEC_BATCH_MAX      100U
+
+/* Per-axis execution configuration, fixed at motion start.  The three consumers
+ * differ only in these fields: MoveAxis and tracking/guide run at the canonical
+ * resolution (`spp == 1`) open-ended; a coarse slew runs `spp` canonical steps per
+ * pulse toward a finite destination with the slew's own batch horizon. */
+typedef struct {
+    bool force_single_pulse;   /* tracking/guide: always one pulse per whole step */
+    uint32_t spp;              /* canonical steps advanced by one emitted pulse */
+    int64_t target_steps;      /* finite canonical destination; INT64_MAX = open */
+    uint32_t horizon_ticks;    /* batch temporal horizon (RMT ticks) */
+    uint32_t batch_max;        /* pulse ceiling per batch */
+} axis_exec_config_t;
+
+typedef struct {
+    /* Signed applied velocity (deg/s) and the fractional accumulator, in emitted
+     * pulses (a pulse advances `spp` canonical microsteps).  The accumulator
+     * integrates the velocity that was in effect over the elapsed interval, then
+     * adopts the next consigna. */
+    float vel_dps;
+    double phase;
+    int64_t last_us;
+    int dir;   /* +1 / -1 applied physical direction, 0 = unset */
+
+    /* Emission geometry for this motion, adopted at init and never re-read from
+     * the mutable TMC state mid-motion. */
+    uint32_t spp;              /* canonical steps per emitted pulse */
+    int64_t target_steps;      /* finite canonical destination; INT64_MAX = open */
+    uint32_t horizon_ticks;    /* batch temporal horizon (RMT ticks) */
+    uint32_t batch_max;        /* pulse ceiling per batch */
+
+    /* Per-axis double buffer.  Slot 0 is the oldest committed transmission, slot
+     * 1 the newest; the buffer POINTERS swap when slot 0 confirms, so a physical
+     * buffer is reused only after its own transmission has confirmed. */
+    rmt_symbol_word_t storage[2][RMT_BUFFER_SYMBOLS];
+    rmt_symbol_word_t *buf[2];
+    uint32_t batch[2];
+    int64_t committed_us[2];   /* commit instant per slot (stuck-transmission timeout) */
+
+    bool at_limit;   /* true once the axis reached its limit and stopped */
+    bool at_target;  /* true once the axis is within one coarse pulse of (or past) its
+                      * finite destination — a velocity hint, not the completion signal */
+    bool force_single_pulse;   /* tracking/guide: always emit one pulse per whole step */
+} axis_exec_t;
+
+/* Initialize one axis executor for a fresh motion (adopt the first velocity and
+ * configuration, reset accumulator, direction, double buffer and target flag). */
+void axis_exec_init(axis_exec_t *ax, float vel_dps, int64_t now_us,
+                    const axis_exec_config_t *cfg);
+
+/* Integrate the elapsed interval with the velocity that was in effect during it,
+ * then adopt the new velocity for the next interval.  Pure math — no hardware, no
+ * emission — so the planner may call it several times (e.g. splitting an interval
+ * at a guide deadline) before emitting once.  `deg_per_pulse` is the angular
+ * displacement of one emitted pulse (canonical steps × spp). */
+void axis_exec_integrate(axis_exec_t *ax, float vel_dps, double deg_per_pulse, int64_t now_us);
+
+/* Materialize the accumulated whole pulses: confirm the completed oldest batch,
+ * emit the owed displacement in the applied direction, clamp to the limit and the
+ * finite destination, and apply a non-blocking direction change (never committing
+ * look-ahead batches during an inversion).  Returns false on a hardware fault (RMT
+ * transmission failure or a stuck unconfirmed batch). */
+bool axis_exec_step(axis_exec_t *ax, AxisId axis, double deg_per_pulse);
+
+/* Reconfigure an idle axis for the fine-resolution residual of a coarse slew: the
+ * exact signed canonical residual (computed by the planner from the confirmed
+ * counter) becomes the owed whole steps, emitted one canonical step per pulse at
+ * velocity zero.  Preserves direction, buffers and the finite destination. */
+void axis_exec_switch_to_fine(axis_exec_t *ax, int64_t residual_steps);
+
+/* Time (µs) to the next whole pulse boundary for one axis, bounded by the sleep
+ * ceiling. */
+int64_t axis_exec_next_step_us(const axis_exec_t *ax, double deg_per_pulse);
+
+/* Reconcile the committed batches of one axis after its loop ends.  Returns false
+ * when a batch could not be confirmed within the deadline. */
+bool axis_exec_drain(axis_exec_t *ax, AxisId axis, int64_t deadline_us);
+
+/* True when the axis has no pending whole step and no committed transmission — the
+ * materialization of a just-expired correction is complete (a sub-step fractional
+ * remainder does not prevent it). */
+bool axis_exec_idle(const axis_exec_t *ax);
+
+/* Clamp a batch so the axis never emits a step past its limit (used by the
+ * per-axis executor). */
+uint32_t motors_clamp_ra_batch(int64_t current, int sign, uint32_t batch, uint32_t spp);
+uint32_t motors_clamp_dec_batch(int64_t current, int sign, uint32_t batch, uint32_t spp);
+
+/* Account the two submitted batches (ping + pong) for one axis, each exactly
+ * once, within a shared deadline (used by the per-axis executor's drain).
+ * Returns false when the deadline expires with a batch unconfirmed. */
+bool motors_drain_axis_batches(uint32_t batch[2], int ping, int pong,
+                               int sign, uint32_t spp, int64_t *steps,
+                               bool (*try_wait)(void), int64_t deadline_us);
+
 esp_err_t motors_rmt_init(void);
 
 uint32_t motors_rmt_encode_steps(rmt_symbol_word_t *symbols,
@@ -283,32 +405,21 @@ uint32_t motors_rmt_encode_steps(rmt_symbol_word_t *symbols,
                                   uint32_t step_count);
 
 /*
- * Encode a bare STEP pulse (HIGH + minimal LOW).
- * For use by the tracking/guiding loop where inter-step timing
- * is handled by the accumulator + deadline, not by RMT symbols.
- * Always consumes 1 symbol.
+ * Encode a bare STEP pulse (HIGH + minimal LOW).  The inter-step timing is
+ * handled by the executor's accumulator + sleep, not by RMT symbols.  Always
+ * consumes 1 symbol.
  */
 uint32_t motors_rmt_encode_pulse(rmt_symbol_word_t *symbols);
 
-esp_err_t motors_rmt_transmit_ra(const rmt_symbol_word_t *symbols,
-                                  uint32_t num_symbols);
-
-esp_err_t motors_rmt_transmit_dec(const rmt_symbol_word_t *symbols,
-                                   uint32_t num_symbols);
-
 /*
- * Pipelined transmit — no semaphore drain before launching.
- * Used by the double-buffered slewing loop after the first batch.
+ * Pipelined transmit — no completion-semaphore drain before launching; the
+ * executor's double buffer confirms the oldest transmission before reusing it.
  */
 esp_err_t motors_rmt_transmit_no_drain_ra(const rmt_symbol_word_t *symbols,
                                            uint32_t num_symbols);
 
 esp_err_t motors_rmt_transmit_no_drain_dec(const rmt_symbol_word_t *symbols,
                                             uint32_t num_symbols);
-
-esp_err_t motors_rmt_wait_ra(TickType_t timeout_ticks);
-
-esp_err_t motors_rmt_wait_dec(TickType_t timeout_ticks);
 
 bool motors_rmt_try_wait_ra(void);
 

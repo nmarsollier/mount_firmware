@@ -4,9 +4,11 @@
  * positions via RMT+DMA step pulses.  It is the sole writer of motors_state
  * position fields during slews and tracking.
  *
- * Two execution paths, dispatched by command type:
- *   slewing_loop_rmt  — distance-bounded, ramped accel/decel, batched RMT
- *   tracking_loop_rmt — open-ended, constant velocity, fractional accumulator
+ * The per-axis executors (motors_axis_exec.c) materialize pulses; the three
+ * loops here are planners:
+ *   slewing_loop_rmt   — distance-bounded, ramped accel/decel to a destination
+ *   tracking_loop_rmt  — open-ended tracking + PulseGuide velocity offsets
+ *   move_axis_loop_rmt — continuous signed-setpoint motion
  */
 
 #include "motors_internal.h"
@@ -39,23 +41,13 @@ void __attribute__((weak)) motors_test_hook_after_motion_loop(void) {}
 #define MOTION_TASK_STACK_WORDS 6144  /* 24 KB — room for 2×256-symbol ping-pong buffers */
 #define MOTION_TASK_PRIORITY    23  /* near real-time */
 
-/* Step period ceiling in RMT ticks — used when velocity is zero or unknown. */
-#define MAX_STEP_PERIOD_TICKS (20U * 1000U * 1000U) /* 10 s at 2 MHz */
-
-/* Target batch duration in RMT ticks (≈20 ms at 2 MHz): shorter batches give
+/* Target batch duration in RMT ticks (≈160 ms at 2 MHz): shorter batches give
  * finer ramp granularity at higher CPU cost. */
 #define RMT_BATCH_TARGET_TICKS  320000U
 
-/* 256 symbols (1 KB) fits one GDMA descriptor; a batch is at most 100 steps.
- * RMT_BATCH_MAX_STEPS also bounds the uncounted error of an aborted motion
- * (≈33.75″) — accepted, since STOP during a slew is rare and stays bounded. */
-#define RMT_BUFFER_SYMBOLS  256U
+/* Batch step ceiling: also bounds the uncounted error of an aborted motion
+ * (STOP during a slew is rare and the error stays bounded by one batch). */
 #define RMT_BATCH_MAX_STEPS  100U
-
-/* Stop/drain timeout.  Worst in-flight work is two batches (ping+pong) per axis,
- * ≤100 pulses each; at the slowest coarse slew one pulse is ~0.94 ms, so
- * 2×100 pulses ≈ 190 ms.  500 ms is a ~2.6× margin. */
-#define MOTION_DRAIN_TIMEOUT_US  500000
 
 /* Idle confirmation must outlast the drain deadline plus loop-exit teardown and
  * the idle re-publish latency. */
@@ -64,33 +56,6 @@ void __attribute__((weak)) motors_test_hook_after_motion_loop(void) {}
 /* Idle queue poll period: keeps a STOP that lands while idle from sleeping past
  * the rest confirmation. */
 #define MOTION_IDLE_QUEUE_POLL_MS 100
-
-/* Single-step wait during tracking: 500 ms is a pure hang-detection bound (a
- * pulse completes in µs or never).  Deliberately ≤ MOTION_IDLE_TIMEOUT_US so a
- * STOP's rest confirmation always outlasts it. */
-#define TRACKING_STEP_TIMEOUT_US 500000
-#define TRACKING_STEP_SLICE_MS   50
-
-/* MoveAxis continuous-motion batch ceiling: bounds the committed-but-unconfirmed
- * work so a setpoint update is applied within a bounded window.  Independent of
- * RMT_BATCH_TARGET_TICKS (GoTo's ramp granularity), which is tuned for long
- * slews, not for frequent re-steering. */
-#define MOVE_AXIS_BATCH_MAX      100U
-/* MoveAxis sleep ceiling: even at a very slow rate the executor wakes at least
- * this often, so a setpoint update or STOP is never delayed by a long idle. */
-#define MOVE_AXIS_MAX_SLEEP_US   50000U
-/* Max step period (RMT ticks) that still fits a STEP pulse + idle in a single
- * RMT symbol (15-bit duration field).  Above it the idle is handled as a sleep
- * (interruptible), never as a long RMT transmission. */
-#define MOVE_AXIS_FAST_MAX_PERIOD_TICKS 32767U
-/* MoveAxis batch horizon: target duration of one committed batch, so a setpoint
- * update is applied within a bounded window and a drain stays well under
- * MOTION_DRAIN_TIMEOUT_US.  Independent of GoTo's RMT_BATCH_TARGET_TICKS. */
-#define MOVE_AXIS_HORIZON_TICKS 40000U
-
-/* Forward declarations for the MoveAxis executor helpers (defined later). */
-static double move_axis_period_ticks(double deg_per_step, float vel);
-static uint32_t move_axis_batch_size(double period_ticks);
 
 TaskHandle_t motors_motion_task_handle = NULL;
 
@@ -150,16 +115,11 @@ static struct {
     float ra_guide_offset_dps;
     float dec_guide_offset_dps;
 
-    /* Continuous MoveAxis per-axis executor state (single-writer, motion task).
-     * The signed applied velocity and fractional accumulator live here — not in
-     * motors_state — because motors_state.ra_speed/dec_speed are magnitudes
-     * reported to the protocol, while the executor needs the signed setpoint. */
-    struct {
-        float vel_dps;      /* signed applied velocity (deg/s) */
-        double phase;       /* unsubmitted owed accumulator (canonical microsteps) */
-        int64_t last_us;    /* integration reference (esp_timer_get_time) */
-        int dir;            /* +1 / -1 applied physical direction, 0 = unset */
-    } move_axis[2];
+    /* Per-axis motion executor state (single-writer, motion task).  The signed
+     * applied velocity and fractional accumulator live here — not in motors_state
+     * — because motors_state.ra_speed/dec_speed are magnitudes reported to the
+     * protocol, while the executor needs the signed setpoint. */
+    axis_exec_t exec[2];
 } s_motion;
 
 /* =========================================================================
@@ -324,6 +284,9 @@ static void begin_tracking(TrackingMode mode) {
     s_motion.dec_start = motors_state.dec_steps;
     s_motion.active_cmd_type = MOTION_CMD_TRACK;
     s_motion.active = true;
+    /* The per-axis executors are initialized at the top of tracking_loop_rmt(),
+     * never here: begin_tracking can run inline while a tracking loop is active
+     * (a tracking-mode change), and re-initializing would discard its phase. */
 }
 
 static void begin_slew(const MotionCommand *cmd) {
@@ -406,18 +369,20 @@ static void begin_move_axis(const MotionCommand *cmd) {
     motors_state.tracking = TRACKING_NONE;
     portEXIT_CRITICAL(&motors_state_lock);
 
-    /* Initialise the continuous per-axis executor state.  `dir` starts unset (0)
-     * so the first emission always drives the DIR pin; the accumulator starts at
-     * zero — the first pulse is owed only after a real integration interval. */
+    /* Initialise the per-axis executors for continuous fine motion: `dir` starts
+     * unset (0) so the first emission always drives the DIR pin; the accumulator
+     * starts at zero — the first pulse is owed only after a real integration
+     * interval. */
     int64_t now = esp_timer_get_time();
-    s_motion.move_axis[0].vel_dps = ra_sp;
-    s_motion.move_axis[0].phase = 0.0;
-    s_motion.move_axis[0].last_us = now;
-    s_motion.move_axis[0].dir = 0;
-    s_motion.move_axis[1].vel_dps = dec_sp;
-    s_motion.move_axis[1].phase = 0.0;
-    s_motion.move_axis[1].last_us = now;
-    s_motion.move_axis[1].dir = 0;
+    const axis_exec_config_t exec_cfg = {
+        .force_single_pulse = false,
+        .spp = 1,
+        .target_steps = INT64_MAX,
+        .horizon_ticks = AXIS_EXEC_HORIZON_TICKS,
+        .batch_max = AXIS_EXEC_BATCH_MAX,
+    };
+    axis_exec_init(&s_motion.exec[0], ra_sp, now, &exec_cfg);
+    axis_exec_init(&s_motion.exec[1], dec_sp, now, &exec_cfg);
 
     s_motion.move_axis_session = cmd->session;
     s_motion.active = true;
@@ -451,6 +416,8 @@ static void begin_pulse_guide(const MotionCommand *cmd) {
     /* Set active so a standalone guide pulse (READY, no tracking) runs its
      * motion loop; during tracking this is a no-op. */
     s_motion.active = true;
+    /* The executors are initialized at the top of tracking_loop_rmt() for a fresh
+     * start; a guide accepted inline while tracking must not re-initialize them. */
 }
 
 static void process_command(MotionCommand cmd) {
@@ -486,7 +453,7 @@ static void process_command(MotionCommand cmd) {
 }
 
 /* =========================================================================
- * Slew and MoveAxis — batched RMT execution
+ * Slew — distance-bounded planner for the per-axis executor
  * ========================================================================= */
 
 /* Ramp velocity in deg/s from the executor's step/centidegree state. */
@@ -499,509 +466,228 @@ static float slew_velocity_dps(float speed_dps, int64_t travelled_steps,
     return slew_ramp_velocity(&mount_profile.slew, distance_deg, travelled_deg, speed_dps);
 }
 
-/* Step period in RMT ticks for an angular speed.  `spp` (steps per pulse) is
- * captured once at motion start, so the period is never re-read from the mutable
- * TMC state mid-motion. */
-static uint32_t step_period_ticks(float velocity_dps, uint32_t spp) {
-    if (fabsf(velocity_dps) < 1e-9f)
-        return MAX_STEP_PERIOD_TICKS;
+/* Outcome of the fine-residual phase: separates a normal arrival from a limit
+ * truncation (both end the slew) and from a STOP/fault (which do not). */
+typedef enum {
+    SLEW_RESIDUAL_REACHED,   /* both counters reached their destinations */
+    SLEW_RESIDUAL_LIMIT,     /* a limit stopped an axis short of its destination */
+    SLEW_RESIDUAL_STOPPED,   /* STOP cancelled the residual */
+    SLEW_RESIDUAL_FAULTED,   /* a hardware fault interrupted the residual */
+} SlewResidualResult;
 
-    float deg_per_pulse = motors_get_deg_per_microstep() * (float) spp;
-    float period_s = deg_per_pulse / fabsf(velocity_dps);
-    uint32_t ticks = (uint32_t) (period_s * (float) RMT_RESOLUTION_HZ);
-    if (ticks < STEP_MIN_PERIOD_TICKS)
-        ticks = STEP_MIN_PERIOD_TICKS;
-    return ticks;
-}
-
-/* Clamp a batch to remaining steps and the hard max-step ceiling. */
-static uint32_t compute_batch_size(uint32_t period_ticks, uint32_t remaining) {
-    uint32_t batch = (period_ticks < RMT_BATCH_TARGET_TICKS)
-                         ? RMT_BATCH_TARGET_TICKS / period_ticks
-                         : 1;
-
-    if (batch > remaining)
-        batch = remaining;
-
-    if (batch > RMT_BATCH_MAX_STEPS)
-        batch = RMT_BATCH_MAX_STEPS;
-
-    return batch;
-}
-
-/* Clamp a batch so the axis never emits a step past its limit.  Applied per
- * batch, so a limit changed while a move is in flight still holds. */
-static uint32_t clamp_ra_batch(int64_t current, int sign, uint32_t batch, uint32_t spp) {
-    int64_t limit = (sign > 0) ? motors_deg_to_steps(motors_state.limits.ra_max)
-                               : motors_deg_to_steps(motors_state.limits.ra_min);
-    int64_t headroom = (sign > 0) ? (limit - current) : (current - limit);
-    uint32_t max_steps = (headroom > 0)
-                             ? (uint32_t)(headroom / (int64_t) spp)
-                             : 0;
-    return (batch > max_steps) ? max_steps : batch;
-}
-
-static uint32_t clamp_dec_batch(int64_t current, int sign, uint32_t batch, uint32_t spp) {
-    int64_t limit = (sign > 0) ? motors_deg_to_steps(motors_state.limits.dec_max)
-                               : motors_deg_to_steps(motors_state.limits.dec_min);
-    int64_t headroom = (sign > 0) ? (limit - current) : (current - limit);
-    uint32_t max_steps = (headroom > 0)
-                             ? (uint32_t)(headroom / (int64_t) spp)
-                             : 0;
-    return (batch > max_steps) ? max_steps : batch;
-}
-
-/* Recompute RA/DEC step-period ticks from the current ramp or constant speed. */
-static void compute_slew_periods(
-        bool is_move_axis,
-        int64_t ra_travelled,
-        int64_t dec_travelled,
-        int64_t ra_dist,
-        int64_t dec_dist,
-        int ra_distance_cds,
-        int dec_distance_cds,
-        uint32_t spp,
-        uint32_t *ra_period,
-        uint32_t *dec_period)
-{
-    if (is_move_axis) {
-        *ra_period = step_period_ticks(motors_state.ra_speed, spp);
-        *dec_period = step_period_ticks(motors_state.dec_speed, spp);
-        return;
-    }
-
-    float ra_vel = slew_velocity_dps(motors_state.ra_speed,
-                                       ra_travelled, ra_dist, ra_distance_cds);
-    float dec_vel = slew_velocity_dps(motors_state.dec_speed,
-                                      dec_travelled, dec_dist, dec_distance_cds);
-
-    *ra_period = step_period_ticks(ra_vel, spp);
-    *dec_period = step_period_ticks(dec_vel, spp);
-}
-
-/* Encode one axis batch.  Shared by the initial batch and the pre-encoded
- * batches of the double-buffered slewing loop. */
-static uint32_t encode_axis_batch(rmt_symbol_word_t *buf, uint32_t max_sym,
-                                   uint32_t batch, uint32_t period_ticks,
-                                   uint32_t spp,
-                                   float speed_dps,
-                                   int64_t base_travelled, int64_t dist_steps,
-                                   int distance_cds, bool is_move_axis)
-{
-    if (batch == 0) return 0;
-
-    if (is_move_axis) {
-        return motors_rmt_encode_steps(buf, max_sym, period_ticks, batch);
-    }
-
-    uint32_t total_sym = 0;
-    rmt_symbol_word_t *sym = buf;
-    for (uint32_t i = 0; i < batch && total_sym < max_sym; i++) {
-        int64_t travelled = base_travelled + (int64_t)i;
-        float vel = slew_velocity_dps(speed_dps, travelled, dist_steps, distance_cds);
-        uint32_t period = step_period_ticks(vel, spp);
-        uint32_t n = motors_rmt_encode_steps(sym, max_sym - total_sym,
-                                              period, 1);
-        sym += n;
-        total_sym += n;
-    }
-    return total_sym;
-}
-
-/* Correct the coarse-microstep residual after a slew: switch back to fine
- * resolution and emit one pulse per remaining canonical step.  Returns false
- * only on abort/error. */
-static bool slew_residual_correction(int64_t ra_dist, int64_t dec_dist,
-                                     uint32_t total_ra_steps, uint32_t total_dec_steps,
-                                     int ra_sign, int dec_sign, uint32_t spp)
-{
-    int ra_residual = (int)(ra_dist - (int64_t)total_ra_steps * (int64_t)spp);
-    int dec_residual = (int)(dec_dist - (int64_t)total_dec_steps * (int64_t)spp);
-
+/* Emit the fine-resolution residual of a coarse slew through the executor: switch
+ * both drivers back to the canonical resolution, hand each idle axis its exact
+ * signed canonical residual (already computed by the caller from the confirmed
+ * counter), and materialize it one canonical step per pulse at velocity zero.
+ * The result distinguishes a normal arrival from a limit truncation. */
+static SlewResidualResult slew_apply_fine_residual(int64_t ra_residual,
+                                                   int64_t dec_residual) {
     if (ra_residual == 0 && dec_residual == 0) {
-        return true;
+        return SLEW_RESIDUAL_REACHED;
     }
 
     if (!motors_microsteps_prepare(MOTION_CMD_TRACK, 0, 0)) {
-        return false;
+        return SLEW_RESIDUAL_FAULTED;
     }
 
-    rmt_symbol_word_t sym;
+    axis_exec_switch_to_fine(&s_motion.exec[0], ra_residual);
+    axis_exec_switch_to_fine(&s_motion.exec[1], dec_residual);
 
-    for (int i = 0; i < ra_residual; i++) {
-        if (!s_motion.active) return false;
-        int64_t next = motors_state.ra_steps + (int64_t)ra_sign;
-        if (!motors_is_valid_ra_steps(next)) break;
-
-        motors_rmt_encode_pulse(&sym);
-        if (motors_rmt_transmit_ra(&sym, 1) != ESP_OK
-            || motors_rmt_wait_ra(pdMS_TO_TICKS(TRACKING_STEP_TIMEOUT_US / 1000)) != ESP_OK) {
-            abort_rmt_hardware_fault();
-            return false;
+    const double deg_per_step = motors_get_deg_per_microstep();
+    while (s_motion.active) {
+        int64_t now = esp_timer_get_time();
+        for (int axis = 0; axis < 2; axis++) {
+            if (!s_motion.active) break;
+            axis_exec_t *ax = &s_motion.exec[axis];
+            AxisId id = (axis == 0) ? AXIS_RA : AXIS_DEC;
+            axis_exec_integrate(ax, 0.0f, deg_per_step, now);
+            if (!axis_exec_step(ax, id, deg_per_step)) {
+                abort_rmt_hardware_fault();
+                return SLEW_RESIDUAL_FAULTED;
+            }
         }
-        motors_state.ra_steps = next;
-    }
-
-    for (int i = 0; i < dec_residual; i++) {
-        if (!s_motion.active) return false;
-        int64_t next = motors_state.dec_steps + (int64_t)dec_sign;
-        if (!motors_is_valid_dec_steps(next)) break;
-
-        motors_rmt_encode_pulse(&sym);
-        if (motors_rmt_transmit_dec(&sym, 1) != ESP_OK
-            || motors_rmt_wait_dec(pdMS_TO_TICKS(TRACKING_STEP_TIMEOUT_US / 1000)) != ESP_OK) {
-            abort_rmt_hardware_fault();
-            return false;
+        if (!s_motion.active) break;
+        if (axis_exec_idle(&s_motion.exec[0]) && axis_exec_idle(&s_motion.exec[1])) {
+            break;
         }
-        motors_state.dec_steps = next;
+        vTaskDelay(pdMS_TO_TICKS(1));
     }
 
-    return true;
+    if (!s_motion.active) {
+        return SLEW_RESIDUAL_STOPPED;
+    }
+
+    /* Both axes are idle: verify the confirmed counters reached the requested
+     * destinations.  A limit can stop an axis short of its target (the residual
+     * is then blocked by the limit clamp); the counters stay exact at the limit,
+     * but the destination is not reached. */
+    bool reached = (motors_state.ra_steps == s_motion.ra_target)
+                && (motors_state.dec_steps == s_motion.dec_target);
+    return reached ? SLEW_RESIDUAL_REACHED : SLEW_RESIDUAL_LIMIT;
 }
 
-/* Account the two submitted batches (ping + pong) for one axis, each exactly
- * once, within a shared deadline.  Returns false when the deadline expires with
- * a batch unconfirmed. */
-static bool drain_axis_batches(uint32_t batch[2], int ping, int pong,
-                               int sign, uint32_t spp, int64_t *steps,
-                               bool (*try_wait)(void), int64_t deadline_us) {
-    while (batch[ping] > 0 || batch[pong] > 0) {
-        if (batch[ping] == 0 && batch[pong] > 0) {
-            batch[ping] = batch[pong];
-            batch[pong] = 0;
-        }
-        if (batch[ping] > 0 && try_wait()) {
-            /* Consume and account even past the deadline, so a completed batch
-             * is never lost because the *other* axis exhausted it. */
-            portENTER_CRITICAL(&motors_state_lock);
-            *steps += (int64_t) sign * (int64_t) batch[ping] * (int64_t) spp;
-            portEXIT_CRITICAL(&motors_state_lock);
-            batch[ping] = batch[pong];
-            batch[pong] = 0;
-        } else if (batch[ping] > 0) {
-            motors_test_hook_drain_wait();
-            if (motors_status_is_error(motors_state.status)) {
-                return false;
-            }
-            if (esp_timer_get_time() > deadline_us) {
-                return false;
-            }
-            vTaskDelay(pdMS_TO_TICKS(1));
-        }
-    }
-    return true;
-}
-
-/* Double-buffered slewing / move-axis loop.  Each axis advances independently
- * as its in-flight batch completes, so a slow axis never stalls a fast one. */
+/* Distance-bounded slew planner.  Each axis advances independently toward its
+ * finite destination; the common per-axis executor generates, transmits and
+ * accounts the coarse pulses while this loop owns the ramp velocity and the
+ * completion/termination decision. */
 static void slewing_loop_rmt(void) {
     int64_t ra_dist = s_motion.ra_target - s_motion.ra_start;
     int64_t dec_dist = s_motion.dec_target - s_motion.dec_start;
     if (ra_dist < 0) ra_dist = -ra_dist;
     if (dec_dist < 0) dec_dist = -dec_dist;
 
-    /* Counts below are in STEP pulses: one pulse advances `spp` canonical steps. */
+    /* One emitted pulse advances `spp` canonical steps at the active (slew)
+     * resolution; the residual is reconciled at fine resolution on completion. */
     uint32_t spp = motors_steps_per_pulse();
-    uint32_t total_ra_steps = (uint32_t) (ra_dist / (int64_t) spp);
-    uint32_t total_dec_steps = (uint32_t) (dec_dist / (int64_t) spp);
-    uint32_t ra_steps_done = 0;
-    uint32_t dec_steps_done = 0;
+    double deg_per_pulse = motors_get_deg_per_microstep() * (double) spp;
 
-    /* Distances in centidegrees for ramp threshold comparisons. */
+    int ra_sign = (s_motion.ra_target > s_motion.ra_start) ? 1 : -1;
+    int dec_sign = (s_motion.dec_target > s_motion.dec_start) ? 1 : -1;
+
+    int64_t ra_pulses = ra_dist / (int64_t) spp;
+    int64_t dec_pulses = dec_dist / (int64_t) spp;
     int distance_ra_cds = (int)(motors_steps_to_deg(ra_dist) * 100.0f);
     int distance_dec_cds = (int)(motors_steps_to_deg(dec_dist) * 100.0f);
 
-    /* Direction is constant for a slew — set DIR pins once. */
-    MotorDirection ra_dir = (s_motion.ra_target > motors_state.ra_steps)
-                                ? MOTOR_DIRECTION_POSITIVE
-                                : MOTOR_DIRECTION_NEGATIVE;
-    MotorDirection dec_dir = (s_motion.dec_target > motors_state.dec_steps)
-                                ? MOTOR_DIRECTION_POSITIVE
-                                : MOTOR_DIRECTION_NEGATIVE;
-    motors_hw_set_direction_ra(ra_dir);
-    motors_hw_set_direction_dec(dec_dir);
+    const axis_exec_config_t ra_cfg = {
+        .force_single_pulse = false,
+        .spp = spp,
+        .target_steps = s_motion.ra_target,
+        .horizon_ticks = RMT_BATCH_TARGET_TICKS,
+        .batch_max = RMT_BATCH_MAX_STEPS,
+    };
+    const axis_exec_config_t dec_cfg = {
+        .force_single_pulse = false,
+        .spp = spp,
+        .target_steps = s_motion.dec_target,
+        .horizon_ticks = RMT_BATCH_TARGET_TICKS,
+        .batch_max = RMT_BATCH_MAX_STEPS,
+    };
 
-    int ra_sign = (ra_dir == MOTOR_DIRECTION_POSITIVE) ? 1 : -1;
-    int dec_sign = (dec_dir == MOTOR_DIRECTION_POSITIVE) ? 1 : -1;
+    int64_t now = esp_timer_get_time();
+    axis_exec_init(&s_motion.exec[0],
+                   (float) ra_sign * slew_velocity_dps(motors_state.ra_speed, 0,
+                                                       ra_pulses, distance_ra_cds),
+                   now, &ra_cfg);
+    axis_exec_init(&s_motion.exec[1],
+                   (float) dec_sign * slew_velocity_dps(motors_state.dec_speed, 0,
+                                                        dec_pulses, distance_dec_cds),
+                   now, &dec_cfg);
 
-    /* Double-buffer per axis: ping = in-flight, pong = queued behind it. */
-    rmt_symbol_word_t ra_buf[2][RMT_BUFFER_SYMBOLS];
-    rmt_symbol_word_t dec_buf[2][RMT_BUFFER_SYMBOLS];
-    uint32_t ra_num[2] = {0, 0};
-    uint32_t dec_num[2] = {0, 0};
-    uint32_t ra_batch[2] = {0, 0};
-    uint32_t dec_batch[2] = {0, 0};
-    int ra_ping = 0;
-    int ra_pong = 1;
-    int dec_ping = 0;
-    int dec_pong = 1;
+    /* Drain any stale completion from a prior aborted motion. */
+    while (motors_rmt_try_wait_ra()) { }
+    while (motors_rmt_try_wait_dec()) { }
 
-    uint32_t ra_period = MAX_STEP_PERIOD_TICKS;
-    uint32_t dec_period = MAX_STEP_PERIOD_TICKS;
-    int64_t last_ramp_recalc_us = 0;
-    bool is_move_axis = (s_motion.active_cmd_type == MOTION_CMD_MOVE_AXIS);
-
-    compute_slew_periods(is_move_axis, 0, 0,
-                         (int64_t) total_ra_steps, (int64_t) total_dec_steps,
-                         distance_ra_cds, distance_dec_cds, spp,
-                         &ra_period, &dec_period);
-    last_ramp_recalc_us = esp_timer_get_time();
-
-    uint32_t ra_rem = total_ra_steps - ra_steps_done;
-    uint32_t dec_rem = total_dec_steps - dec_steps_done;
-    ra_batch[0] = compute_batch_size(ra_period, ra_rem);
-    dec_batch[0] = compute_batch_size(dec_period, dec_rem);
-    ra_batch[0] = clamp_ra_batch(motors_state.ra_steps, ra_sign, ra_batch[0], spp);
-    dec_batch[0] = clamp_dec_batch(motors_state.dec_steps, dec_sign, dec_batch[0], spp);
-
-    int64_t ra_trav_base = (int64_t)ra_sign
-                           * (motors_state.ra_steps - s_motion.ra_start) / (int64_t)spp;
-    int64_t dec_trav_base = (int64_t)dec_sign
-                            * (motors_state.dec_steps - s_motion.dec_start) / (int64_t)spp;
-
-    ra_num[0] = encode_axis_batch(ra_buf[0], RMT_BUFFER_SYMBOLS,
-                                   ra_batch[0], ra_period, spp,
-                                   motors_state.ra_speed,
-                                   ra_trav_base, (int64_t) total_ra_steps, distance_ra_cds,
-                                   is_move_axis);
-    dec_num[0] = encode_axis_batch(dec_buf[0], RMT_BUFFER_SYMBOLS,
-                                    dec_batch[0], dec_period, spp,
-                                    motors_state.dec_speed,
-                                    dec_trav_base, (int64_t) total_dec_steps, distance_dec_cds,
-                                    is_move_axis);
-
-    if (!s_motion.active) return;
-
-    esp_err_t tx_err = ESP_OK;
-    if (ra_batch[0] > 0) tx_err = motors_rmt_transmit_ra(ra_buf[0], ra_num[0]);
-    if (dec_batch[0] > 0 && tx_err == ESP_OK)
-        tx_err = motors_rmt_transmit_dec(dec_buf[0], dec_num[0]);
-    if (tx_err != ESP_OK) {
-        ESP_LOGE(TAG, "RMT transmit failed: %s", esp_err_to_name(tx_err));
-        abort_rmt_hardware_fault();
-        return;
-    }
-
-    /* Pre-encode and pre-submit the second batch while the first transmits, so
-     * the next batch starts with zero CPU-dependent gap. */
-    {
-        int64_t ra_proj = (int64_t)ra_sign
-            * (motors_state.ra_steps + (int64_t)ra_sign * (int64_t)ra_batch[0]
-               - s_motion.ra_start) / (int64_t)spp;
-        int64_t dec_proj = (int64_t)dec_sign
-            * (motors_state.dec_steps + (int64_t)dec_sign * (int64_t)dec_batch[0]
-               - s_motion.dec_start) / (int64_t)spp;
-
-        ra_rem = total_ra_steps - ra_steps_done - ra_batch[0];
-        dec_rem = total_dec_steps - dec_steps_done - dec_batch[0];
-        ra_batch[1] = compute_batch_size(ra_period, ra_rem);
-        dec_batch[1] = compute_batch_size(dec_period, dec_rem);
-        ra_batch[1] = clamp_ra_batch(motors_state.ra_steps + (int64_t)ra_sign * (int64_t)ra_batch[0] * (int64_t)spp,
-                                     ra_sign, ra_batch[1], spp);
-        dec_batch[1] = clamp_dec_batch(motors_state.dec_steps + (int64_t)dec_sign * (int64_t)dec_batch[0] * (int64_t)spp,
-                                       dec_sign, dec_batch[1], spp);
-
-        ra_num[1] = encode_axis_batch(ra_buf[1], RMT_BUFFER_SYMBOLS,
-                                       ra_batch[1], ra_period, spp,
-                                       motors_state.ra_speed,
-                                       ra_proj, (int64_t) total_ra_steps, distance_ra_cds,
-                                       is_move_axis);
-        dec_num[1] = encode_axis_batch(dec_buf[1], RMT_BUFFER_SYMBOLS,
-                                        dec_batch[1], dec_period, spp,
-                                        motors_state.dec_speed,
-                                        dec_proj, (int64_t) total_dec_steps, distance_dec_cds,
-                                        is_move_axis);
-
-        if (ra_batch[1] > 0 || dec_batch[1] > 0) {
-            tx_err = ESP_OK;
-            if (ra_batch[1] > 0)
-                tx_err = motors_rmt_transmit_no_drain_ra(ra_buf[1], ra_num[1]);
-            if (dec_batch[1] > 0 && tx_err == ESP_OK)
-                tx_err = motors_rmt_transmit_no_drain_dec(dec_buf[1], dec_num[1]);
-            if (tx_err != ESP_OK) {
-                ESP_LOGE(TAG, "RMT transmit failed: %s", esp_err_to_name(tx_err));
-                abort_rmt_hardware_fault();
-                return;
-            }
-        }
-    }
+    const int64_t fine_margin_us = 2000;
 
     while (s_motion.active) {
         motors_test_hook_loop_top();
-        /* Read the shared MoveAxis state under the admission lock so the checks
-         * below are coherent, not racy volatile reads. */
-        uint32_t setpoint_version = 0;
-        bool manual = false;
-        uint32_t session = 0;
-        if (is_move_axis) {
-            portENTER_CRITICAL(&motors_admission_lock);
-            setpoint_version = motors_move_axis_version;
-            manual = motors_manual_move;
-            session = motors_manual_session;
-            portEXIT_CRITICAL(&motors_admission_lock);
-        }
+        now = esp_timer_get_time();
 
-        /* The manual session was finalised or replaced: drain gracefully (not
-         * abort) so the committed batches are accounted and the session's own
-         * completion can be confirmed.  Checked before the version preempt below:
-         * a replacement session bumps the version too. */
-        if (is_move_axis && (!manual || session != s_motion.move_axis_session)) {
-            s_motion.active = false;
-            s_motion.graceful = true;
-            break;
-        }
-
-        /* A newer setpoint within the same session preempts this one: drain the
-         * committed batches and let the main loop re-read the setpoint. */
-        if (is_move_axis && setpoint_version != s_motion.move_axis_version) {
-            s_motion.active = false;
-            s_motion.preempted = true;
-            break;
-        }
-
-        /* Recompute ramp periods (throttled to ~5 ms). */
-        int64_t now = esp_timer_get_time();
-        if (now - last_ramp_recalc_us > 5000) {
-            int64_t ra_proj_trav = (int64_t)ra_sign
-                * (motors_state.ra_steps + (int64_t)ra_sign * (int64_t)ra_batch[ra_pong]
-                   - s_motion.ra_start) / (int64_t)spp;
-            int64_t dec_proj_trav = (int64_t)dec_sign
-                * (motors_state.dec_steps + (int64_t)dec_sign * (int64_t)dec_batch[dec_pong]
-                   - s_motion.dec_start) / (int64_t)spp;
-            compute_slew_periods(is_move_axis,
-                                 ra_proj_trav, dec_proj_trav,
-                                 (int64_t) total_ra_steps, (int64_t) total_dec_steps,
-                                 distance_ra_cds, distance_dec_cds, spp,
-                                 &ra_period, &dec_period);
-            last_ramp_recalc_us = now;
-        }
-
-        /* Advance RA when its in-flight batch completes. */
-        if (ra_steps_done < total_ra_steps
-            && ra_batch[ra_ping] > 0
-            && motors_rmt_try_wait_ra()) {
-            portENTER_CRITICAL(&motors_state_lock);
-            motors_state.ra_steps += (int64_t)ra_sign * (int64_t)ra_batch[ra_ping] * (int64_t)spp;
-            portEXIT_CRITICAL(&motors_state_lock);
-            ra_steps_done += ra_batch[ra_ping];
-            ra_batch[ra_ping] = 0;
+        /* Step each axis independently.  The ramp velocity is recomputed every
+         * iteration (at most one pulse period apart); the executor clamps to the
+         * limit and the finite destination.  A fault observed on one axis must not
+         * start a new transmission on the other in the same iteration. */
+        for (int axis = 0; axis < 2; axis++) {
             if (!s_motion.active) break;
 
-            int64_t ra_proj_trav = (int64_t)ra_sign
-                * (motors_state.ra_steps + (int64_t)ra_sign * (int64_t)ra_batch[ra_pong]
-                   - s_motion.ra_start) / (int64_t)spp;
-            ra_rem = total_ra_steps - ra_steps_done - ra_batch[ra_pong];
-            ra_batch[ra_ping] = compute_batch_size(ra_period, ra_rem);
-            ra_batch[ra_ping] = clamp_ra_batch(motors_state.ra_steps + (int64_t)ra_sign * (int64_t)ra_batch[ra_pong] * (int64_t)spp,
-                                               ra_sign, ra_batch[ra_ping], spp);
-            ra_num[ra_ping] = encode_axis_batch(ra_buf[ra_ping], RMT_BUFFER_SYMBOLS,
-                                                 ra_batch[ra_ping], ra_period, spp,
-                                                 motors_state.ra_speed,
-                                                 ra_proj_trav, (int64_t) total_ra_steps, distance_ra_cds,
-                                                 is_move_axis);
-            if (ra_batch[ra_ping] > 0) {
-                tx_err = motors_rmt_transmit_no_drain_ra(ra_buf[ra_ping], ra_num[ra_ping]);
-                if (tx_err != ESP_OK) {
-                    ESP_LOGE(TAG, "RMT transmit failed: %s", esp_err_to_name(tx_err));
-                    abort_rmt_hardware_fault();
-                    break;
-                }
+            axis_exec_t *ax = &s_motion.exec[axis];
+            AxisId id = (axis == 0) ? AXIS_RA : AXIS_DEC;
+            bool is_ra = (axis == 0);
+            int sign = is_ra ? ra_sign : dec_sign;
+            int64_t start = is_ra ? s_motion.ra_start : s_motion.dec_start;
+            int64_t steps = is_ra ? motors_state.ra_steps : motors_state.dec_steps;
+            int64_t pulses = is_ra ? ra_pulses : dec_pulses;
+            int cds = is_ra ? distance_ra_cds : distance_dec_cds;
+            float speed = is_ra ? motors_state.ra_speed : motors_state.dec_speed;
+
+            /* Travelled coarse pulses: the confirmed advance plus the committed
+             * (still in-flight) pulses, both in the applied direction. */
+            int64_t committed = (int64_t)(ax->batch[0] + ax->batch[1]);
+            int64_t travelled = sign * (steps - start) / (int64_t) spp + committed;
+
+            float vel = ax->at_target
+                ? 0.0f
+                : (float) sign * slew_velocity_dps(speed, travelled, pulses, cds);
+
+            axis_exec_integrate(ax, vel, deg_per_pulse, now);
+            if (!axis_exec_step(ax, id, deg_per_pulse)) {
+                abort_rmt_hardware_fault();
+                break;
             }
-            { int t = ra_ping; ra_ping = ra_pong; ra_pong = t; }
         }
 
-        /* Advance DEC when its in-flight batch completes. */
-        if (dec_steps_done < total_dec_steps
-            && dec_batch[dec_ping] > 0
-            && motors_rmt_try_wait_dec()) {
-            portENTER_CRITICAL(&motors_state_lock);
-            motors_state.dec_steps += (int64_t)dec_sign * (int64_t)dec_batch[dec_ping] * (int64_t)spp;
-            portEXIT_CRITICAL(&motors_state_lock);
-            dec_steps_done += dec_batch[dec_ping];
-            dec_batch[dec_ping] = 0;
-            if (!s_motion.active) break;
-
-            int64_t dec_proj_trav = (int64_t)dec_sign
-                * (motors_state.dec_steps + (int64_t)dec_sign * (int64_t)dec_batch[dec_pong]
-                   - s_motion.dec_start) / (int64_t)spp;
-            dec_rem = total_dec_steps - dec_steps_done - dec_batch[dec_pong];
-            dec_batch[dec_ping] = compute_batch_size(dec_period, dec_rem);
-            dec_batch[dec_ping] = clamp_dec_batch(motors_state.dec_steps + (int64_t)dec_sign * (int64_t)dec_batch[dec_pong] * (int64_t)spp,
-                                                  dec_sign, dec_batch[dec_ping], spp);
-            dec_num[dec_ping] = encode_axis_batch(dec_buf[dec_ping], RMT_BUFFER_SYMBOLS,
-                                                   dec_batch[dec_ping], dec_period, spp,
-                                                   motors_state.dec_speed,
-                                                   dec_proj_trav, (int64_t) total_dec_steps, distance_dec_cds,
-                                                   is_move_axis);
-            if (dec_batch[dec_ping] > 0) {
-                tx_err = motors_rmt_transmit_no_drain_dec(dec_buf[dec_ping], dec_num[dec_ping]);
-                if (tx_err != ESP_OK) {
-                    ESP_LOGE(TAG, "RMT transmit failed: %s", esp_err_to_name(tx_err));
-                    abort_rmt_hardware_fault();
-                    break;
-                }
-            }
-            { int t = dec_ping; dec_ping = dec_pong; dec_pong = t; }
-        }
-
-        if (!check_motion_conditions()) break;
         if (!s_motion.active) break;
 
-        if (ra_steps_done >= total_ra_steps && dec_steps_done >= total_dec_steps) {
-            if (slew_residual_correction(ra_dist, dec_dist, total_ra_steps, total_dec_steps,
-                                         ra_sign, dec_sign, spp)) {
-                finish_motion();
+        if (!check_motion_conditions()) break;
+
+        /* Completion: both axes are idle and can make no further coarse progress.
+         * An axis is done when it is within one coarse pulse of its destination
+         * (or exactly on it) — the residual below reconciles the rest — or when a
+         * limit has stopped it.  This is decided from the confirmed canonical
+         * counters and the limit flag, never from a transmission attempt. */
+        if (axis_exec_idle(&s_motion.exec[0]) && axis_exec_idle(&s_motion.exec[1])) {
+            int64_t ra_remaining = s_motion.ra_target - motors_state.ra_steps;
+            int64_t dec_remaining = s_motion.dec_target - motors_state.dec_steps;
+            bool ra_done = (ra_sign * ra_remaining < (int64_t) spp)
+                           || s_motion.exec[0].at_limit;
+            bool dec_done = (dec_sign * dec_remaining < (int64_t) spp)
+                            || s_motion.exec[1].at_limit;
+            if (ra_done && dec_done) {
+                SlewResidualResult rr = slew_apply_fine_residual(ra_remaining,
+                                                                 dec_remaining);
+                /* A normal arrival and a limit truncation both end the slew — the
+                 * mount returns to READY with exact counters (at the destination or
+                 * at the limit).  STOP and fault do not finish here; the post-loop
+                 * drain reconciles them. */
+                if (rr == SLEW_RESIDUAL_REACHED || rr == SLEW_RESIDUAL_LIMIT) {
+                    finish_motion();
+                }
+                break;
             }
-            break;
         }
 
-        vTaskDelay(pdMS_TO_TICKS(1));
+        /* Poll while a transmission is in flight so a STOP is observed within a
+         * tick; otherwise sleep until the next pulse boundary (interruptible),
+         * never busy-looping. */
+        if (s_motion.exec[0].batch[0] || s_motion.exec[0].batch[1]
+            || s_motion.exec[1].batch[0] || s_motion.exec[1].batch[1]) {
+            vTaskDelay(pdMS_TO_TICKS(1));
+            continue;
+        }
+
+        int64_t w_us = axis_exec_next_step_us(&s_motion.exec[0], deg_per_pulse);
+        int64_t dec_us = axis_exec_next_step_us(&s_motion.exec[1], deg_per_pulse);
+        if (dec_us < w_us) {
+            w_us = dec_us;
+        }
+        if (w_us > fine_margin_us) {
+            uint32_t sm = (uint32_t)((w_us - fine_margin_us) / 1000);
+            if (sm > 50) sm = 50;
+            if (sm < 1) sm = 1;
+            ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(sm));
+        } else {
+            ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(1));
+        }
     }
 
-    /* Graceful STOP or a setpoint preemption: account the in-flight + queued
-     * batches already submitted to RMT, so the position stays exact.  A drain
-     * that cannot complete degrades to an abort. */
-    if ((s_motion.graceful || s_motion.preempted) && !s_motion.aborted) {
+    /* Post-loop: reconcile committed batches (the same contract as MoveAxis). */
+    if (s_motion.graceful && !s_motion.aborted) {
         int64_t deadline_us = esp_timer_get_time() + MOTION_DRAIN_TIMEOUT_US;
-        bool ra_ok = drain_axis_batches(ra_batch, ra_ping, ra_pong, ra_sign, spp,
-                                        &motors_state.ra_steps, motors_rmt_try_wait_ra,
-                                        deadline_us);
-        bool dec_ok = drain_axis_batches(dec_batch, dec_ping, dec_pong, dec_sign, spp,
-                                         &motors_state.dec_steps, motors_rmt_try_wait_dec,
-                                         deadline_us);
+        bool ra_ok = axis_exec_drain(&s_motion.exec[0], AXIS_RA, deadline_us);
+        bool dec_ok = axis_exec_drain(&s_motion.exec[1], AXIS_DEC, deadline_us);
         if (!ra_ok || !dec_ok) {
             s_motion.aborted = true;
         }
     } else if (s_motion.aborted) {
-        /* Urgent abort: consume only the completions already available (deadline
-         * 0 makes the drain non-blocking); unknown partially-emitted batches
-         * surface as position_uncertain. */
-        (void) drain_axis_batches(ra_batch, ra_ping, ra_pong, ra_sign, spp,
-                                  &motors_state.ra_steps, motors_rmt_try_wait_ra,
-                                  0);
-        (void) drain_axis_batches(dec_batch, dec_ping, dec_pong, dec_sign, spp,
-                                  &motors_state.dec_steps, motors_rmt_try_wait_dec,
-                                  0);
+        (void) axis_exec_drain(&s_motion.exec[0], AXIS_RA, 0);
+        (void) axis_exec_drain(&s_motion.exec[1], AXIS_DEC, 0);
     }
 }
 
 /* =========================================================================
- * Tracking and PulseGuide — fractional-accumulator RMT pulse
+ * Tracking and PulseGuide — planner for the per-axis executor
  * ========================================================================= */
-
-/* Wait for one tracking step's completion, interrupting early on an urgent fault
- * (same predicate as check_motion_conditions).  A normal STOP is not an
- * interrupt: the committed pulse's completion is allowed to arrive within the
- * deadline. */
-static esp_err_t wait_tracking_step_done(esp_err_t (*wait)(TickType_t)) {
-    const int64_t deadline_us = esp_timer_get_time() + TRACKING_STEP_TIMEOUT_US;
-    while (true) {
-        esp_err_t e = wait(pdMS_TO_TICKS(TRACKING_STEP_SLICE_MS));
-        if (e == ESP_OK) return ESP_OK;
-        if (motors_status_is_error(motors_state.status)) return ESP_ERR_TIMEOUT;
-        if (esp_timer_get_time() > deadline_us) return ESP_ERR_TIMEOUT;
-    }
-}
 
 /* A tracking step was submitted but its completion never arrived: the pulse may
  * or may not have been emitted, so the position is untrustworthy until a
@@ -1012,99 +698,51 @@ static void mark_tracking_position_uncertain(void) {
     portEXIT_CRITICAL(&motors_state_lock);
 }
 
-/* Emit a single RA tracking step in the given direction.  Returns false when the
- * motion must abort (limit hit, RMT error). */
-static bool emit_ra_tracking_step(int direction, rmt_symbol_word_t *buffer) {
-    int64_t next = motors_state.ra_steps + (int64_t)direction;
-
-    if (!motors_is_valid_ra_steps(next)) {
-        ESP_LOGW(TAG, "RA limit at %.3f deg",
-                 (double)motors_steps_to_deg(motors_state.ra_steps));
-        s_motion.active = false;
-        /* A limit hit ends the tracking base and any in-flight guide.  Clear the
-         * deadlines so the post-loop guiding recompute sees them expired, and
-         * flag truncation if a guide was actually cut short. */
-        bool any_guide = (s_motion.ra_guide_deadline_us != 0
-                          || s_motion.dec_guide_deadline_us != 0);
-        clear_guide_state();
-        portENTER_CRITICAL(&motors_state_lock);
-        if (motors_state.status != MOTORS_STATUS_ERROR) {
-            motors_state.status = MOTORS_STATUS_READY;
-        }
-        motors_state.tracking = TRACKING_NONE;
-        motors_state.guiding = false;
-        if (any_guide) {
-            motors_state.guide_truncated = true;
-        }
-        portEXIT_CRITICAL(&motors_state_lock);
-        return false;
-    }
-
-    if (!s_motion.active)
-        return false;
-
-    motors_rmt_encode_pulse(buffer);
-    esp_err_t tx_err = motors_rmt_transmit_ra(buffer, 1);
-    if (tx_err != ESP_OK) {
-        ESP_LOGE(TAG, "RMT RA tx fail: %s", esp_err_to_name(tx_err));
-        abort_rmt_hardware_fault();
-        return false;
-    }
-
-    esp_err_t wait_err = wait_tracking_step_done(motors_rmt_wait_ra);
-    if (wait_err != ESP_OK) {
-        mark_tracking_position_uncertain();
-        abort_rmt_hardware_fault();
-        return false;
-    }
-
-    /* Account the confirmed step even if STOP arrived during the wait: a pulse
-     * whose completion was consumed must advance the counter exactly once. */
-    portENTER_CRITICAL(&motors_state_lock);
-    motors_state.ra_steps = next;
-    portEXIT_CRITICAL(&motors_state_lock);
-
-    if (!s_motion.active)
-        return false;
-
-    return true;
-}
-
-/* Open-ended tracking: integrate elapsed time into a phase accumulator and emit
- * one STEP per whole phase unit.  Only RA is stepped during tracking; DEC
- * velocity is zero.  A guide offset folds into the per-interval velocity. */
+/* Open-ended tracking and PulseGuide.  The planner computes the signed velocity
+ * of each axis — the base tracking rate plus any active guide correction — and
+ * the common per-axis executor materializes it.  A guide correction is a signed
+ * velocity offset with a deadline; when an iteration spans the deadline the
+ * planner splits the interval so a delayed task never prolongs the correction. */
 static void tracking_loop_rmt(void) {
-    const int64_t FINE_MARGIN_US = 2000;
-    const float deg_per_step = motors_get_deg_per_microstep();
+    const double deg_per_step = motors_get_deg_per_microstep();
+    const int64_t fine_margin_us = 2000;
+    int64_t last_check_us = 0;
 
-    double ra_phase = 0.0;
-    double dec_phase = 0.0;
-    int64_t last_time_us = esp_timer_get_time();
-    int64_t last_check_us = last_time_us;
+    /* Fresh start: initialize the per-axis executors with single-pulse emission.
+     * RA adopts the base rate when tracking, otherwise both axes are idle until a
+     * guide takes effect.  This runs only on a fresh entry (never on an inline
+     * TRACK/guide update), so an active executor is never re-initialized. */
+    int64_t init_now = esp_timer_get_time();
+    float init_ra = (motors_state.status == MOTORS_STATUS_TRACKING)
+                        ? motors_state.ra_speed : 0.0f;
+    const axis_exec_config_t exec_cfg = {
+        .force_single_pulse = true,
+        .spp = 1,
+        .target_steps = INT64_MAX,
+        .horizon_ticks = AXIS_EXEC_HORIZON_TICKS,
+        .batch_max = AXIS_EXEC_BATCH_MAX,
+    };
+    axis_exec_init(&s_motion.exec[0], init_ra, init_now, &exec_cfg);
+    axis_exec_init(&s_motion.exec[1], 0.0f, init_now, &exec_cfg);
 
-    int ra_dir_set = 0;   /* 0 = unknown, ±1 = last set direction */
-    int dec_dir_set = 0;
-    rmt_symbol_word_t ra_sym[RMT_BUFFER_SYMBOLS];
-    rmt_symbol_word_t dec_sym[RMT_BUFFER_SYMBOLS];
-
-    /* Effective velocities, persisted so the phase integral at the top of each
-     * iteration uses the velocity actually in effect during the elapsed
-     * interval, before any guide start/end at `now`. */
-    float ra_vel = (motors_state.status == MOTORS_STATUS_TRACKING)
-                   ? motors_state.ra_speed : 0.0f;
-    float dec_vel = 0.0f;
+    /* Drain any stale completion from a prior aborted motion. */
+    while (motors_rmt_try_wait_ra()) { }
+    while (motors_rmt_try_wait_dec()) { }
 
     while (s_motion.active) {
-        int64_t now = esp_timer_get_time();
-        double dt_s = (double)(now - last_time_us) / 1000000.0;
-        last_time_us = now;
+        int64_t now_us = esp_timer_get_time();
 
-        ra_phase += (double)ra_vel * dt_s / (double)deg_per_step;
-        dec_phase += (double)dec_vel * dt_s / (double)deg_per_step;
+        /* Capture the deadlines and the base rate in effect over the elapsed
+         * interval, before the inline drain can replace them (a just-expired
+         * correction or a tracking-mode change): the split below must use the
+         * ORIGINAL values, not the replacement. */
+        int64_t cap_ra_deadline = s_motion.ra_guide_deadline_us;
+        int64_t cap_dec_deadline = s_motion.dec_guide_deadline_us;
+        float cap_ra_speed = motors_state.ra_speed;
 
-        /* Drain queued guiding and tracking-mode updates inline (the task never
-         * returns to xQueueReceive during tracking).  SLEW and MOVE_AXIS must not
-         * run inline. */
+        /* Inline-drain queued TRACK and PULSE_GUIDE (the task never returns to
+         * xQueueReceive while tracking); a MOVE_AXIS or SLEW ends this loop so the
+         * main loop dequeues and dispatches it. */
         {
             MotionCommand queued;
             while (xQueuePeek(motion_cmd_queue, &queued, 0) == pdTRUE
@@ -1114,9 +752,6 @@ static void tracking_loop_rmt(void) {
                 process_command(queued);
             }
         }
-
-        /* A MOVE_AXIS or SLEW accepted while tracking ends this loop so the main
-         * loop dequeues and dispatches it. */
         {
             MotionCommand queued;
             if (xQueuePeek(motion_cmd_queue, &queued, 0) == pdTRUE
@@ -1127,33 +762,113 @@ static void tracking_loop_rmt(void) {
             }
         }
 
-        /* Guide expiry — checked every iteration for µs-precise termination. */
-        if (s_motion.ra_guide_deadline_us
-            && now >= s_motion.ra_guide_deadline_us) {
-            s_motion.ra_guide_deadline_us = 0;
-            s_motion.ra_guide_offset_dps = 0.0f;
-        }
-        if (s_motion.dec_guide_deadline_us
-            && now >= s_motion.dec_guide_deadline_us) {
-            s_motion.dec_guide_deadline_us = 0;
-            s_motion.dec_guide_offset_dps = 0.0f;
-            dec_dir_set = 0;
-        }
-        motors_state.guiding = (s_motion.ra_guide_deadline_us != 0
-                                || s_motion.dec_guide_deadline_us != 0);
+        /* Step each axis against the common reference. */
+        for (int axis = 0; axis < 2; axis++) {
+            if (!s_motion.active) {
+                break;
+            }
 
-        /* Velocities for the interval starting at `now`. */
-        ra_vel = (motors_state.status == MOTORS_STATUS_TRACKING)
-                 ? motors_state.ra_speed : 0.0f;
-        if (s_motion.ra_guide_deadline_us)
-            ra_vel += s_motion.ra_guide_offset_dps;
-        dec_vel = 0.0f;
-        if (s_motion.dec_guide_deadline_us)
-            dec_vel = s_motion.dec_guide_offset_dps;
+            axis_exec_t *ax = &s_motion.exec[axis];
+            AxisId id = (axis == 0) ? AXIS_RA : AXIS_DEC;
+            bool is_ra = (axis == 0);
 
-        /* Conditions check (throttled to ~500 µs). */
-        if (now - last_check_us >= 500) {
-            last_check_us = now;
+            float base = (is_ra && motors_state.status == MOTORS_STATUS_TRACKING)
+                         ? motors_state.ra_speed : 0.0f;
+            /* The base rate in effect over the elapsed interval (captured before
+             * the inline drain): the split's second leg must integrate at the OLD
+             * base, never at a rate that only applies from `now` onward. */
+            float old_base = (is_ra && motors_state.status == MOTORS_STATUS_TRACKING)
+                             ? cap_ra_speed : 0.0f;
+            int64_t deadline = is_ra ? s_motion.ra_guide_deadline_us
+                                     : s_motion.dec_guide_deadline_us;
+            float offset = is_ra ? s_motion.ra_guide_offset_dps
+                                 : s_motion.dec_guide_offset_dps;
+            /* The original deadline (captured before the inline drain): a
+             * correction that expired during this interval must still be split at
+             * that original instant even if it was replaced this iteration. */
+            int64_t old_deadline = is_ra ? cap_ra_deadline : cap_dec_deadline;
+
+            bool expired = (deadline != 0 && deadline <= now_us);
+            bool splits_interval = (old_deadline != 0 && old_deadline > ax->last_us
+                                    && old_deadline <= now_us);
+
+            if (splits_interval) {
+                /* Integrate [ax->last_us, old_deadline] with the base+correction
+                 * velocity already adopted; adopt the OLD bare base rate from here.
+                 * Math only — no transmission is committed at this historical
+                 * instant. */
+                axis_exec_integrate(ax, old_base, deg_per_step, old_deadline);
+            }
+
+            if (expired) {
+                if (is_ra) {
+                    s_motion.ra_guide_deadline_us = 0;
+                    s_motion.ra_guide_offset_dps = 0.0f;
+                } else {
+                    s_motion.dec_guide_deadline_us = 0;
+                    s_motion.dec_guide_offset_dps = 0.0f;
+                }
+            }
+
+            float vel_next = base + (expired ? 0.0f : offset);
+            axis_exec_integrate(ax, vel_next, deg_per_step, now_us);
+            if (!axis_exec_step(ax, id, deg_per_step)) {
+                mark_tracking_position_uncertain();
+                abort_rmt_hardware_fault();
+                break;
+            }
+
+            /* Tracking-specific limit semantics: an RA limit ends the tracking
+             * base (and truncates any in-flight guide); a DEC limit truncates the
+             * DEC guide while tracking continues. */
+            if (ax->at_limit) {
+                if (is_ra) {
+                    bool any_guide = (s_motion.ra_guide_deadline_us != 0
+                                      || s_motion.dec_guide_deadline_us != 0);
+                    clear_guide_state();
+                    portENTER_CRITICAL(&motors_state_lock);
+                    motors_state.tracking = TRACKING_NONE;
+                    motors_state.guiding = false;
+                    if (any_guide) {
+                        motors_state.guide_truncated = true;
+                    }
+                    portEXIT_CRITICAL(&motors_state_lock);
+                    /* End the tracking base.  READY is published by the idle
+                     * barrier only after the post-loop drain has reconciled every
+                     * committed transmission on both axes (a DEC guide may still
+                     * be in flight). */
+                    finish_motion();
+                    break;
+                } else {
+                    motors_state.guide_truncated = true;
+                    s_motion.dec_guide_deadline_us = 0;
+                    s_motion.dec_guide_offset_dps = 0.0f;
+                }
+            }
+        }
+
+        if (!s_motion.active) {
+            break;
+        }
+
+        /* Recompute the guiding flag.  A guide remains active while a deadline is
+         * set or while its accrued displacement is still being materialized (a
+         * pending whole step or a committed-but-unconfirmed transmission).  During
+         * tracking, DEC's materialization is guide-specific (its base is zero) but
+         * RA's is the tracking base, so RA is excluded; for a standalone guide both
+         * axes are guide-specific.  A sub-step fractional remainder does not
+         * prevent finalization. */
+        bool guiding = (s_motion.ra_guide_deadline_us != 0
+                        || s_motion.dec_guide_deadline_us != 0
+                        || !axis_exec_idle(&s_motion.exec[1]));
+        if (motors_state.status != MOTORS_STATUS_TRACKING) {
+            guiding = guiding || !axis_exec_idle(&s_motion.exec[0]);
+        }
+        motors_state.guiding = guiding;
+
+        /* Conditions check (throttled). */
+        if (now_us - last_check_us >= 500) {
+            last_check_us = now_us;
             if (!check_motion_conditions()) break;
             if (motors_state.status != MOTORS_STATUS_TRACKING
                 && !motors_state.guiding) {
@@ -1162,374 +877,72 @@ static void tracking_loop_rmt(void) {
             }
         }
 
-        /* Emit RA steps. */
-        while (ra_phase >= 1.0) {
-            if (ra_dir_set != 1) {
-                motors_hw_set_direction_ra(MOTOR_DIRECTION_POSITIVE);
-                ra_dir_set = 1;
-            }
-            if (!emit_ra_tracking_step(1, ra_sym)) {
-                ra_phase = 0.0;
-                return;
-            }
-            ra_phase -= 1.0;
+        /* Sleep until the next step boundary or the earliest guide deadline. */
+        int64_t w_us = axis_exec_next_step_us(&s_motion.exec[0], deg_per_step);
+        int64_t dec_us = axis_exec_next_step_us(&s_motion.exec[1], deg_per_step);
+        if (dec_us < w_us) {
+            w_us = dec_us;
         }
-        while (ra_phase <= -1.0) {
-            if (ra_dir_set != -1) {
-                motors_hw_set_direction_ra(MOTOR_DIRECTION_NEGATIVE);
-                ra_dir_set = -1;
-            }
-            if (!emit_ra_tracking_step(-1, ra_sym)) {
-                ra_phase = 0.0;
-                return;
-            }
-            ra_phase += 1.0;
+        if (s_motion.ra_guide_deadline_us) {
+            int64_t until = s_motion.ra_guide_deadline_us - now_us;
+            if (until < w_us) w_us = until;
         }
-
-        /* Emit DEC steps. */
-        while (dec_phase >= 1.0) {
-            if (dec_dir_set != 1) {
-                motors_hw_set_direction_dec(MOTOR_DIRECTION_POSITIVE);
-                dec_dir_set = 1;
-            }
-            int64_t next = motors_state.dec_steps + 1;
-            if (!motors_is_valid_dec_steps(next)) {
-                ESP_LOGW(TAG, "DEC limit at %.3f deg",
-                         (double)motors_steps_to_deg(motors_state.dec_steps));
-                motors_state.guide_truncated = true;
-                s_motion.dec_guide_deadline_us = 0;
-                s_motion.dec_guide_offset_dps = 0.0f;
-                dec_dir_set = 0;
-                dec_phase = 0.0;
-                break;
-            }
-            if (!s_motion.active) { dec_phase = 0.0; return; }
-
-            motors_rmt_encode_pulse(dec_sym);
-            esp_err_t tx_err = motors_rmt_transmit_dec(dec_sym, 1);
-            if (tx_err != ESP_OK) {
-                ESP_LOGE(TAG, "RMT DEC tx fail: %s", esp_err_to_name(tx_err));
-                abort_rmt_hardware_fault();
-                dec_phase = 0.0;
-                return;
-            }
-            esp_err_t wait_err = wait_tracking_step_done(motors_rmt_wait_dec);
-            if (wait_err != ESP_OK) {
-                mark_tracking_position_uncertain();
-                abort_rmt_hardware_fault();
-                dec_phase = 0.0;
-                return;
-            }
-            portENTER_CRITICAL(&motors_state_lock);
-            motors_state.dec_steps = next;
-            portEXIT_CRITICAL(&motors_state_lock);
-            dec_phase -= 1.0;
-            if (!s_motion.active) { dec_phase = 0.0; return; }
+        if (s_motion.dec_guide_deadline_us) {
+            int64_t until = s_motion.dec_guide_deadline_us - now_us;
+            if (until < w_us) w_us = until;
         }
-        while (dec_phase <= -1.0) {
-            if (dec_dir_set != -1) {
-                motors_hw_set_direction_dec(MOTOR_DIRECTION_NEGATIVE);
-                dec_dir_set = -1;
-            }
-            int64_t next = motors_state.dec_steps - 1;
-            if (!motors_is_valid_dec_steps(next)) {
-                ESP_LOGW(TAG, "DEC limit at %.3f deg",
-                         (double)motors_steps_to_deg(motors_state.dec_steps));
-                motors_state.guide_truncated = true;
-                s_motion.dec_guide_deadline_us = 0;
-                s_motion.dec_guide_offset_dps = 0.0f;
-                dec_dir_set = 0;
-                dec_phase = 0.0;
-                break;
-            }
-            if (!s_motion.active) { dec_phase = 0.0; return; }
-
-            motors_rmt_encode_pulse(dec_sym);
-            esp_err_t tx_err = motors_rmt_transmit_dec(dec_sym, 1);
-            if (tx_err != ESP_OK) {
-                ESP_LOGE(TAG, "RMT DEC tx fail: %s", esp_err_to_name(tx_err));
-                abort_rmt_hardware_fault();
-                dec_phase = 0.0;
-                return;
-            }
-            esp_err_t wait_err = wait_tracking_step_done(motors_rmt_wait_dec);
-            if (wait_err != ESP_OK) {
-                mark_tracking_position_uncertain();
-                abort_rmt_hardware_fault();
-                dec_phase = 0.0;
-                return;
-            }
-            portENTER_CRITICAL(&motors_state_lock);
-            motors_state.dec_steps = next;
-            portEXIT_CRITICAL(&motors_state_lock);
-            dec_phase += 1.0;
-            if (!s_motion.active) { dec_phase = 0.0; return; }
-        }
-
-        /* Time to the next step boundary, then sleep (blocking, not busy-wait,
-         * so high-rate guiding never starves lower-priority tasks). */
-        double ra_remaining = (ra_vel > 0.0) ? (1.0 - ra_phase)
-                                             : (1.0 + ra_phase);
-        double dec_remaining = (dec_vel > 0.0) ? (1.0 - dec_phase)
-                                               : (1.0 + dec_phase);
-        double ra_s = (ra_vel != 0.0) ? ra_remaining * deg_per_step / fabs((double)ra_vel) : 1e9;
-        double dec_s = (dec_vel != 0.0) ? dec_remaining * deg_per_step / fabs((double)dec_vel) : 1e9;
-        int64_t w_us = (int64_t)((ra_s < dec_s ? ra_s : dec_s) * 1000000.0);
         if (w_us < 0) w_us = 0;
 
-        /* Wake at the earliest guide deadline so a pulse ends exactly on time. */
-        {
-            int64_t now_us = esp_timer_get_time();
-            if (s_motion.ra_guide_deadline_us) {
-                int64_t until = s_motion.ra_guide_deadline_us - now_us;
-                if (until < w_us) w_us = until;
-            }
-            if (s_motion.dec_guide_deadline_us) {
-                int64_t until = s_motion.dec_guide_deadline_us - now_us;
-                if (until < w_us) w_us = until;
-            }
-            if (w_us < 0) w_us = 0;
-        }
-
-        if (w_us > FINE_MARGIN_US) {
-            uint32_t sm = (uint32_t)((w_us - FINE_MARGIN_US) / 1000);
+        if (w_us > fine_margin_us) {
+            uint32_t sm = (uint32_t)((w_us - fine_margin_us) / 1000);
             if (sm > 50) sm = 50;
             if (sm < 1) sm = 1;
             ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(sm));
-            continue;
-        }
-        if (w_us > 0) {
+        } else {
+            /* Owed (or nearly owed), or the executor cannot yet emit because a
+             * transmission is still pending: a 1 ms tick both serves the owed
+             * pulse and bounds the wait, never busy-looping. */
             ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(1));
+        }
+    }
+
+    /* Post-loop: reconcile any committed-but-unconfirmed pulse.  A committed
+     * tracking pulse whose completion never arrives is a hardware problem: it
+     * marks the position uncertain and latches a fault (matching the previous
+     * single-step executor). */
+    if (s_motion.aborted) {
+        (void) axis_exec_drain(&s_motion.exec[0], AXIS_RA, 0);
+        (void) axis_exec_drain(&s_motion.exec[1], AXIS_DEC, 0);
+        /* An already-aborted motion may still carry a committed pulse that the
+         * non-blocking drain could not confirm: it is indeterminate. */
+        if (s_motion.exec[0].batch[0] || s_motion.exec[0].batch[1]
+            || s_motion.exec[1].batch[0] || s_motion.exec[1].batch[1]) {
+            mark_tracking_position_uncertain();
+        }
+    } else {
+        int64_t deadline_us = esp_timer_get_time() + MOTION_DRAIN_TIMEOUT_US;
+        bool ra_ok = axis_exec_drain(&s_motion.exec[0], AXIS_RA, deadline_us);
+        bool dec_ok = axis_exec_drain(&s_motion.exec[1], AXIS_DEC, deadline_us);
+        if (!ra_ok || !dec_ok) {
+            mark_tracking_position_uncertain();
+            abort_rmt_hardware_fault();
         }
     }
 }
 
 /* =========================================================================
- * MoveAxis — continuous velocity executor (accumulator + adaptive emission)
+ * MoveAxis — continuous motion planner (drives the per-axis executor)
  * ========================================================================= */
 
-/* Time to the next whole step boundary for one MoveAxis axis, in µs (bounded by
- * MOVE_AXIS_MAX_SLEEP_US), or that bound when the axis is idle.  The remaining
- * fraction is measured in the velocity's direction, so a reversal where the
- * accumulator still carries the old sign yields a positive wait until it crosses
- * zero. */
-static int64_t move_axis_next_step_us(int axis) {
-    float vel = s_motion.move_axis[axis].vel_dps;
-    if (vel == 0.0f) {
-        return MOVE_AXIS_MAX_SLEEP_US;
-    }
-    double phase = s_motion.move_axis[axis].phase;
-    double remaining = (vel > 0.0f) ? (1.0 - phase) : (1.0 + phase);
-    if (remaining <= 0.0) {
-        return 0;   /* a whole step is already owed */
-    }
-    double us = remaining * motors_get_deg_per_microstep() / (double) fabsf(vel) * 1e6;
-    if (!isfinite(us) || us <= 0.0) {
-        return MOVE_AXIS_MAX_SLEEP_US;
-    }
-    if (us > (double) MOVE_AXIS_MAX_SLEEP_US) {
-        us = (double) MOVE_AXIS_MAX_SLEEP_US;
-    }
-    return (int64_t) us;
-}
-
-/* Account `steps` confirmed canonical steps for one axis (signed, already
- * multiplied by the applied direction).  The accumulator was reserved at submit,
- * so confirmation only advances the counter. */
-static void move_axis_account(int axis, int64_t steps) {
-    portENTER_CRITICAL(&motors_state_lock);
-    if (axis == 0) {
-        motors_state.ra_steps += steps;
-    } else {
-        motors_state.dec_steps += steps;
-    }
-    portEXIT_CRITICAL(&motors_state_lock);
-}
-
-/* Step period in RMT ticks for |velocity|, in double to avoid the uint32_t
- * overflow step_period_ticks() would hit at a very low velocity. */
-static double move_axis_period_ticks(double deg_per_step, float vel) {
-    return (deg_per_step / (double) fabsf(vel)) * (double) RMT_RESOLUTION_HZ;
-}
-
-/* Steps in one MoveAxis batch: bounded by the horizon and the hard ceiling. */
-static uint32_t move_axis_batch_size(double period_ticks) {
-    uint32_t count = (period_ticks < MOVE_AXIS_HORIZON_TICKS)
-                     ? (uint32_t)(MOVE_AXIS_HORIZON_TICKS / period_ticks) : 1;
-    if (count > MOVE_AXIS_BATCH_MAX) count = MOVE_AXIS_BATCH_MAX;
-    return count;
-}
-
-/* Encode + transmit one batch/pulse for `axis`: a uniform `count`-step batch in
- * the fast regime, a single 2 µs pulse (idle as sleep) in the slow regime.
- * Returns the number of steps committed (0 = nothing encoded, or a hardware
- * fault which is latched). */
-static uint32_t move_axis_emit(int axis, double period_ticks, uint32_t count,
-                               rmt_symbol_word_t *buf) {
-    uint32_t syms;
-    uint32_t steps = count;
-
-    if (period_ticks <= (double) MOVE_AXIS_FAST_MAX_PERIOD_TICKS) {
-        syms = motors_rmt_encode_steps(buf, RMT_BUFFER_SYMBOLS,
-                                       (uint32_t) period_ticks, count);
-        if (syms == 0) {
-            return 0;   /* could not encode — leave the displacement unsubmitted */
-        }
-    } else {
-        motors_rmt_encode_pulse(buf);
-        syms = 1;
-        steps = 1;
-    }
-
-    esp_err_t tx_err = (axis == 0)
-        ? motors_rmt_transmit_no_drain_ra(buf, syms)
-        : motors_rmt_transmit_no_drain_dec(buf, syms);
-    if (tx_err != ESP_OK) {
-        abort_rmt_hardware_fault();
-        return 0;
-    }
-    return steps;
-}
-
-/* Per-axis double-buffer.  Slot 0 is the oldest committed transmission, slot 1
- * the newest.  The buffer POINTERS swap when the oldest slot completes, so each
- * physical buffer is only reused after its own transmission has confirmed. */
-typedef struct {
-    rmt_symbol_word_t storage[2][RMT_BUFFER_SYMBOLS];
-    rmt_symbol_word_t *buf[2];
-    uint32_t batch[2];
-    int64_t committed_us[2];   /* commit instant per slot (stuck-transmission timeout) */
-    bool at_limit;             /* true once the axis reached its limit and stopped */
-} move_axis_dbuf_t;
-
-/* Process one axis for one loop iteration.  Confirms the completed oldest batch,
- * applies a non-blocking direction change, and commits the next batch (look-ahead
- * in the fast regime, a single pulse in the slow) into the free newest slot. */
-static void move_axis_step(int axis, double deg_per_step, float vel,
-                           move_axis_dbuf_t *db) {
-    int target_dir = (vel > 0.0f) ? 1 : (vel < 0.0f) ? -1 : 0;
-    int dir = s_motion.move_axis[axis].dir;
-
-    /* Account the completed oldest transmission (slot 0), then check the
-     * stuck-transmission timeout on whatever remains pending — never faulting a
-     * transmission whose completion was just consumed. */
-    if (db->batch[0] != 0) {
-        bool done = (axis == 0) ? motors_rmt_try_wait_ra() : motors_rmt_try_wait_dec();
-        if (done) {
-            move_axis_account(axis, (int64_t) dir * (int64_t) db->batch[0]);
-            db->batch[0] = 0;
-        }
-    }
-
-    if (db->batch[0] != 0
-        && esp_timer_get_time() - db->committed_us[0] > MOTION_DRAIN_TIMEOUT_US) {
-        abort_rmt_hardware_fault();
-        return;
-    }
-
-    /* Promote slot 1 → slot 0 (metadata, buffer pointer and commit instant) so
-     * the freed buffer is reused only after its transmission has confirmed. */
-    if (db->batch[0] == 0 && db->batch[1] != 0) {
-        db->batch[0] = db->batch[1];
-        db->batch[1] = 0;
-        rmt_symbol_word_t *t = db->buf[0];
-        db->buf[0] = db->buf[1];
-        db->buf[1] = t;
-        db->committed_us[0] = db->committed_us[1];
-    }
-
-    /* Direction change is non-blocking: stop scheduling on this axis, keep
-     * consuming its confirmations, and flip DIR only once it has no committed
-     * transmission — the other axis keeps its own pipeline undisturbed. */
-    if (target_dir != 0 && dir != target_dir) {
-        if (db->batch[0] != 0 || db->batch[1] != 0) {
-            return;
-        }
-        dir = target_dir;
-        s_motion.move_axis[axis].dir = dir;
-        if (axis == 0) {
-            motors_hw_set_direction_ra(dir > 0 ? MOTOR_DIRECTION_POSITIVE
-                                               : MOTOR_DIRECTION_NEGATIVE);
-        } else {
-            motors_hw_set_direction_dec(dir > 0 ? MOTOR_DIRECTION_POSITIVE
-                                                : MOTOR_DIRECTION_NEGATIVE);
-        }
-    }
-
-    /* Commit the next batch into the newest slot. */
-    if (target_dir == 0) {
-        db->at_limit = false;   /* idle: not stuck at a limit */
-        return;
-    }
-    if (db->batch[1] != 0) {
-        return;   /* slot full: at_limit keeps its previous value */
-    }
-
-    double period_ticks = move_axis_period_ticks(deg_per_step, vel);
-
-    /* The slow regime (a single pulse whose idle is the loop's sleep) must wait
-     * for a whole step to be owed, so consecutive pulses stay separated by the
-     * period.  The fast regime schedules ahead to keep the double-buffer busy,
-     * bounded to two batches of look-ahead debt, so the emission stays at the
-     * commanded rate rather than outpacing it. */
-    if (period_ticks > (double) MOVE_AXIS_FAST_MAX_PERIOD_TICKS) {
-        int64_t owed = (int64_t) s_motion.move_axis[axis].phase;
-        if (owed * dir <= 0) {
-            return;
-        }
-    } else {
-        double lookahead = 2.0 * (double) move_axis_batch_size(period_ticks);
-        if (s_motion.move_axis[axis].phase * (double) dir <= -lookahead) {
-            return;
-        }
-    }
-
-    uint32_t count = move_axis_batch_size(period_ticks);
-
-    /* Clamp to the limit headroom, accounting for committed-but-unconfirmed
-     * pulses (the projected position). */
-    int64_t committed = (int64_t)(db->batch[0] + db->batch[1]);
-    int64_t projected = ((axis == 0) ? motors_state.ra_steps : motors_state.dec_steps)
-                        + (int64_t) dir * committed;
-    count = (axis == 0) ? clamp_ra_batch(projected, dir, count, 1)
-                        : clamp_dec_batch(projected, dir, count, 1);
-    if (count == 0) {
-        /* At the limit: drop the pending positive whole-step displacement (the
-         * axis cannot advance) but keep the fractional remainder, so a reversal
-         * resumes at once without unbounded phase accumulation. */
-        double phase = s_motion.move_axis[axis].phase;
-        if (phase * (double) dir > 0.0) {
-            s_motion.move_axis[axis].phase -= (double)(int64_t) phase;
-        }
-        db->at_limit = true;
-        return;
-    }
-    db->at_limit = false;
-
-    uint32_t steps = move_axis_emit(axis, period_ticks, count, db->buf[1]);
-    if (steps > 0) {
-        s_motion.move_axis[axis].phase -= (double)((int64_t) steps * dir);
-        db->batch[1] = steps;
-        db->committed_us[1] = esp_timer_get_time();
-    }
-}
-
-/* Continuous MoveAxis executor: one loop, per-axis independent accumulator and
- * double-buffered emission.  The setpoint is re-read every iteration, so a
- * rate/direction change is applied at the next batch boundary without draining
- * or re-entering — the accumulator carries the pending sub-step displacement
- * across the update. */
+/* Continuous MoveAxis: one loop that re-reads the signed setpoint every
+ * iteration and drives the two per-axis executors.  A rate/direction change is
+ * applied at the next batch boundary without draining or re-entering — the
+ * executor's accumulator carries the pending sub-step displacement across the
+ * update. */
 static void move_axis_loop_rmt(void) {
     const double deg_per_step = motors_get_deg_per_microstep();
     const float max_dps = mount_profile.max_manual_dps;
     const int64_t fine_margin_us = 2000;
-
-    move_axis_dbuf_t ra_db = {0};
-    move_axis_dbuf_t dec_db = {0};
-    ra_db.buf[0] = ra_db.storage[0];
-    ra_db.buf[1] = ra_db.storage[1];
-    dec_db.buf[0] = dec_db.storage[0];
-    dec_db.buf[1] = dec_db.storage[1];
 
     /* Drain any stale completion from a prior aborted motion. */
     while (motors_rmt_try_wait_ra()) { }
@@ -1567,28 +980,21 @@ static void move_axis_loop_rmt(void) {
         motors_state.dec_speed = fabsf(dec_sp);
         portEXIT_CRITICAL(&motors_state_lock);
 
-        /* Integrate + step each axis independently. */
+        /* Step each axis independently, both against the same iteration reference
+         * so the two axes integrate over the same elapsed interval.  A fault/STOP/
+         * invalidation observed while processing one axis must not start a new
+         * transmission on the other in this same iteration. */
         int64_t now_us = esp_timer_get_time();
         for (int axis = 0; axis < 2; axis++) {
-            /* A fault/STOP/invalidation observed while processing the previous
-             * axis must not start a new transmission on this one. */
             if (!s_motion.active) {
                 break;
             }
             float sp = (axis == 0) ? ra_sp : dec_sp;
-            double dt = (double)(now_us - s_motion.move_axis[axis].last_us) / 1000000.0;
-            s_motion.move_axis[axis].last_us = now_us;
-            /* Integrate with the velocity that was in effect for the elapsed
-             * interval, then apply the new velocity to the NEXT interval — a new
-             * consigna is never applied retroactively. */
-            s_motion.move_axis[axis].phase +=
-                (double) s_motion.move_axis[axis].vel_dps * dt / deg_per_step;
-            s_motion.move_axis[axis].vel_dps = sp;
-
-            if (axis == 0) {
-                move_axis_step(0, deg_per_step, sp, &ra_db);
-            } else {
-                move_axis_step(1, deg_per_step, sp, &dec_db);
+            AxisId id = (axis == 0) ? AXIS_RA : AXIS_DEC;
+            axis_exec_integrate(&s_motion.exec[axis], sp, deg_per_step, now_us);
+            if (!axis_exec_step(&s_motion.exec[axis], id, deg_per_step)) {
+                abort_rmt_hardware_fault();
+                break;
             }
         }
 
@@ -1602,10 +1008,10 @@ static void move_axis_loop_rmt(void) {
          * manual-session completion so a subsequent zero/STOP finalises the
          * session and restores tracking.  Stopping emission on one axis is
          * distinct from finalising the whole operation. */
-        bool ra_done = (ra_sp == 0.0f) || ra_db.at_limit;
-        bool dec_done = (dec_sp == 0.0f) || dec_db.at_limit;
-        bool no_in_flight = (ra_db.batch[0] == 0 && ra_db.batch[1] == 0
-                             && dec_db.batch[0] == 0 && dec_db.batch[1] == 0);
+        bool ra_done = (ra_sp == 0.0f) || s_motion.exec[0].at_limit;
+        bool dec_done = (dec_sp == 0.0f) || s_motion.exec[1].at_limit;
+        bool no_in_flight = (s_motion.exec[0].batch[0] == 0 && s_motion.exec[0].batch[1] == 0
+                             && s_motion.exec[1].batch[0] == 0 && s_motion.exec[1].batch[1] == 0);
         if (ra_done && dec_done && no_in_flight) {
             /* Do not complete if a setpoint was published while this iteration
              * ran: it must be re-read and applied instead of being lost.  The
@@ -1628,20 +1034,16 @@ static void move_axis_loop_rmt(void) {
         /* Poll while a transmission is in flight, so a STOP is observed within a
          * tick; otherwise sleep until the next step boundary (interruptible),
          * never busy-looping. */
-        if (ra_db.batch[0] || ra_db.batch[1] || dec_db.batch[0] || dec_db.batch[1]) {
+        if (s_motion.exec[0].batch[0] || s_motion.exec[0].batch[1]
+            || s_motion.exec[1].batch[0] || s_motion.exec[1].batch[1]) {
             vTaskDelay(pdMS_TO_TICKS(1));
             continue;
         }
 
-        int64_t w_us = INT64_MAX;
-        for (int axis = 0; axis < 2; axis++) {
-            int64_t axis_us = move_axis_next_step_us(axis);
-            if (axis_us < w_us) {
-                w_us = axis_us;
-            }
-        }
-        if (w_us > MOVE_AXIS_MAX_SLEEP_US) {
-            w_us = MOVE_AXIS_MAX_SLEEP_US;
+        int64_t w_us = axis_exec_next_step_us(&s_motion.exec[0], deg_per_step);
+        int64_t dec_us = axis_exec_next_step_us(&s_motion.exec[1], deg_per_step);
+        if (dec_us < w_us) {
+            w_us = dec_us;
         }
 
         if (w_us > fine_margin_us) {
@@ -1662,20 +1064,14 @@ static void move_axis_loop_rmt(void) {
      * (non-blocking drain). */
     if (s_motion.graceful && !s_motion.aborted) {
         int64_t deadline_us = esp_timer_get_time() + MOTION_DRAIN_TIMEOUT_US;
-        bool ra_ok = drain_axis_batches(ra_db.batch, 0, 1, s_motion.move_axis[0].dir, 1,
-                                        &motors_state.ra_steps, motors_rmt_try_wait_ra,
-                                        deadline_us);
-        bool dec_ok = drain_axis_batches(dec_db.batch, 0, 1, s_motion.move_axis[1].dir, 1,
-                                         &motors_state.dec_steps, motors_rmt_try_wait_dec,
-                                         deadline_us);
+        bool ra_ok = axis_exec_drain(&s_motion.exec[0], AXIS_RA, deadline_us);
+        bool dec_ok = axis_exec_drain(&s_motion.exec[1], AXIS_DEC, deadline_us);
         if (!ra_ok || !dec_ok) {
             s_motion.aborted = true;
         }
     } else if (s_motion.aborted) {
-        (void) drain_axis_batches(ra_db.batch, 0, 1, s_motion.move_axis[0].dir, 1,
-                                  &motors_state.ra_steps, motors_rmt_try_wait_ra, 0);
-        (void) drain_axis_batches(dec_db.batch, 0, 1, s_motion.move_axis[1].dir, 1,
-                                  &motors_state.dec_steps, motors_rmt_try_wait_dec, 0);
+        (void) axis_exec_drain(&s_motion.exec[0], AXIS_RA, 0);
+        (void) axis_exec_drain(&s_motion.exec[1], AXIS_DEC, 0);
     }
 }
 

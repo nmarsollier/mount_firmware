@@ -20,7 +20,7 @@ import time
 import unittest
 
 from harness import (Harness, STATUS_TRACKING, STATUS_ERROR, STATUS_READY,
-                     TRACKING_SIDEREAL, TRACKING_NONE)
+                     TRACKING_SIDEREAL, TRACKING_LUNAR, TRACKING_NONE)
 
 
 class TrackingAbortTests(unittest.TestCase):
@@ -186,6 +186,34 @@ class TrackingAbortTests(unittest.TestCase):
                          "the fault must be latched before the stop returns")
         self.assertEqual(h.lib.host_status(), STATUS_ERROR)
         self.assertEqual(h.lib.host_admission_closed(), 1)
+
+    def test_inline_tracking_mode_change_preserves_pending_step(self):
+        """E01: an inline TRACK command (tracking-mode change) while a step is
+        committed-but-unconfirmed must not re-initialize the executor — the pending
+        step stays accounted and the position keeps advancing."""
+        h = self.h
+        self._start_controlled_tracking()
+
+        known = self._account_known_steps(1)
+
+        # Commit the next step and emit it physically; its completion is not yet
+        # published, so it is pending in the executor's double buffer.
+        h.wait_until(lambda: h.lib.host_rmt_pending_pulses(0) > 0, 3.0,
+                     "step committed")
+        h.lib.host_rmt_emit(0)
+
+        # Change the tracking mode inline.  This is drained inside the running
+        # tracking loop and must not reset the executor, which would discard the
+        # pending step.
+        self.assertEqual(h.lib.host_mount_tracking(TRACKING_LUNAR), 1)
+
+        # Publish the pending completion; the step must be accounted exactly once.
+        h.lib.host_rmt_complete(0)
+        h.wait_until(lambda: h.lib.host_ra_steps() == known + 1, 3.0,
+                     "pending step accounted")
+
+        self.assertEqual(h.lib.host_tracking(), TRACKING_LUNAR,
+                         "tracking mode must change")
 
 
 if __name__ == "__main__":

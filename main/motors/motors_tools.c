@@ -88,11 +88,3 @@ bool motors_is_valid_ra(float value) {
 bool motors_is_valid_dec(float value) {
     return value >= motors_state.limits.dec_min && value <= motors_state.limits.dec_max;
 }
-
-bool motors_is_valid_ra_steps(int64_t steps) {
-    return motors_is_valid_ra(motors_steps_to_deg(steps));
-}
-
-bool motors_is_valid_dec_steps(int64_t steps) {
-    return motors_is_valid_dec(motors_steps_to_deg(steps));
-}

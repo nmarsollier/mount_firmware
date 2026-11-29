@@ -150,12 +150,12 @@ static esp_err_t create_channel(gpio_num_t gpio, rmt_chan_ctx_t *ctx,
     }
 
     /*
-     * Counting semaphore (not binary).  The double-buffered slew loop keeps up
-     * to two transactions in flight per axis.  When one axis runs slower than
-     * the other (e.g. RA still accelerating while DEC cruises), both of the
-     * faster axis's batches can complete before the loop's next wait, and a
-     * binary semaphore drops the second completion.  That lost token makes the
-     * loop block until the 500 ms wait times out and aborts the whole motion.
+     * Counting semaphore (not binary).  The per-axis executor keeps up to two
+     * transactions in flight per axis (its double buffer).  When one axis runs
+     * slower than the other, both of the faster axis's batches can complete
+     * before the next confirm, and a binary semaphore drops the second
+     * completion.  That lost token makes the executor block until the 500 ms
+     * timeout and abort the whole motion.
      */
     ctx->done_sem = xSemaphoreCreateCounting(RMT_TRANS_QUEUE_DEPTH, 0);
     if (ctx->done_sem == NULL) {
@@ -387,49 +387,10 @@ static esp_err_t ensure_channel_enabled(rmt_chan_ctx_t *ctx)
 }
 
 /*
- * Drain any stale semaphore count — used once at the start of a
- * pipelined motion loop to clear residue from a prior abort.
- */
-static void drain_channel(rmt_chan_ctx_t *ctx)
-{
-    if (ctx->done_sem != NULL) {
-        while (xSemaphoreTake(ctx->done_sem, 0) == pdTRUE) { }
-    }
-}
-
-/*
- * Transmit symbols on one channel.  Drains any stale semaphore count
- * before launching the transmission.  Used by standalone (non-pipelined)
- * callers such as the tracking loop.
- */
-static esp_err_t transmit_channel(rmt_chan_ctx_t *ctx,
-                                   const rmt_symbol_word_t *symbols,
-                                   uint32_t num_symbols)
-{
-    esp_err_t err = ensure_channel_enabled(ctx);
-    if (err != ESP_OK) return err;
-
-    /* Drain any stale semaphore count from a previous abort. */
-    drain_channel(ctx);
-
-    rmt_transmit_config_t tx_cfg = {
-        .loop_count = 0,
-    };
-
-    size_t payload_bytes = num_symbols * sizeof(rmt_symbol_word_t);
-    err = rmt_transmit(ctx->channel, ctx->encoder,
-                       symbols, payload_bytes, &tx_cfg);
-    if (err != ESP_OK) {
-        ESP_LOGE(TAG, "rmt_transmit failed: %s", esp_err_to_name(err));
-    }
-    return err;
-}
-
-/*
- * Transmit without draining the semaphore — used by pipelined callers
- * that manage the semaphore count explicitly (double-buffered slewing).
- * The caller must have drained the semaphore once before the first
- * pipelined transmit, then rely on wait + transmit ordering thereafter.
+ * Transmit without draining the completion semaphore — used by the per-axis
+ * executor's double buffer, which confirms the oldest transmission before
+ * reusing its buffer (the semaphore count is consumed by the try-wait path, not
+ * drained here).
  */
 static esp_err_t transmit_channel_no_drain(rmt_chan_ctx_t *ctx,
                                             const rmt_symbol_word_t *symbols,
@@ -451,20 +412,8 @@ static esp_err_t transmit_channel_no_drain(rmt_chan_ctx_t *ctx,
     return err;
 }
 
-/* Standalone transmit — drains semaphore before launching. */
-esp_err_t motors_rmt_transmit_ra(const rmt_symbol_word_t *symbols,
-                                  uint32_t num_symbols)
-{
-    return transmit_channel(&s_rmt.ra, symbols, num_symbols);
-}
-
-esp_err_t motors_rmt_transmit_dec(const rmt_symbol_word_t *symbols,
-                                   uint32_t num_symbols)
-{
-    return transmit_channel(&s_rmt.dec, symbols, num_symbols);
-}
-
-/* Pipelined transmit — no semaphore drain. Caller manages drain once upfront. */
+/* Pipelined transmit — no completion-semaphore drain; the executor's double
+ * buffer confirms the oldest transmission before reusing it. */
 esp_err_t motors_rmt_transmit_no_drain_ra(const rmt_symbol_word_t *symbols,
                                            uint32_t num_symbols)
 {
@@ -478,39 +427,15 @@ esp_err_t motors_rmt_transmit_no_drain_dec(const rmt_symbol_word_t *symbols,
 }
 
 /* --------------------------------------------------------------------------
- * Wait — block on semaphore until ISR signals completion
+ * Completion poll — non-blocking
  * -------------------------------------------------------------------------- */
-
-esp_err_t motors_rmt_wait_ra(TickType_t timeout_ticks)
-{
-    if (s_rmt.ra.done_sem == NULL) {
-        return ESP_ERR_INVALID_STATE;
-    }
-    if (xSemaphoreTake(s_rmt.ra.done_sem, timeout_ticks) == pdTRUE) {
-        return ESP_OK;
-    }
-    ESP_LOGW(TAG, "RA wait timeout");
-    return ESP_ERR_TIMEOUT;
-}
-
-esp_err_t motors_rmt_wait_dec(TickType_t timeout_ticks)
-{
-    if (s_rmt.dec.done_sem == NULL) {
-        return ESP_ERR_INVALID_STATE;
-    }
-    if (xSemaphoreTake(s_rmt.dec.done_sem, timeout_ticks) == pdTRUE) {
-        return ESP_OK;
-    }
-    ESP_LOGW(TAG, "DEC wait timeout");
-    return ESP_ERR_TIMEOUT;
-}
 
 /*
  * Non-blocking completion poll — returns true if the channel's latest
- * transmission has completed (and consumes the done flag).  Used by the
- * decoupled slewing loop to advance each axis independently, so a slow
- * axis never stalls a fast one.  "Not done yet" is the normal case here,
- * so it deliberately does not log.
+ * transmission has completed (and consumes the done flag).  The per-axis
+ * executor confirms each committed batch this way, so a slow axis never
+ * stalls a fast one.  "Not done yet" is the normal case here, so it
+ * deliberately does not log.
  */
 bool motors_rmt_try_wait_ra(void)
 {

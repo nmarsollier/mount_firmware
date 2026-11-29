@@ -645,6 +645,22 @@ int host_enqueue_slew(float ra_target_deg, float dec_target_deg, float speed_dps
     return motors_queue_put(&cmd) ? 1 : 0;
 }
 
+/* Enqueue an absolute SLEW with independent per-axis speeds, so a test can drive
+ * the single-axis relative-slew path (one axis stationary with zero speed). */
+int host_enqueue_slew_rates(float ra_target_deg, float dec_target_deg,
+                            float ra_speed, float dec_speed) {
+    MotionCommand cmd = {
+        .type = MOTION_CMD_SLEW,
+        .ra_target_deg = ra_target_deg,
+        .dec_target_deg = dec_target_deg,
+        .ra_speed = ra_speed,
+        .dec_speed = dec_speed,
+        .tracking_mode = TRACKING_NONE,
+        .relative = false,
+    };
+    return motors_queue_put(&cmd) ? 1 : 0;
+}
+
 /* Real slew producer — drives the production admission path (validation,
  * tracking pause/resume, enqueue), not a raw enqueue. */
 int host_slew_to_angle(float ra_deg, float dec_deg, int speed_rate) {
@@ -690,6 +706,14 @@ void host_set_ra_deg(float deg) {
 void host_set_dec_deg(float deg) {
     portENTER_CRITICAL(&motors_state_lock);
     motors_state.dec_steps = motors_deg_to_steps(deg);
+    portEXIT_CRITICAL(&motors_state_lock);
+}
+
+/* Test-only: shrink the RA max operational limit in place, without the STOP the
+ * production setter enforces, so a test can truncate a slew mid-flight. */
+void host_set_ra_max_limit(float deg) {
+    portENTER_CRITICAL(&motors_state_lock);
+    motors_state.limits.ra_max = deg;
     portEXIT_CRITICAL(&motors_state_lock);
 }
 

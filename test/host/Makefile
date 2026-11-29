@@ -24,7 +24,7 @@ MOTOR_SRCS := \
   motors_get_move_axis_speed.c motors_get_slewing_speed.c motors_slew_to_angle.c \
   motors_move_axis_speed.c motors_start_tracking.c \
   motors_stop.c motors_park.c motors_unpark.c motors_tools.c motors_hw.c motors_rmt.c \
-  motors_command_queue.c motors_motion_task.c motors_pulse_guide.c \
+  motors_axis_exec.c motors_command_queue.c motors_motion_task.c motors_pulse_guide.c \
   motors_is_pulse_guiding.c motors_microsteps.c motors_power.c
 
 MOUNT_SRCS := \
