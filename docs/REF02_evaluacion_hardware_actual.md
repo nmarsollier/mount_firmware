@@ -210,7 +210,41 @@ REF01 deje un ejecutor unificado estable, ni mezclarlo con el cierre de MA04. Si
 experimento mostrara que el jitter del timer degrada el guiado en PHD2, la salida de
 reversa ya está prevista (REF02 §27.5: conservar REF01) — no hay camino bloqueante.
 
-## 8. Pendiente
+## 8. Mantenibilidad y mantenimiento asistido por IA
+
+Un criterio que suele quedar fuera de la lista de REF02 §24 y que aquí pesa mucho: qué
+tan bien modela y corrige un agente de IA (o un humano nuevo en el código) cada
+estrategia.
+
+- **La nueva es mucho más fácil de modelar.** Su modelo mental es matemático y
+  compacto: *la posición deseada avanza según una curva; se emite un pulso cuando el
+  error llega a un quantum*. Es un core loop de ~10 líneas con 4–5 variables. La actual
+  es una máquina de estados operativa (batches, doble buffer, callbacks `tx_done`,
+  drenaje, DIR) que hay que reconstruir entera para corregir cualquier parte.
+- **Los bugs quedan localizados y testeables.** En la nueva, un defecto se manifiesta
+  como deriva, paso espurio en el cruce por cero u overflow de punto fijo: arreglos de
+  pocas líneas, verificables con un test host contra referencia independiente. En la
+  actual, un defecto se reparte entre canal RMT, doble buffer, drenaje y contabilidad,
+  y exige semántica de hardware (símbolos RMT, DMA, ciclo de vida del canal).
+- **Menos estado y menos concurrencia** (≈ 6 campos por eje y un solo punto de
+  sincronización) reducen la superficie donde introducir una condición de carrera.
+
+Concreto para este proyecto: la deriva de MA04 tiene cuatro hipótesis según el
+Plan_Global (emisión RMT, contabilidad, transición MRES/chopper, pérdida mecánica). La
+nueva estrategia **colapsa dos de las cuatro por diseño** (no hay comprometido-vs-
+confirmado ni codificación de batches), reduciendo el espacio de búsqueda antes de
+depurar.
+
+Matices: la actual lleva contexto acumulado (probada y con invariantes comentadas) y
+puede corregirse, pero cada corrección es cara en atención; la nueva concentra el riesgo
+en un único ISR chico y puro, que es el caso ideal para un agente. Esto habla de
+*modelabilidad*, no de corrección física: el backlash y el jitter son los mismos en
+ambas. Se propone tomarlo como criterio de decisión junto a seguridad y precisión
+(REF02 §24).
+
+---
+
+## 9. Pendiente
 
 - REF02.1 (análisis matemático formal): desarrollado en
   `docs/REF02_analisis_numerico.md` — microsteps, carga de CPU, precisión,
