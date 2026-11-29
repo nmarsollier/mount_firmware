@@ -1,14 +1,7 @@
 """ACTIONS adicionales — move relativo y límites (agregados al protocolo)."""
 import pytest
 
-from conftest import axis_position, set_current_as_home, wait_not_moving
-
-
-@pytest.fixture(autouse=True)
-def _settle(proto):
-    yield
-    proto.action("stop")
-    proto.control(tracking="none")
+from conftest import axis_position, wait_not_moving
 
 
 def test_move_relative_ra(proto):
@@ -40,16 +33,7 @@ def test_move_rejects_bad_axis(proto):
         proto.action("move", axis="x", degrees=5.0, speed=4)
 
 
-def test_limits_set_home(proto):
-    """ACTION limits set_home marca la posición actual como home."""
-    proto.action("home")
-    wait_not_moving(proto)
-    proto.action("move", axis="ra", degrees=10.0, speed=4)
-    wait_not_moving(proto)
-    set_current_as_home(proto)
-    assert proto.state()["at_home"] is True
-
-
+@pytest.mark.modify_limits
 def test_limits_clear(proto):
     """ACTION limits clear_limits restaura los límites de fábrica."""
     proto.action("limits", param="clear_limits")

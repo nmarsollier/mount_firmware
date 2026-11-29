@@ -86,11 +86,36 @@ def expected_profile(caps):
 
 # ── capability-driven selection ─────────────────────────────────────
 
+def pytest_addoption(parser):
+    parser.addoption(
+        "--allow-limit-modification", action="store_true", default=False,
+        help="run tests that modify operational limits (development mounts only)")
+
+
 def pytest_configure(config):
     config.addinivalue_line(
         "markers", "requires(*caps): run only if the mount declares every listed capability")
     config.addinivalue_line(
         "markers", "geometry(*geoms): run only on the listed declared geometry")
+    config.addinivalue_line(
+        "markers", "modify_limits: modifies operational limits (excluded by default)")
+
+
+def pytest_collection_modifyitems(config, items):
+    """Skip limit-modifying tests unless --allow-limit-modification is given.
+
+    The protocol cannot restore arbitrary operational limits (only ``set_*`` at the
+    current position or ``clear_limits`` to factory defaults), so these tests must
+    not run against a user's configured mount.  Development mounts that are
+    prepared to have their limits changed opt in explicitly.
+    """
+    if config.getoption("--allow-limit-modification"):
+        return
+    skip = pytest.mark.skip(reason="modifies operational limits; run with "
+                                   "--allow-limit-modification on a dev mount")
+    for item in items:
+        if item.get_closest_marker("modify_limits"):
+            item.add_marker(skip)
 
 
 def _incompatible_reason(node, caps):
@@ -139,14 +164,22 @@ def wait_slewing(proto, timeout=10):
 
 
 def wait_not_moving(proto, timeout=90):
-    """Wait until the mount is idle and stays idle across one poll."""
+    """Wait until the mount is idle and stays idle across one poll.
+
+    This only confirms rest (STATE ready/tracking/parked across two reads); it does
+    NOT prove that a just-issued command actually ran.  Every STATE read goes
+    through ``_ensure_safe``, so a hardware fault, a lost reference
+    (position_uncertain) or a communication failure aborts the whole suite with a
+    non-zero exit — never just the current test.  A plain timeout (the mount never
+    stops) still raises AssertionError for this test only.
+    """
     deadline = time.monotonic() + timeout
     last = None
     while time.monotonic() < deadline:
-        last = proto.state()
+        last = _ensure_safe(proto, "while waiting to stop")
         if last["state"] in ("ready", "tracking", "parked"):
             time.sleep(0.25)
-            last = proto.state()
+            last = _ensure_safe(proto, "while confirming rest")
             if last["state"] in ("ready", "tracking", "parked"):
                 return
         else:
@@ -242,23 +275,86 @@ def goto_and_arrive(proto, ra, dec, speed=4):
     wait_not_moving(proto)
 
 
-# Tracks the axis position at which `set_home` was applied during the current
-# test, so teardown can move the mount back and re-establish the real home.
-# `set_home` re-zeros the axis counters, shifting the origin; the physical
-# limits are defined relative to it, so a shifted origin is unsafe.
-_pending_home_restore = []
+# Canonical steps within which `home` must land the counters at the origin.  The
+# home slew targets exactly (0,0) and its residual correction is exact, so 1 step
+# is a defensive margin, not a real tolerance.
+_HOME_STEP_TOL = 1
+
+# Exit code for a safety abort: non-zero so a scripted run detects the failure
+# (pytest.exit defaults to 0 = success).
+_ABORT_RETURNCODE = 3
 
 
-def set_current_as_home(proto):
-    """Set the current axis position as home, remembering it for teardown.
+def _ensure_safe(proto, when):
+    """Abort the suite (non-zero exit) if the mount is in ERROR or position_uncertain.
 
-    Prefer this over the raw `limits set_home` action: the autouse
-    `_restore_home_after_set_home` fixture moves the mount back and re-homes so
-    the physical limits stay aligned with the real origin.  The mount must not
-    be moved again after this call within the same test.
+    Reads STATE with direct field access — a missing field is an error, never
+    silently treated as a safe/zero value.
     """
-    _pending_home_restore.append(axis_position(proto))
-    proto.action("limits", param="set_home")
+    try:
+        st = proto.state()
+        state = st["state"]
+        uncertain = st["position_uncertain"]
+    except Exception as exc:
+        pytest.exit(f"cannot read STATE {when} ({exc}); link down or missing fields — aborting",
+                    returncode=_ABORT_RETURNCODE)
+    if state == "error":
+        pytest.exit(f"mount in ERROR {when} — aborting the suite",
+                    returncode=_ABORT_RETURNCODE)
+    if uncertain:
+        pytest.exit(f"position_uncertain {when} — aborting the suite "
+                    "(never re-reference HOME automatically)",
+                    returncode=_ABORT_RETURNCODE)
+    return st
+
+
+def _safe_stop(proto):
+    """Best-effort safe stop — the abort below is the real failure signal."""
+    try:
+        proto.action("stop")
+    except Exception:
+        pass
+
+
+def home_to_origin(proto, timeout=60):
+    """Return to the existing origin and guarantee a certain, safe reference.
+
+    Uses only ``action home`` (return to the *existing* origin) — never redefines
+    HOME.  Any failure to return or confirm rest stops the mount (best-effort) and
+    aborts the whole suite with a non-zero exit code; no other movement runs.
+    """
+    _ensure_safe(proto, "before homing")
+
+    try:
+        proto.action("home")
+        wait_until(lambda: axis_position(proto),
+                   lambda p: abs(p["ra_steps"]) <= _HOME_STEP_TOL
+                             and abs(p["dec_steps"]) <= _HOME_STEP_TOL,
+                   timeout, "home to reach the origin")
+        wait_not_moving(proto, timeout=timeout)
+    except Exception as exc:
+        _safe_stop(proto)
+        pytest.exit(f"home failed or did not confirm rest ({exc}) — aborting",
+                    returncode=_ABORT_RETURNCODE)
+
+    try:
+        st = proto.state()
+    except Exception as exc:
+        _safe_stop(proto)
+        pytest.exit(f"cannot read STATE after home ({exc}) — aborting",
+                    returncode=_ABORT_RETURNCODE)
+
+    if st["state"] == "error":
+        pytest.exit("mount entered ERROR during home — aborting the suite",
+                    returncode=_ABORT_RETURNCODE)
+    if st["position_uncertain"]:
+        pytest.exit("position_uncertain after home — aborting the suite",
+                    returncode=_ABORT_RETURNCODE)
+    if abs(st["ra_steps"]) > _HOME_STEP_TOL or abs(st["dec_steps"]) > _HOME_STEP_TOL:
+        pytest.exit("home did not reach the origin "
+                    f"(ra_steps={st['ra_steps']}, dec_steps={st['dec_steps']}) — aborting",
+                    returncode=_ABORT_RETURNCODE)
+    return st
 
 
 def wait_tracking(proto, mode, timeout=10):
@@ -323,56 +419,79 @@ def _home_each_module(request, proto, caps, expected_profile):
             reason = "all tests in this module are incompatible with the connected mount"
     if reason:
         pytest.skip(reason)
+    _ensure_safe(proto, "before module home")
     try:
         proto.action("unpark")
         proto.action("stop")
-        proto.action("home")
-        wait_not_moving(proto, timeout=40)
-        proto.action("limits", param="clear_limits")
-    except Exception:
-        pass
+    except Exception as exc:
+        pytest.exit(f"module preparation failed ({exc}) — aborting",
+                    returncode=_ABORT_RETURNCODE)
+    home_to_origin(proto)
 
 
 @pytest.fixture(autouse=True)
-def _settle(proto, expected_profile):
-    """Start every test from a known READY state (no motion, no manual rates)."""
-    try:
-        proto.action("stop")
-        proto.control(manual_ra_dps=0.0, manual_dec_dps=0.0)
-    except Exception:
-        pass   # the link may be stale after a reconnect
-    yield
-    try:
-        proto.action("stop")
-        proto.control(manual_ra_dps=0.0, manual_dec_dps=0.0)
-    except Exception:
-        pass
+def _settle(proto, expected_profile, _abort_on_unsafe_state):
+    """Reset to a known READY state (no motion, no manual rates) around each test.
 
+    Depends on ``_abort_on_unsafe_state`` so the safety gate runs before this
+    reset (setup) and after it (teardown), without relying on implicit order.
+    Any STOP/preparation/communication failure aborts the suite (non-zero exit).
 
-@pytest.fixture(autouse=True)
-def _restore_home_after_set_home(proto):
-    """Undo any `set_home` the test applied, or abort the whole suite.
-
-    A test that calls `set_current_as_home()` shifts the axis origin; if that
-    is not undone the physical limits no longer correspond to the real home and
-    every later movement is unsafe.  Move the mount back to the recorded origin
-    and re-home; if that fails, abort the run rather than continue with wrong
-    limits.
+    The teardown sends only ``stop`` (clears tracking/motion): it never sends a
+    ``control`` setpoint, so an unsafe condition observed by the later safety gate
+    never triggers new movement consignas.
     """
+    try:
+        proto.action("stop")
+        proto.control(manual_ra_dps=0.0, manual_dec_dps=0.0)
+    except Exception as exc:
+        pytest.exit(f"settle setup failed ({exc}) — aborting",
+                    returncode=_ABORT_RETURNCODE)
     yield
-    while _pending_home_restore:
-        saved = _pending_home_restore.pop()
+    try:
+        proto.action("stop")
+    except Exception as exc:
+        pytest.exit(f"settle teardown failed ({exc}) — aborting",
+                    returncode=_ABORT_RETURNCODE)
+
+
+@pytest.fixture(autouse=True)
+def _abort_on_unsafe_state(proto):
+    """Safety gate around every test: never move while unsafe, never continue
+    after losing the reference.
+
+    setup — refuse to run if the mount is already in ERROR or position_uncertain
+    (a prior test lost the reference; do not move, do not re-home).
+    teardown — stop only if still moving and confirm rest, then abort if ERROR or
+    position_uncertain.  A failed STOP, an unconfirmed rest, or an unreadable
+    STATE also aborts (never silently).
+    """
+    _ensure_safe(proto, "before a test")
+
+    yield
+
+    # Teardown: bring the mount to a confirmed rest before the safety check.
+    try:
+        st = proto.state()
+    except Exception as exc:
+        pytest.exit(f"cannot read STATE after a test ({exc}); link down — aborting",
+                    returncode=_ABORT_RETURNCODE)
+    if st["state"] == "slewing":
         try:
             proto.action("stop")
-            if saved["ra_deg"]:
-                proto.action("move", axis="ra", degrees=-saved["ra_deg"], speed=4)
-                wait_not_moving(proto)
-            if saved["dec_deg"]:
-                proto.action("move", axis="dec", degrees=-saved["dec_deg"], speed=4)
-                wait_not_moving(proto)
-            proto.action("limits", param="set_home")
+            wait_not_moving(proto, timeout=10)
         except Exception as exc:
-            pytest.exit(
-                "home restore failed "
-                f"({exc}); the axis origin no longer matches the physical home "
-                "and the limits are unsafe — aborting the suite")
+            pytest.exit(f"STOP after test failed or did not confirm rest ({exc}) — aborting",
+                        returncode=_ABORT_RETURNCODE)
+        try:
+            st = proto.state()
+        except Exception as exc:
+            pytest.exit(f"cannot read STATE after STOP ({exc}); link down — aborting",
+                        returncode=_ABORT_RETURNCODE)
+    if st["state"] == "error":
+        pytest.exit("mount entered ERROR (hardware fault) during a test — aborting the suite",
+                    returncode=_ABORT_RETURNCODE)
+    if st["position_uncertain"]:
+        pytest.exit("position_uncertain after a test — aborting the suite "
+                    "(never re-reference HOME automatically)",
+                    returncode=_ABORT_RETURNCODE)

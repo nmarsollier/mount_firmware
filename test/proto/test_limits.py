@@ -6,6 +6,10 @@ import pytest
 from client import DeviceError
 from conftest import axis_position, wait_not_moving
 
+# Both tests modify operational limits; they run only with
+# --allow-limit-modification (see conftest.pytest_collection_modifyitems).
+pytestmark = pytest.mark.modify_limits
+
 
 @pytest.fixture(autouse=True)
 def _clear_limits(proto):

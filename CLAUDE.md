@@ -160,6 +160,29 @@ App de escritorio Go (Alpaca/UI) → USB CDC-ACM → Proto → Mount (orquestaci
 - Archivos markdown .md se escriben en idioma español
 - Los tags de comentarios deben definirse como constante y su valor es el mismo nombre del archivo en mayuscular y sin la extension .c
 
+## Reglas de testing — preservacion de HOME (seguridad mecanica)
+
+La referencia HOME es una condicion de seguridad mecanica del sistema. La suite
+CDC (test/proto) debe preservarla obligatoriamente:
+
+- Ningun test, fixture, helper o mecanismo de recuperacion puede redefinir HOME
+  automaticamente (`limits set_home` / `motors_set_current_as_home`).
+- El origen establecido por el usuario antes de ejecutar la suite debe permanecer
+  intacto durante toda la ejecucion.
+- Prohibido usar `set_home` para corregir desviaciones, limpiar `position_uncertain`
+  o facilitar la preparacion de escenarios.
+- `action home` se usa exclusivamente para regresar al origen existente.
+- Si se pierde la certeza de posicion (`position_uncertain` true, o un retorno al
+  origen que no confirma reposo), abortar la suite completa. No intentar
+  recuperarla redefiniendo HOME.
+- Si falla una operacion de retorno al origen, detener la ejecucion de las pruebas
+  que impliquen movimiento.
+- Las pruebas especificas de redefinicion de HOME pertenecen a la suite host
+  (test/host). Excluirlas de la suite CDC ordinaria sobre monturas reales.
+- Ninguna fixture de cleanup puede modificar el sistema de referencia.
+
+Cualquier violacion de estas reglas se trata como defecto critico de seguridad.
+
 ## Convenciones de Codigo
 
 - **Lenguaje**: C (no C++)

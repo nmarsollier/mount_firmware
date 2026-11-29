@@ -36,8 +36,10 @@ import time
 import pytest
 
 from conftest import (
+    _ABORT_RETURNCODE,
     axis_position,
     deg_per_step,
+    home_to_origin,
     setup_site_time,
     wait_not_moving,
     wait_slewing,
@@ -221,25 +223,21 @@ def _run_sequence(proto, caps, seq):
 # ── ciclo de vida: referencia conocida y segura antes de cada caso ───────────
 
 @pytest.fixture(autouse=True)
-def _known_reference(proto):
-    """Parte de una referencia limpia: desempaqueta, va a HOME y re-referencia
-    (despeja ``position_uncertain``) sin desplazar el origen, porque HOME ya deja
-    los contadores en (0,0).  Al terminar detiene y restaura límites."""
+def _return_to_origin(proto):
+    """Return to the existing origin before each test, without redefining HOME.
+
+    Uses the shared ``home_to_origin`` helper (return to origin + confirm certain
+    and rested).  Never re-references the origin, clears ``position_uncertain`` or
+    resets limits.  Cleanup is handled by the shared ``_settle``/``_abort``
+    fixtures, so this fixture has no teardown of its own.
+    """
     try:
         proto.action("unpark")
-    except Exception:
-        pass
-    proto.action("home")
-    wait_not_moving(proto, timeout=40)
-    proto.action("limits", param="set_home")
+    except Exception as exc:
+        pytest.exit(f"unpark failed before homing ({exc}) — aborting",
+                    returncode=_ABORT_RETURNCODE)
+    home_to_origin(proto)
     yield
-    try:
-        proto.action("stop")
-        proto.control(manual_ra_dps=0.0, manual_dec_dps=0.0)
-        proto.control(tracking="none")
-        proto.action("limits", param="clear_limits")
-    except Exception:
-        pass
 
 
 # ── 3. velocidad constante ───────────────────────────────────────────────────
@@ -510,43 +508,6 @@ def test_stop_during_motion_keeps_position_exact(proto, caps):
     assert st["state"] == "ready", f"estado inesperado: {st['state']}"
     assert st["position_uncertain"] is False, \
         "un STOP global drena los lotes y mantiene la posición exacta"
-
-
-def test_limit_stop_other_continues_and_reactivate(proto, caps):
-    """Alcanzar el límite de un eje lo detiene (el otro sigue) y una consigna
-    inversa lo reactiva sin enviar cero antes."""
-    # Coloca un límite DEC derecho pequeño cerca de HOME, dentro del rango
-    # mecánico, con reposo confirmado (se restaura en teardown).
-    proto.action("move", axis="dec", degrees=3.0, speed=4)
-    wait_not_moving(proto)
-    proto.action("limits", param="set_dec_right")
-    proto.action("move", axis="dec", degrees=-3.0, speed=4)
-    wait_not_moving(proto)
-
-    rate = 0.5 * _max_dps(caps)
-    proto.control(manual_ra_dps=rate, manual_dec_dps=rate)
-    wait_slewing(proto)
-
-    # DEC alcanza ~3° y se detiene; RA debe seguir avanzando.
-    wait_until(lambda: axis_position(proto)["dec_deg"],
-               lambda v: v >= 3.0 - deg_per_step(caps), 30, "DEC to reach its limit")
-    dec_at_limit = axis_position(proto)["dec_steps"]
-    ra_before = axis_position(proto)["ra_steps"]
-    time.sleep(0.5)
-    st = proto.state()
-    dec_stable = axis_position(proto)["dec_steps"] == dec_at_limit
-    ra_advanced = axis_position(proto)["ra_steps"] > ra_before
-    assert dec_stable, "DEC pasó su límite configurado"
-    assert ra_advanced, "RA debe seguir avanzando mientras DEC está en el límite"
-    assert st["state"] == "slewing", "el movimiento no debe completarse con RA activa"
-
-    # Reactiva DEC en sentido contrario sin enviar cero antes.
-    proto.control(manual_dec_dps=-rate)
-    wait_until(lambda: axis_position(proto)["dec_steps"],
-               lambda v: v < dec_at_limit, 15, "DEC to move away from its limit")
-
-    proto.control(manual_ra_dps=0.0, manual_dec_dps=0.0)
-    wait_not_moving(proto)
 
 
 def test_goto_accepted_during_move_axis(proto, caps):

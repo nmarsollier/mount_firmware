@@ -4,17 +4,6 @@ import pytest
 from conftest import move_dec_off_pole, setup_site_time, wait_not_moving, wait_tracking
 
 
-@pytest.fixture(autouse=True)
-def _settle(proto):
-    yield
-    proto.action("stop")
-    proto.control(tracking="none")
-    try:
-        proto.action("limits", param="clear_limits")
-    except Exception:
-        pass
-
-
 def test_prolonged_mixed_session(proto):
     """Tracking + guide + small goto + cancel + park, staying coherent."""
     setup_site_time(proto)
@@ -40,6 +29,7 @@ def test_prolonged_mixed_session(proto):
     wait_not_moving(proto)
 
 
+@pytest.mark.modify_limits
 def test_tracking_stops_at_test_limit(proto):
     """Tracking toward an interior test limit stops there, without passing it."""
     import time
@@ -66,3 +56,6 @@ def test_tracking_stops_at_test_limit(proto):
     assert pos["ra_deg"] <= limit + 0.1, \
         f"tracking passed the test limit {limit:.2f}° (now {pos['ra_deg']:.2f}°)"
     proto.control(tracking="none")
+    # Restaura el límite de prueba (vuelve a fábrica — limitación documentada en
+    # ma04_position_drift.txt; el protocolo no permite restaurar límites arbitrarios).
+    proto.action("limits", param="clear_limits")
