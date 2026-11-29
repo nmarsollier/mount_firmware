@@ -1,149 +1,226 @@
 # Plan global de evolución — mount_firmware / mount_panel
 
-Versión 1.1 · 29 de noviembre de 2026 · Plan de trabajo actualizado.
+Versión 1.2 · 29 de noviembre de 2026 · Plan de trabajo actualizado.
 
 ## 1. Propósito y documentos de referencia
 
-Consolidar una base de firmware segura para NRM-HA, BFT y Monturita y evolucionar hacia seguimiento astronómico avanzado. Este documento establece el orden de trabajo, dependencias, criterios de salida y decisiones pendientes; no sustituye los contratos técnicos de la unificación.
+Consolidar una base de firmware segura para NRM-HA, BFT y Monturita y evolucionar hacia seguimiento astronómico
+avanzado. Este documento establece el orden de trabajo, dependencias, criterios de salida y decisiones pendientes; no
+sustituye los contratos técnicos de la unificación.
 
 - [PRD de unificación](PRD_Firmware_Unificado_NRM_HA_BFT.md): requisitos y alcance histórico de la consolidación.
-- [Arquitectura de unificación](Arquitectura_Firmware_Unificado_NRM_HA_BFT.md): invariantes, seguridad, geometría y pruebas.
-- `PRD_NRM_HA_Tracking_Avanzado.md`: antecedente de seguimiento avanzado (referenciado por el PRD original; no aportado en esta revisión).
+- [Arquitectura de unificación](Arquitectura_Firmware_Unificado_NRM_HA_BFT.md): invariantes, seguridad, geometría y
+  pruebas.
+- `PRD_NRM_HA_Tracking_Avanzado.md`: antecedente de seguimiento avanzado (referenciado por el PRD original; no aportado
+  en esta revisión).
 - `ma01.txt`, `ma02.txt`, `ma03.txt`, `ma04_position_drift.txt`: informes de trabajo según las revisiones previas.
-- `motion_executor_refactor.md`: propuesta técnica experimental, acordada en la conversación; verificar su presencia y versión en el repositorio antes de iniciar REF01.
+- `REF01_motion_executor_refactor.md` (o `motion_executor_refactor.md` según la ruta efectiva): diseño histórico de REF01.
+- `base01.txt`, `ref01_2.txt`, `ref01_3.txt`, `ref01_4.txt` y eventual `ref01_5.txt`: informes de referencia; verificar su presencia y versión en el repositorio.
+- `REF02_BASE.md`: referencia activa consolidada de REF02; sustituye los tres documentos preliminares de diseño, análisis numérico y evaluación de hardware.
 
-Los dos documentos de unificación fueron redactados el 25 de noviembre para dos perfiles y no deben leerse como un inventario actualizado del código. La inclusión posterior de Monturita y MoveAxis continuo no invalida sus invariantes. Las etapas de esta hoja de ruta son posteriores al alcance original, salvo los trabajos de consolidación y regresión.
+Los dos documentos de unificación fueron redactados el 25 de noviembre para dos perfiles y no deben leerse como un
+inventario actualizado del código. La inclusión posterior de Monturita y MoveAxis continuo no invalida sus invariantes.
+Las etapas de esta hoja de ruta son posteriores al alcance original, salvo los trabajos de consolidación y regresión.
+
 
 ## 2. Estado al 29 de noviembre
 
-Estado basado en informes y resultados comunicados durante las revisiones, no en una auditoría nueva del árbol completo.
+Estado basado en los informes y resultados comunicados durante las revisiones y en las observaciones físicas del operador. No constituye una auditoría nueva del árbol completo ni una certificación de hardware.
 
 | Área | Estado |
 |---|---|
-| Unificación NRM-HA/BFT, BSP, perfiles, geometrías | Implementada según revisiones anteriores; conservar contratos originales |
-| Monturita, perfil de banco | Incorporado |
-| E01–E12: concurrencia, STOP, admisión, contabilización, snapshots | Revisados; mantener regresiones |
-| MA01 / MA02: auditoría y diseño MoveAxis | Cerrados |
-| MA03: MoveAxis continuo | Implementado y revisado; aceptación física pendiente |
-| MA04: pruebas CDC y diagnóstico de posición | En curso |
-| BASE01 | Validación de escritorio completa (host + 3 builds + recolección CDC); estable pendiente de validación física |
-| REF01 | Acordado como experimento reversible; no iniciado |
-| MA05 y siguientes | Pendientes |
+| Unificación NRM-HA/BFT, BSP, perfiles, geometrías | Implementada; conservar contratos vigentes |
+| Monturita | Perfil de banco incorporado |
+| E01–E12: concurrencia, STOP, admisión, contabilización, snapshots | Revisados; conservar regresiones |
+| MA01 / MA02 | Cerrados |
+| MA03 | MoveAxis continuo implementado; aceptación física pendiente |
+| MA04 | Seguridad CDC revisada; deriva física sin resolver de forma concluyente |
+| BASE01 | Referencia de escritorio anterior a REF01; no certificada físicamente |
+| REF01.1–REF01.4 | Diseño y migraciones implementados; un ejecutor físico RMT común |
+| REF01.5 | Cierre documental/comparativo pendiente de confirmación |
+| REF01 | Suspendido: regresión física de suavidad de rampas, sin adopción definitiva |
+| BASE02 | Pendiente de commit/tag por el usuario; checkpoint de REF01, no línea estable |
+| REF02 | Diseño consolidado en REF02_BASE.md; implementación pendiente |
+| REF02.1 | Próximo trabajo: análisis del código real de BASE02 y cierre matemático |
+| MA05–MA08 / AST01–AST05 | Pendientes |
 
-Último resultado CDC comunicado por el usuario en Monturita: 199 aprobados, 13 omitidos, 1492,21 s. A pesar de ello, se observó un desplazamiento físico aproximado de 10° RA y 8° DEC al final, mientras el firmware informaba HOME. No es una medición instrumental ni identifica la causa. Los resultados de host/CDC no equivalen a una validación física. Los datos de avances anteriores no acreditan por sí solos cada requisito original de NVS, horizonte, UART o compilación: mantener trazabilidad y registrar lo que falte comprobar.
+### Evidencia y limitaciones
 
-**Bloqueo actual:** resolver la pérdida de referencia física y terminar las protecciones de las pruebas antes de declarar una nueva línea base estable.
+- MA04: Monturita registró 199 tests CDC aprobados, 13 omitidos, 1492,21 s. Al finalizar se observó una desviación física aproximada de 10° RA y 8° DEC pese a indicar HOME. No se confirmó causa raíz ni resolución.
+- BASE01: suites host y tres builds reportados correctos; 219 tests CDC recolectados. Referencia histórica, no aceptación física.
+- REF01.4: último informe comunicado: NRM-HA 251 OK (1 omitido), BFT 251 OK (2 omitidos), Monturita 233 OK (2 omitidos); tres builds correctos. Conservar la distinción entre cifras reportadas y ejecución independiente.
+- REF01: el usuario observó saltos y pérdida de suavidad al comenzar y finalizar slew. La transición de períodos variables por pulso a períodos uniformes por batch es una hipótesis causal, no un diagnóstico confirmado.
+- REF02: documento consolidado disponible; no hay todavía implementación ni mediciones del nuevo generador.
 
-BASE01 dispone de informe `base01.txt` (validación de escritorio y caracterización de los tres ejecutores). La línea base no se declara estable hasta cerrar MA04 con validación física del usuario.
+**Decisión vigente:** conservar REF01 como punto de recuperación BASE02, sin invertir ahora en corregir sus rampas. Avanzar con REF02 en una rama separada tras consolidar BASE02. Si REF02 no satisface los criterios, volver a BASE02, corregir la regresión de suavidad y completar su validación. MA04 sigue siendo una condición de aceptación física, no un impedimento para análisis y desarrollo de escritorio de REF02.
 
 ## 3. Secuencia de entregas
 
 | ID | Entrega | Dependencia y criterio de salida |
 |---|---|---|
-| MA04 | Diagnóstico, seguridad CDC, validación física | Resolver deriva; pruebas host/CDC y retorno físico correcto en las tres monturas |
-| BASE01 | Línea base reproducible | MA04 cerrado; identificar commit/tag, builds, perfiles y mediciones |
-| REF01 | Experimento de ejecutor común | BASE01; decisión explícita de adoptar o descartar |
-| MA05 | Aceleración/desaceleración de MoveAxis | Decisión REF01; rampas, inversión, precisión y latencia verificadas |
-| MA06 | Telemetría y contrato de velocidades | MA05; unidades, signo, estado y capacidades documentados; evaluar lease/watchdog |
-| MA07 | Integración mount_panel / Alpaca | MA06; MoveAxis continuo, tasas por eje y cancelación, N.I.N.A. y PHD2 sin regresiones |
+| MA04 | Diagnóstico y seguridad CDC | Pendiente de resolución física; obligatorio antes de adoptar una base estable |
+| BASE01 | Referencia histórica reproducible | Conservar versión y resultados anteriores a REF01 |
+| REF01 | Ejecutor común RMT | Implementado; suspendido por regresión de rampas |
+| BASE02 | Checkpoint reproducible de REF01 | Cierre documental, commit/tag del usuario, registrar regresiones pendientes |
+| REF02.1 | Auditoría de BASE02 y análisis matemático | BASE02; representación, curvas, reloj, límites y plan concreto justificados |
+| REF02.2 | Generador experimental | REF02.1; pruebas matemáticas y mediciones sobre ESP32-S3 |
+| REF02.3 | Integración y sustitución de RMT | REF02.2 viable; preservar contratos e invariantes |
+| REF02.4 | Validación comparativa | Host, CDC, mediciones eléctricas y físicas; cerrar deriva y verificar suavidad |
+| REF02.5 | Decisión de adopción | Adoptar REF02 o regresar a BASE02 y terminar REF01 |
+| MA05 | Aceleración/desaceleración MoveAxis | Arquitectura adoptada y validada; revisar qué queda por implementar |
+| MA06 | Telemetría y contrato de velocidades | MA05; signo, solicitado/aplicado, capacidades, evaluar lease/watchdog |
+| MA07 | Integración mount_panel / Alpaca | MA06; N.I.N.A. y PHD2 sin regresiones |
 | MA08 | Seguimiento externo de velocidades | MA07; consignas temporizadas, pérdida de enlace y vencimiento seguros |
-| AST01 | Sync y referencia astronómica | Contratos de geometría; Sync sin redefinir HOME ni límites |
-| AST02 | Modelo de alineación multipunto | AST01; calibración por estrellas, residuos y validación independiente |
-| AST03 | Compensación polar por software | AST02 y control de ambos ejes; medir deriva y límites; no confundir con alineación física |
-| AST04 | Seguimiento de cometas | Efemérides, tasas variables, verificación de campo y precisión |
-| AST05 | Satélites e ISS | MA08 y validación de trayectoria, velocidades, aceleraciones y límites; ensayar primero objetos manejables |
+| AST01 | Sync y referencia astronómica | Contratos de geometría; sin redefinir HOME ni límites |
+| AST02 | Modelo de alineación multipunto | AST01; calibración y validación independiente |
+| AST03 | Compensación polar por software | AST02 y control de ambos ejes; medir deriva y límites |
+| AST04 | Seguimiento de cometas | Efemérides, tasas variables, precisión |
+| AST05 | Satélites e ISS | MA08; trayectoria, aceleraciones, velocidades y límites |
 
-Los identificadores BASE01 y AST01–AST05 se introducen aquí para facilitar seguimiento; no presuponen archivos o tareas ya existentes. El orden de las etapas astronómicas podrá ajustarse por dependencias reales. No es necesario terminar un modelo multipunto para experimentar con seguimiento externo si se dispone de una referencia suficientemente precisa.
+El orden de las etapas astronómicas podrá ajustarse por dependencias reales. No es necesario terminar un modelo multipunto para experimentar con seguimiento externo si se dispone de una referencia suficientemente precisa.
 
-## 4. MA04 — Cierre antes del experimento
+## 4. MA04 — Validación física pendiente
 
-1. Terminar la seguridad de los tests CDC: no redefinir HOME, no ampliar límites del usuario silenciosamente, no ocultar errores de STOP/unpark/comunicación, comprobar seguridad antes de fixtures con movimiento. Abortar la suite con código no nulo ante posición incierta, fallo de parada o imposibilidad de confirmar HOME/reposo.
-2. Establecer una referencia física conocida por decisión explícita del operador. Las pruebas no deben recalibrarla. Comparar marcas físicas con los contadores antes y después de cada escenario.
-3. Ejecutar diagnósticos individuales en Monturita: slew relativo RA, DEC, distintas velocidades, MoveAxis continuo, cambios de microstepping y ambos ejes. Registrar resultados incluso cuando pasan. Verificar desplazamientos intermedios, desplazamiento neto y retorno físico. Detener la investigación al detectar deriva y aislar el escenario.
-4. Distinguir error de codificación/emisión RMT, contabilidad, transición de MRES/chopper y pérdida mecánica. Son hipótesis, no causas confirmadas. Si hace falta, medir STEP/DIR físicamente y comparar pulsos solicitados, codificados, emitidos y contabilizados.
-5. Corregir la causa demostrada con cambios mínimos y pruebas de regresión. Repetir diagnóstico y suite completa en Monturita. Validar después NRM-HA y BFT en condiciones controladas, primero sin carga peligrosa. No mover hardware sin autorización.
-6. Registrar resultados, incertidumbres y configuración. Solo cerrar MA04 si la referencia física se conserva dentro de tolerancias justificadas y no se ocultan fallos de seguridad.
+1. Terminar la seguridad de los tests CDC: no redefinir HOME, no ampliar límites del usuario silenciosamente, no ocultar
+   errores de STOP/unpark/comunicación, comprobar seguridad antes de fixtures con movimiento. Abortar la suite con
+   código no nulo ante posición incierta, fallo de parada o imposibilidad de confirmar HOME/reposo.
+2. Establecer una referencia física conocida por decisión explícita del operador. Las pruebas no deben recalibrarla.
+   Comparar marcas físicas con los contadores antes y después de cada escenario.
+3. Ejecutar diagnósticos individuales en Monturita: slew relativo RA, DEC, distintas velocidades, MoveAxis continuo,
+   cambios de microstepping y ambos ejes. Registrar resultados incluso cuando pasan. Verificar desplazamientos
+   intermedios, desplazamiento neto y retorno físico. Detener la investigación al detectar deriva y aislar el escenario.
+4. Distinguir error de codificación/emisión RMT, contabilidad, transición de MRES/chopper y pérdida mecánica. Son
+   hipótesis, no causas confirmadas. Si hace falta, medir STEP/DIR físicamente y comparar pulsos solicitados,
+   codificados, emitidos y contabilizados.
+5. Corregir la causa demostrada con cambios mínimos y pruebas de regresión. Repetir diagnóstico y suite completa en
+   Monturita. Validar después NRM-HA y BFT en condiciones controladas, primero sin carga peligrosa. No mover hardware
+   sin autorización.
+6. Registrar resultados, incertidumbres y configuración. Solo cerrar MA04 si la referencia física se conserva dentro de
+   tolerancias justificadas y no se ocultan fallos de seguridad.
 
-## 5. BASE01 — Referencia para comparación
+## 5. BASE01 y BASE02 — Referencias para comparación
 
-Identificar versión de firmware, commit, perfil, ESP-IDF, configuración de drivers, entorno de prueba y resultados. Registrar métricas de temporización STEP/DIR, frecuencia máxima simultánea, regularidad del tracking, PulseGuide, STOP, cambios de resolución y retorno físico a HOME. Definir tolerancias con datos reales y requisitos de seguridad antes de comparar el experimento. No inventar umbrales para aprobarlo.
+Identificar versión de firmware, commit, perfil, ESP-IDF, configuración de drivers, entorno de prueba y resultados.
+Registrar métricas de temporización STEP/DIR, frecuencia máxima simultánea, regularidad del tracking, PulseGuide, STOP,
+cambios de resolución y retorno físico a HOME. Definir tolerancias con datos reales y requisitos de seguridad antes de
+comparar el experimento. No inventar umbrales para aprobarlo.
 
-Conservar una ruta de rollback al firmware y configuración originales. El usuario decide cuándo crear commit/tag o flashear.
+Conservar una ruta de rollback al firmware y configuración originales. El usuario decide cuándo crear commit/tag o
+flashear.
 
-## 6. REF01 — Unificación experimental de motion executors
 
-### Objetivo y alcance
+BASE02 identifica el estado de REF01 al suspender el trabajo en RMT. Registrar commit/tag, builds, resultados, código y problemas conocidos. No etiquetarlo como estable ni afirmar que MA04 está resuelto. Conservar BASE01 para comparar la suavidad anterior a REF01. La creación del checkpoint corresponde al usuario.
 
-Probar una arquitectura más simple que la suma de `slewing_loop_rmt()`, `tracking_loop_rmt()` y `move_axis_loop_rmt()`. No es obligatorio adoptarla. Iniciar solo después de MA04 y BASE01, antes de MA05, en una rama independiente. No agregar funcionalidades públicas, modificar curvas GoTo ni migrar astronomía a Go en este experimento.
+## 6. REF01 — Unificación experimental de ejecutores RMT
 
-Separar planificación de movimiento y ejecución física. Mantener una tarea FreeRTOS, un loop persistente, una implementación de ejecución por eje y dos instancias independientes de estado RA/DEC. Los canales RMT siguen siendo independientes en hardware. El servicio de un eje no debe bloquear el otro.
+### Resultado y estado
 
-### Diseño a evaluar
+REF01 separó planificación y ejecución física y migró incrementalmente MoveAxis, tracking/PulseGuide y slew a `motors_axis_exec.c`, manteniendo RMT y los contratos públicos. El resultado conserva planificadores específicos; no se afirma que exista un único loop persistente para todos los modos.
 
-- Planificadores específicos para movimientos finitos, tracking, guiado y consignas externas. El ejecutor no conoce coordenadas celestes ni nombres de monturas.
-- Estado por eje: velocidad solicitada/aplicada, referencia temporal, fase fraccional, posición canónica, destino opcional, dirección, resolución activa, transmisiones comprometidas y confirmaciones. No duplicar estado sin necesidad.
-- Emisión adaptativa: pulsos individuales a baja frecuencia y batches a alta frecuencia, doble buffer cuando resulte necesario. Conservar optimizaciones actuales, sin imponer una frecuencia física o microstepping único.
-- Cambios DIR/MRES solo en condiciones seguras; registrar el factor canónico por transmisión y preservar fase, posición y restos. No asumir que la interpolación garantiza el movimiento físico.
-- Movimientos finitos: limitar emisiones por destino y posición proyectada; preservar inicialmente curvas, estimación y política de coordinación actuales. La trayectoria normalizada común es una posible mejora posterior, no requisito de REF01.
-- MoveAxis: conservar publicación atómica, actualizaciones sin reinicio innecesario, independencia de ejes, inversión, cero localizado, restauración de tracking y semántica vigente.
-- Seguridad: conservar STOP por generaciones, admisión transaccional, drenaje normal, aborto urgente, contabilidad exactamente una vez, reposo confirmado, snapshots y fault enclavado. Mantener límites mecánicos, operacionales y restricciones de horizonte BFT sobre la envolvente conjunta de ambos ejes.
-- PARK conserva su semántica actual de detener y quedar PARKED; no convertirlo en GoTo. HOME conserva el cero mecánico original.
+| Subetapa | Estado |
+|---|---|
+| REF01.1 | Análisis y diseño realizados |
+| REF01.2 | Ejecutor común y MoveAxis implementados |
+| REF01.3 | Tracking y PulseGuide migrados |
+| REF01.4 | Slew, HOME, movimientos relativos y residuo fino migrados |
+| REF01.5 | Cierre documental/comparativo pendiente de confirmación |
 
-### Punto central: continuidad de PulseGuide
+La equivalencia de rampas no se alcanzó físicamente según el usuario. Registrar esta regresión y la hipótesis de períodos uniformes por batch, sin declararla causa confirmada. No continuar corrigiéndola mientras REF02 esté en evaluación.
 
-La velocidad de cada eje durante guiado debe representar la suma de su velocidad base de tracking y la corrección temporal aplicable:
+### Contratos que deben sobrevivir
 
-`v_eje(t) = v_tracking_eje(t) + v_guide_eje(t)`
+- Admisión transaccional, generaciones STOP, reposo confirmado, fallos enclavados y posición incierta cuando corresponda.
+- Contabilización exactamente una vez, posición canónica y límites mecánicos y operativos. No reintroducir restricciones astronómicas de horizonte BFT eliminadas por decisión del usuario.
+- Independencia RA/DEC, continuidad de fase e integral temporal de PulseGuide.
+- MoveAxis: actualización de consigna, cero por eje, inversión y restauración del tracking según contrato vigente.
+- PARK detiene y queda PARKED; HOME conserva el cero mecánico original.
+- Cambios seguros de DIR/MRES y snapshots coherentes.
 
-Al terminar la corrección, su componente vuelve a cero sin reiniciar innecesariamente fase, reloj o contabilidad. Preservar el desplazamiento integrado de tracking y de guía, con la cuantización física correspondiente. Usar tiempo monotónico para duraciones y plazos. No introducir rampas que modifiquen la integral de la corrección; considerar los pulsos ya comprometidos y la latencia de aplicación.
+Si REF02 no funciona, recuperar BASE02, investigar y corregir la pérdida de suavidad de rampas, completar REF01.5 y la validación física. BASE01 permanece como referencia y alternativa histórica si fuera necesario. No mezclar ambos generadores en una arquitectura híbrida.
 
-La auditoría MA01 indica que el tracking actual ya usa offsets de guiado. **No está demostrado que cada PulseGuide detenga el tracking o pierda pasos.** Medir el comportamiento original y comparar el nuevo, incluyendo correcciones RA en ambos sentidos, DEC, simultáneas, cortas, repetidas, inversiones y transiciones. Una pausa sin pérdida de desplazamiento puede producir jitter; no confundir ambos fenómenos.
+## 7. REF02 — Generador matemático de movimiento
 
-### Estrategia de trabajo
+La referencia técnica activa es `REF02_BASE.md`. Este plan define hitos y dependencias, no duplica el diseño.
 
-REF01.1: auditar responsabilidades duplicadas, contratos y perfiles temporales; diseñar la frontera mínima. Evaluar MoveAxis como punto de partida, no como obligación.
+### Decisiones acordadas
 
-REF01.2: generalizar el controlador de eje y migrar incrementalmente modos; mantener pruebas de regresión en cada paso. Orden candidato: MoveAxis, tracking, guía, movimientos finitos. Ajustar si la evidencia técnica lo requiere.
+- Reemplazar RMT por un GPTimer común y STEP/DIR directo, sin buffers de pulsos ni arquitectura híbrida.
+- Curvas de posición respecto del tiempo; planificador por eventos, trayectorias finitas completas y dos ejes independientes.
+- Enteros en punto fijo; diferencias finitas como candidato principal. Elegir escala mediante rango, precisión de velocidad/aceleración y operaciones intermedias; no asumir Q32.32 suficiente para todo.
+- Medir tiempo real transcurrido incluso con interrupciones demoradas; no confundir contador de callbacks con reloj.
+- Máximo un pulso por eje y oportunidad temporal, con intervalos eléctricos reales seguros; recuperar deuda naturalmente con margen conservador. Cancelar deuda ante STOP o trayectoria inválida.
+- Tracking permanente; PulseGuide como corrección temporal que conserva desplazamiento acumulado al vencer; reemplazar una corrección del mismo eje y diagnosticarlo. Rechazar PulseGuide y MoveAxis durante slew.
+- MoveAxis cambia pendiente; durante tracking conservar resolución y limitar velocidad. Mantener semántica pública y restauración de tracking.
+- Microstepping seleccionado antes de cada trayectoria/sesión, constante durante ella; límites conservadores. GoTo termina en destino representable cercano; HOME debe alcanzar el cero sin redefinirlo.
+- STOP inmediato cancela curva y deuda, confirma inhibición y cierre del pulso activo. No agregar parada suave como comando nuevo.
+- Conservar inicialmente cola, admisión, generaciones, protocolo y perfiles. No ampliar funcionalidades ni introducir abstracciones especulativas.
+- Motores futuros NRM-HA/BFT de 0,9° (StepperOnline 17HM19-1684S); validar primero con configuración física real y derivar tasas desde el perfil.
 
-REF01.3: eliminar código anterior sin consumidores; no dejar permanentemente dos implementaciones equivalentes ni envolver tres loops en un gran switch. Comparar tamaño y complejidad del código, propiedad de estado y transiciones.
+### Etapas
 
-REF01.4: probar host, build de los tres perfiles, CDC y banco físico. Comparar con BASE01 bajo condiciones equivalentes. No expandir el emulador por conveniencia ni usar pruebas que alteren HOME.
+**REF02.1 — Auditoría y cierre matemático.** Leer BASE02 y REF02_BASE.md. Inventariar módulos a conservar, modificar o eliminar; analizar rampas de BASE01 y REF01, representación numérica, cuantización, desbordamientos, recuperación de tiempo, límites, transiciones DIR/MRES, destino representable, publicación coherente y semántica de comandos. Definir experimento mínimo y criterios de medición. No modificar producción todavía.
 
-### Criterios para adoptar
+**REF02.2 — Generador experimental.** Núcleo matemático determinista y GPTimer/STEP/DIR mínimo en ESP32-S3. Frecuencia de 40 kHz y margen normal del 50 % son candidatos, no requisitos certificados. Medir costo ISR, jitter, dos ejes, carga concurrente y tiempos eléctricos. No asumir 4 % de CPU ni ausencia de deriva.
 
-- Menor complejidad total y duplicación real, no solo menos funciones o líneas.
-- Contratos públicos, geometría, límites, STOP y seguridad sin regresiones.
-- Posicionamiento físico, regularidad temporal y capacidad simultánea de emisión iguales o mejores dentro de tolerancias justificadas.
-- Tracking y PulseGuide sin pérdida sistemática de desplazamiento ni discontinuidades evitables.
-- Suites host/CDC aprobadas y validación física escalonada de Monturita, NRM-HA y BFT.
-- Sin cambios funcionales no autorizados, sin deterioro de latencia de comandos/parada y sin nuevo estado compartido innecesario.
+**REF02.3 — Integración.** Reemplazar RMT en rama independiente. Preservar seguridad y contratos, eliminar código sin consumidores, adaptar harness de forma mínima. No introducir una segunda implementación permanente ni modificar mount_panel.
 
-**Decisión:** si cumple, adoptar como nueva base para MA05. Si no, descartar la rama y continuar MA05 sobre BASE01. No convertir REF01 en un bloqueo indefinido ni exigir su éxito para seguimiento avanzado.
+**REF02.4 — Validación.** Suites host y builds de tres perfiles, CDC sin relajar expectativas, pruebas matemáticas con oráculo independiente, analizador lógico y pruebas físicas escalonadas. Resolver discrepancias de posición; comparar suavidad con BASE01 y comportamiento con BASE02. Validar tracking y PulseGuide con PHD2. No redefinir HOME. Monturita primero, después NRM-HA/BFT bajo autorización y condiciones seguras.
 
-## 7. MA05–MA08 — Control continuo e integración
+**REF02.5 — Decisión.** Adoptar únicamente si demuestra seguridad, precisión astronómica, suavidad, compatibilidad, simplicidad y rendimiento suficiente. Si no, volver a BASE02 y corregir REF01. No declarar estable una línea con deriva o regresiones pendientes.
 
-MA05: incorporar aceleración/desaceleración en movimientos que la requieran; separar consigna y velocidad aplicada, inversión pasando por cero cuando corresponda, límites proyectados y parada segura. No alterar la integral de PulseGuide. Si REF01 se descartó, aplicar al ejecutor correspondiente sin duplicar trabajo innecesario.
+### Criterios de aceptación
 
-MA06: publicar velocidades firmadas, semántica de solicitado/aplicado y estado coherente; capacidades derivadas del perfil. Diseñar caducidad de consignas externas y comportamiento ante pérdida de comunicación. Preservar compatibilidad de protocolo y tamaños de mensajes; comprobar clientes antes de ampliar.
+Priorizar seguridad, tracking sideral y PulseGuide, suavidad y repetibilidad, compatibilidad y reducción efectiva de complejidad. Conservar velocidades mecánicas máximas actuales como techo, no como obligación de alcanzarlas durante centrado manual. Cuantificar tolerancias con mediciones y requisitos reales. Recuperar posición matemática no deshace perturbaciones en una exposición. Los contadores de pulsos no sustituyen medición física.
 
-MA07: integrar con mount_panel y Alpaca; verificar MoveAxis, tasas admitidas, cero por eje, STOP, tracking, guide y restauración; validar con N.I.N.A. y PHD2. No afirmar compatibilidad solo por un ACK.
+## 8. MA05–MA08 — Control continuo e integración
 
-MA08: ejecutar velocidades externas de ambos ejes con actualización frecuente, reloj monotónico para plazos locales y política segura de timeout. Medir latencia, jitter y capacidad bajo carga. El firmware mantiene autoridad sobre límites y ejecución; no confiar seguridad mecánica a Go.
+MA05: incorporar aceleración/desaceleración en movimientos que la requieran; separar consigna y velocidad aplicada,
+inversión pasando por cero cuando corresponda, límites proyectados y parada segura. No alterar la integral de
+PulseGuide. Reevaluar el alcance según la arquitectura finalmente adoptada; no duplicar rampas o mecanismos ya implementados por REF02.
 
-## 8. Evolución astronómica
+MA06: publicar velocidades firmadas, semántica de solicitado/aplicado y estado coherente; capacidades derivadas del
+perfil. Diseñar caducidad de consignas externas y comportamiento ante pérdida de comunicación. Preservar compatibilidad
+de protocolo y tamaños de mensajes; comprobar clientes antes de ampliar.
 
-Migrar cálculos astronómicos hacia mount_panel de forma gradual cuando sea útil, manteniendo una única fuente de verdad por cálculo y evitando cambios simultáneos de geometría, concurrencia y hardware. No es requisito de REF01.
+MA07: integrar con mount_panel y Alpaca; verificar MoveAxis, tasas admitidas, cero por eje, STOP, tracking, guide y
+restauración; validar con N.I.N.A. y PHD2. No afirmar compatibilidad solo por un ACK.
 
-Sync ajusta la relación cielo/ejes, no el origen físico ni la escala. El modelo multipunto se calibra con observaciones y se valida con puntos independientes. La compensación polar modifica tasas según el modelo: no equivale a corregir físicamente el eje polar ni garantiza eliminar rotación de campo. Cometas y satélites requieren efemérides, tiempo fiable y evaluación de trayectorias; ISS exige además verificar aceleración, velocidades y límites reales por perfil. No prometer seguimiento sin flip o cobertura de todos los pases si la mecánica no lo permite.
+MA08: ejecutar velocidades externas de ambos ejes con actualización frecuente, reloj monotónico para plazos locales y
+política segura de timeout. Medir latencia, jitter y capacidad bajo carga. El firmware mantiene autoridad sobre límites
+y ejecución; no confiar seguridad mecánica a Go.
 
-## 9. Reglas permanentes y seguimiento
+## 9. Evolución astronómica
 
-KISS, YAGNI, DRY. No crear frameworks ni capas especulativas. Comentarios explican motivos, contratos e invariantes; no duplican valores numéricos de configuración, referencian el campo real. Mantener las reglas en CLAUDE.md.
+Migrar cálculos astronómicos hacia mount_panel de forma gradual cuando sea útil, manteniendo una única fuente de verdad
+por cálculo y evitando cambios simultáneos de geometría, concurrencia y hardware. No es requisito de REF01 ni REF02.
 
-Pruebas comunes basadas en CAPABILITIES y límites efectivos de STATE; expectativas independientes de perfiles concentradas en tests de capacidades y geometría según corresponda. No redefinir HOME, no ampliar límites automáticamente y no recuperar incertidumbre mediante tests. Distinguir aceptación del comando, pulsos emitidos, contabilidad y movimiento físico.
+Sync ajusta la relación cielo/ejes, no el origen físico ni la escala. El modelo multipunto se calibra con observaciones
+y se valida con puntos independientes. La compensación polar modifica tasas según el modelo: no equivale a corregir
+físicamente el eje polar ni garantiza eliminar rotación de campo. Cometas y satélites requieren efemérides, tiempo
+fiable y evaluación de trayectorias; ISS exige además verificar aceleración, velocidades y límites reales por perfil. No
+prometer seguimiento sin flip o cobertura de todos los pases si la mecánica no lo permite.
 
-Cada entrega debe registrar alcance, archivos, pruebas realmente ejecutadas, resultados, limitaciones, riesgos y siguiente paso. Mantener informes de trabajo en el repositorio. No flashear, mover hardware, borrar NVS ni realizar commits por cuenta del agente. No avanzar de MA04 a REF01 sin cierre explícito del usuario.
+## 10. Reglas permanentes y seguimiento
 
-## 10. Acción inmediata
+KISS, YAGNI, DRY. No crear frameworks ni capas especulativas. Comentarios explican motivos, contratos e invariantes; no
+duplican valores numéricos de configuración, referencian el campo real. Mantener las reglas en CLAUDE.md.
 
-Terminar MA04. REF01 queda incorporado al plan, pero no debe iniciarse ni mezclarse con la corrección de deriva física. El próximo hito es una versión estable reproducible con referencia física preservada.
+Pruebas comunes basadas en CAPABILITIES y límites efectivos de STATE; expectativas independientes de perfiles
+concentradas en tests de capacidades y geometría según corresponda. No redefinir HOME, no ampliar límites
+automáticamente y no recuperar incertidumbre mediante tests. Distinguir aceptación del comando, pulsos emitidos,
+contabilidad y movimiento físico.
+
+Cada entrega debe registrar alcance, archivos, pruebas realmente ejecutadas, resultados, limitaciones, riesgos y
+siguiente paso. Mantener informes de trabajo en el repositorio. No flashear, mover hardware, borrar NVS ni realizar
+commits por cuenta del agente. No declarar MA04 ni una base estable cerrados sin validación física explícita. El desarrollo experimental de REF02 puede avanzar antes de ese cierre; las pruebas físicas y la adopción definitiva quedan condicionadas a seguridad y resultados.
+
+
+## 11. Acción inmediata
+
+1. Terminar el cierre documental de REF01 y registrar la regresión física de rampas.
+2. El usuario crea el commit/tag BASE02 y conserva BASE01.
+3. Crear una rama experimental REF02 desde BASE02, sin alterar el checkpoint.
+4. Auditar el código real de BASE02 y `REF02_BASE.md` en REF02.1; definir el plan concreto antes de implementar.
+5. Mantener MA04 abierto y no iniciar MA05 ni etapas astronómicas hasta decidir y validar la arquitectura.
+
+No hay implementación de REF02 confirmada todavía. No realizar commits, flasheos, movimientos físicos ni cambios de producción por cuenta del agente durante el análisis.
