@@ -26,12 +26,15 @@ Estado basado en informes y resultados comunicados durante las revisiones, no en
 | MA01 / MA02: auditoría y diseño MoveAxis | Cerrados |
 | MA03: MoveAxis continuo | Implementado y revisado; aceptación física pendiente |
 | MA04: pruebas CDC y diagnóstico de posición | En curso |
+| BASE01 | Validación de escritorio completa (host + 3 builds + recolección CDC); estable pendiente de validación física |
 | REF01 | Acordado como experimento reversible; no iniciado |
 | MA05 y siguientes | Pendientes |
 
 Último resultado CDC comunicado por el usuario en Monturita: 199 aprobados, 13 omitidos, 1492,21 s. A pesar de ello, se observó un desplazamiento físico aproximado de 10° RA y 8° DEC al final, mientras el firmware informaba HOME. No es una medición instrumental ni identifica la causa. Los resultados de host/CDC no equivalen a una validación física. Los datos de avances anteriores no acreditan por sí solos cada requisito original de NVS, horizonte, UART o compilación: mantener trazabilidad y registrar lo que falte comprobar.
 
 **Bloqueo actual:** resolver la pérdida de referencia física y terminar las protecciones de las pruebas antes de declarar una nueva línea base estable.
+
+BASE01 dispone de informe `base01.txt` (validación de escritorio y caracterización de los tres ejecutores). La línea base no se declara estable hasta cerrar MA04 con validación física del usuario.
 
 ## 3. Secuencia de entregas
 

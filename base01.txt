@@ -1,0 +1,431 @@
+# BASE01 — Línea base estable previa a REF01
+
+Estado: validación de escritorio completada (host + compilación de los tres
+perfiles + recolección CDC). La línea base **no** se declara estable: persiste el
+bloqueo de deriva física (MA04) y no se realizó validación física en esta etapa.
+
+## 1. Contexto
+
+Esta etapa establece la referencia reproducible que REF01 (unificación
+experimental de los tres motion executors) comparará posteriormente. BASE01 no
+introduce funcionalidades ni cambios arquitectónicos: es exclusivamente
+validación, caracterización y registro.
+
+Documentos leídos: `CLAUDE.md`, `docs/satelital_tracking/Plan_Global_Mount_Firmware.md`
+(v1.1, 2026-11-29), `docs/motion_executor_refactor.md`, `ma04.txt`,
+`ma04_position_drift.txt`, `README.md`, `test/README.md`.
+
+**Ausencias de documentación** (referenciada por el plan o los tests pero no
+presente en el árbol en este commit): `ma01.txt`, `ma02.txt`, `ma03.txt`,
+`E07_advance.txt`, `PRD_NRM_HA_Tracking_Avanzado.md`. Esto no impide validar el
+código (fuente de verdad: disco), pero limita la trazabilidad histórica de MA01–
+MA03 y de la corrección E07.
+
+## 2. Auditoría de cierre
+
+### 2.1 MoveAxis continuo (MA03)
+
+Implementado. El ejecutor continuo `move_axis_loop_rmt()` está presente y cubierto
+por las suites host y CDC. Fuente de verdad: `main/motors/motors_motion_task.c`
+(`move_axis_loop_rmt`, `move_axis_step`, helpers `move_axis_*`).
+
+### 2.2 Correcciones E01–E12
+
+Verificadas por código y por la suite host (que las nombra explícitamente en
+`test/host/`). Mapeo observado en los tests:
+
+| ID | Tema | Test host |
+|---|---|---|
+| E01 | Admisión MoveAxis atómica (enqueue + setpoint) | `test_move_axis_admission.py` |
+| E02 | MoveAxis rechazado no perturba tracking/guía | `test_move_axis_tracking.py`, `test_move_axis_continuous.py` |
+| E03 | Captura de tracking obsoleto / escritura tardía | `test_move_axis_tracking_restore.py` |
+| E04 | Finalización MoveAxis sin reutilizar STOP global | `test_move_axis_finalization.py`, `test_move_axis_session_resolution.py` |
+| E05 | Actualización atómica de setpoint por eje | `test_move_axis_concurrent_setpoint.py` |
+| E06 | Admisión segura tras fault / drenaje fallido | `test_fault_admission.py` |
+| E07 | Identidad/estabilidad de la confirmación de STOP | `test_stop_generation.py` |
+| E08 | Resolución TMC mutable + contabilidad canónica | `test_microstep_accounting.py` |
+| E09 | Contabilidad RMT exacta, drenaje y aborto | `test_rmt_drain.py`, `test_rmt_harness.py`, `test_move_axis_preemption.py` |
+
+Los casos E01–E09 pasan en los tres perfiles (§3.1). La brecha conocida se
+mantiene: la redefinición de HOME (`motors_set_current_as_home`) no tiene
+cobertura host porque su binding depende de NVS (documentado en
+`ma04_position_drift.txt` §1 y en el skip de `test_stop_generation.py`).
+
+### 2.3 Correcciones MA03
+
+Aceptación física pendiente; no se dispone de evidencia de validación física en
+esta etapa.
+
+### 2.4 MA04 y pruebas diagnósticas
+
+- Suite CDC MoveAxis continuo: `test/proto/test_move_axis_continuous.py`.
+- Suite de diagnóstico físico: `test/proto/test_position_diagnostic.py` (escenarios A–E).
+- Seguridad de la suite CDC revisada y corregida (ver `ma04_position_drift.txt` §1):
+  sin `set_home`, gate de seguridad antes/después de cada test, abortado con
+  código no nulo, límites no modificables sin `--allow-limit-modification`.
+
+**Pendiente**: ejecución física sobre Monturita/NRM-HA/BFT por el usuario. No se
+ha cerrado MA04.
+
+### 2.5 Seguridad de HOME
+
+Reglas de preservación de HOME incorporadas a `CLAUDE.md` ("Reglas de testing —
+preservación de HOME"). Verificado en disco que `test/proto` no contiene llamadas
+a `set_home`/`set_current_as_home` (§5). El helper de retorno es `home_to_origin`
+(solo `action home`). La redefinición de HOME queda en la suite host (excluida de
+la CDC ordinaria) y sin cobertura automatizada por la brecha NVS.
+
+### 2.6 Preservación de límites operacionales
+
+- Los límites operacionales se cargan de NVS y se validan contra la envolvente
+  mecánica del perfil (`motors_limits.c::limits_are_valid`).
+- En ejecución, el clamp por lote (`clamp_ra_batch` / `clamp_dec_batch` en
+  `motors_motion_task.c`) impide emitir pasos más allá del límite, incluso si el
+  límite cambia en runtime.
+- Las pruebas que modifican límites (`@pytest.mark.modify_limits`) están excluidas
+  por defecto de la suite CDC.
+
+### 2.7 Garantías de STOP y position_uncertain
+
+- STOP es una barrera: cierre de admisión + avance de generación atómico, limpieza
+  de cola, aborto del movimiento y publicación de READY solo tras confirmar reposo
+  (`motors_stop_and_wait`).
+- La posición se marca incierta (`position_uncertain = true`) ante un movimiento
+  batched abortado (SLEW/MOVE_AXIS) o ante un paso de tracking cuya confirmación
+  no llega; se limpia solo por re-referencia física (`motors_set_current_as_home`).
+- Las transmisiones se contabilizan exactamente una vez: drenaje de lotes
+  comprometidos (`drain_axis_batches`) y recreación de canales RMT tras aborto.
+
+### 2.8 Pendientes que impiden declarar estable la versión
+
+1. **Deriva física no resuelta** (bloqueo declarado en el plan §2): último
+   resultado CDC comunicado por el usuario en Monturita (199 aprobados, 13
+   omitidos, ~1492 s) con desplazamiento físico aproximado de 10° RA / 8° DEC al
+   final mientras el firmware informaba HOME. No es medición instrumental ni
+   identifica causa. **No se declara resuelta sin evidencia física del usuario.**
+2. **MA04 sin cerrar**: diagnóstico físico A–E y suite CDC sobre montura real
+   pendientes.
+3. **Ausencia de ma01–ma03.txt / E07_advance.txt / PRD avanzado**: trazabilidad
+   histórica incompleta en el árbol.
+
+## 3. Validación de escritorio
+
+Entorno: macOS (darwin), Python 3.14.5, `cc` = Apple clang 17.0.0.
+
+### 3.1 Suites host (los tres perfiles)
+
+Comando: `make -C test/host test-all` (compila el C de producción con RTOS/RMT/time
+mockeados y corre `unittest`; no requiere hardware).
+
+| Perfil | Resultado | Tiempo | Skips |
+|---|---|---|---|
+| nrm_ha | OK | 62.0 s | 1 |
+| bft | OK | 61.3 s | 2 |
+| monturita | OK | 53.7 s | 2 |
+
+Skips (todos legítimos, no ocultan fallos):
+
+- `test_reference_operations_require_valid_stop_generation` (los tres perfiles):
+  setters de origen/límites fuera del build host (NVS).
+- `test_dec_limit_truncates_guide_and_flags_it` (solo BFT): la geometría fork
+  rechaza a nivel mount una guía que excede el límite.
+- `test_phd_calibration` `setUpClass` (solo Monturita): resolución gruesa, un
+  pulso de guía de 500 ms no es medible.
+
+### 3.2 Compilación de firmware (los tres perfiles)
+
+Comando: `source ~/.espressif/v6.0.1/esp-idf/export.sh && idf.py -B build/<perfil> -D MOUNT_PROFILE=<perfil> build`.
+
+| Perfil | Resultado | `mount_firmware.bin` |
+|---|---|---|
+| nrm_ha | OK | 347 712 bytes (0x54e40) |
+| bft | OK | 356 624 bytes (0x57110) |
+| monturita | OK | 347 728 bytes (0x54e50) |
+
+Los tres binarios caben holgados en la partición de app (0x177000 bytes; ~77%
+libre).
+
+### 3.3 Recolección CDC (sin hardware)
+
+Comando: `cd test/proto && python3 -m pytest --collect-only -q`.
+
+Resultado: **219 tests recolectados** (0.03 s), sin conectar montura. Las pruebas
+`@pytest.mark.modify_limits` quedan recogidas pero marcadas skip salvo
+`--allow-limit-modification`. No se ejecutó ninguna prueba CDC (no flashear, no
+mover hardware).
+
+## 4. Caracterización del código actual
+
+### 4.1 Archivos involucrados
+
+- **Ejecutores (los tres)**: `main/motors/motors_motion_task.c` (único archivo que
+  contiene `slewing_loop_rmt`, `tracking_loop_rmt` y `move_axis_loop_rmt`, más el
+  dispatcher `motion_loop` y el ciclo de vida de la tarea).
+- **Soporte directo**: `main/motors/motors_rmt.c` (emisión RMT), `motors_hw.c`
+  (DIR), `motors_microsteps.c` (resolución), `motors_command_queue.c` (admisión y
+  setpoint), `motors_stop.c` (barrera de STOP y finalización de sesión),
+  `motors_move_axis_speed.c` (publicación de consigna), `motors_limits.c`
+  (límites), `motors_internal.h` (estado y API interna).
+- **Curva compartida**: `main/motion/slew_ramp.c` (perfil trapezoidal y duración),
+  `main/motion/axis_units.c` (escala grados↔pasos canónicos).
+
+### 4.2 Líneas de código de producción
+
+- `main/` completo: **9 549** líneas `.c` + **1 719** líneas `.h`.
+- Módulo `motors`: **4 602** líneas `.c` (donde `motors_motion_task.c` = 2 008).
+
+Posición de los tres loops en `motors_motion_task.c`:
+
+| Ejecutor | Líneas | Extensión aprox. |
+|---|---|---|
+| `slewing_loop_rmt` | 697–986 | ~290 |
+| `tracking_loop_rmt` | 1076–1305 | ~230 |
+| `move_axis_loop_rmt` | 1522–1680 | ~160 (helpers `move_axis_*` 1307–1515, ~210 más) |
+| `motion_loop` (dispatcher) | 1687–1772 | ~85 |
+
+### 4.3 `slewing_loop_rmt` (movimientos finitos con rampa)
+
+- Alcance: GoTo / slew relativo / HOME. Acotado por distancia
+  (`ra_target/dec_target − ra_start/dec_start`).
+- Microstepping: grueso (SpreadCycle) para slews cuya distancia supera
+  `mount_profile.slew.gentle_distance_deg`; fino (StealthChop) en el resto.
+  `spp = motors_steps_per_pulse()` (pasos canónicos por pulso).
+- Dirección constante durante el slew (se fija DIR una vez al inicio).
+- RMT en **batch con doble buffer (ping/pong) por eje**, techo
+  `RMT_BATCH_MAX_STEPS` y horizonte `RMT_BATCH_TARGET_TICKS`; recálculo de rampa
+  limitado a ~5 ms.
+- Ramas: velocidad por `slew_ramp_velocity` (trapezoidal por distancia).
+- Ejes independientes: cada eje avanza cuando su lote en vuelo completa
+  (`motors_rmt_try_wait_*`); un eje lento no frena al rápido.
+- Contabilización por lote: `steps += sign · batch · spp` al confirmar.
+- Corrección de residuo: al terminar el grueso, vuelve a fino y emite un pulso por
+  paso canónico restante (`slew_residual_correction`).
+- Clamp a límites por lote.
+- STOP/preempt: drenaje gracioso de lotes comprometidos; aborto → drenaje no
+  bloqueante + `position_uncertain`.
+
+### 4.4 `tracking_loop_rmt` (tracking + PulseGuide, acumulador fraccional)
+
+- Alcance: tracking abierto a velocidad constante + guía. Solo RA avanza en
+  tracking (DEC solo durante guía).
+- Acumulador fraccional: `phase += vel·dt / deg_per_step`; un STEP por unidad
+  entera, conservando el resto.
+- Guía: offset firmado se suma a la velocidad base del intervalo
+  (`v_eje = v_base + v_guide`); deadlines de guía chequeados cada iteración con
+  precisión de µs; el sleep despierta en el deadline más próximo.
+- Emisión de **pulso individual** (`motors_rmt_encode_pulse`), espera por paso
+  (`TRACKING_STEP_TIMEOUT_US`).
+- Procesa la cola inline: drena PULSE_GUIDE/TRACK sin volver a `xQueueReceive`;
+  un MOVE_AXIS/SLEW termina el loop.
+- Contabilización por paso (una vez por transacción confirmada).
+- Dirección cacheada por eje (`ra_dir_set`/`dec_dir_set`); DIR solo al cambiar.
+- Timeout de confirmación → `position_uncertain` + fault; límite → fin de tracking
+  y `guide_truncated` si una guía se corta.
+- Sleep bloqueante (`ulTaskNotifyTake`), nunca busy-wait.
+
+### 4.5 `move_axis_loop_rmt` (MoveAxis continuo, acumulador + emisión adaptativa)
+
+- Alcance: consigna continua firmada por eje; relee la consigna cada iteración
+  bajo `motors_admission_lock`; la nueva velocidad aplica al intervalo siguiente
+  (nunca retroactiva).
+- Estado por eje `s_motion.move_axis[axis]`: `vel_dps` (firmada), `phase`
+  (fraccional), `last_us`, `dir`.
+- Emisión adaptativa: régimen rápido (período ≤ `MOVE_AXIS_FAST_MAX_PERIOD_TICKS`)
+  = lote uniforme con look-ahead de doble buffer (acotado a 2 lotes); régimen
+  lento = pulso único de 2 µs con idle como sleep.
+- Doble buffer por eje (`move_axis_dbuf_t`), confirmación del lote más viejo,
+  timeout de transmisión atascada, cambio de dirección no bloqueante (solo cuando
+  no hay transmisión comprometida).
+- Contabilización por lote/pulso, firmada (`move_axis_account`).
+- Límites: clamp a headroom proyectado (incluye pulsos comprometidos); en el
+  límite descarta el desplazamiento entero pendiente y conserva el resto
+  fraccional para reanudar al invertir.
+- Compleción: cada eje a velocidad cero o en el límite, y sin lotes en vuelo →
+  publica la compleción de la sesión manual (sin avanzar la generación global).
+- Preempt de consigna (nueva versión): drena sin finalizar la sesión.
+
+### 4.6 Responsabilidades compartidas vs. específicas
+
+Compartidas por los tres (o dos de tres):
+
+- Escritura de `motors_state` de posición bajo `motors_state_lock`.
+- Emisión STEP vía RMT (`motors_rmt.c`).
+- Honra de STOP mediante `s_motion.active/graceful/aborted`.
+- Chequeo y clamp de límites.
+- `drain_axis_batches` (compartido por slewing y move_axis).
+
+Específicas (no compartidas):
+
+- Ramas de aceleración: solo `slewing_loop_rmt`.
+- Acumulador fraccional: `tracking_loop_rmt` y `move_axis_loop_rmt` (dos
+  implementaciones distintas).
+- Doble buffer por lotes: `slewing_loop_rmt` y `move_axis_loop_rmt` (dos
+  estructuras y caminos distintos).
+- Deadlines de guía: solo `tracking_loop_rmt`.
+- Corrección de residuo fino: solo `slewing_loop_rmt`.
+
+### 4.7 Gestión de pulsos RMT
+
+Dos técnicas de emisión coexisten:
+
+- **Bare pulse** (`motors_rmt_encode_pulse`): un símbolo (HIGH 2 µs + LOW 2 µs);
+  el inter-paso lo gestiona el acumulador/deadline. Usado por tracking y por el
+  régimen lento de MoveAxis.
+- **Batched steps** (`motors_rmt_encode_steps` → `encode_one_step`): un lote de
+  pasos donde el idle entre pasos va codificado en los símbolos RMT. Usado por
+  slewing y el régimen rápido de MoveAxis. El idle que excede
+  `RMT_DURATION_MAX` (32767 ticks) se fragmenta en símbolos de solo-idle.
+
+RA usa canal RMT con DMA (ping-pong); DEC usa FIFO sin DMA (48 símbolos) rellenada
+por la tarea de movimiento. Solo un canal RMT del ESP32-S3 soporta DMA (TX 3);
+esto condiciona la simetría de los canales.
+
+### 4.8 Contabilización de posición
+
+Los contadores son `int64_t` en pasos canónicos (resolución de tracking),
+independientes de la resolución activa del driver:
+
+- `slewing`/`move_axis` batched: `steps += sign · batch · spp` (slew) o
+  `sign · batch` (move_axis, spp=1) al confirmar el lote.
+- `tracking`: `steps = next` por paso confirmado.
+- Drenaje al final: contabiliza exactamente una vez cada lote comprometido.
+- Aborto: drenaje no bloqueante; el residuo no confirmado → `position_uncertain`.
+
+### 4.9 Acumulación fraccional
+
+- `tracking_loop_rmt`: `phase` en pasos canónicos (RA y DEC), un STEP por unidad
+  entera, resto preservado entre iteraciones; el guía pliega su offset en la
+  velocidad del intervalo.
+- `move_axis_loop_rmt`: `phase` por eje; el resto sub-microstep no se pierde entre
+  actualizaciones de consigna; el régimen lento espera el paso completo; el
+  rápido emite con look-ahead acotado a 2 lotes.
+
+### 4.10 Cambios de dirección y microstepping
+
+- `slew`: dirección fija al inicio; microstepping seleccionado antes de emitir
+  (`motors_microsteps_prepare`), con verificación de lectura en el driver.
+- `tracking`: DIR cacheada, cambia solo al invertir (guía en ambos sentidos).
+- `move_axis`: cambio de dirección no bloqueante — deja de agendar, consume
+  confirmaciones y voltea DIR solo sin transmisión comprometida; el acumulador
+  lleva el signo de la velocidad aplicada.
+
+### 4.11 Transiciones entre ejecutores
+
+`motion_loop` despacha por estado/tipo:
+
+- tracking activo o `guiding` → `tracking_loop_rmt`.
+- `MOTION_CMD_MOVE_AXIS` → `move_axis_loop_rmt`.
+- resto (SLEW) → `slewing_loop_rmt`, con reanudación inline de tracking
+  (`resume_tracking`) al terminar un slew que provenía de tracking.
+- Tras un aborto: `motors_rmt_reset_both()` y `position_uncertain` para
+  SLEW/MOVE_AXIS (tracking queda excluido: contabiliza por transacción).
+
+El tracking no regresa a `xQueueReceive` mientras está activo: drena PULSE_GUIDE/
+TRACK inline y solo un SLEW/MOVE_AXIS lo termina. Esto es lo que REF01 debe
+preservar sin pérdida de desplazamiento ni reinicio de fase.
+
+### 4.12 Mecanismos de seguridad
+
+- STOP por generaciones + admisión transaccional (`motors_admission_lock`,
+  `s_stopping`).
+- Drenaje normal (`MOTION_DRAIN_TIMEOUT_US`) vs. aborto urgente.
+- Contabilidad exactamente una vez; reposo confirmado (`motors_motion_wait_idle`).
+- `position_uncertain` enclavado y `fault` latente de hardware (no se limpia salvo
+  reboot o re-referencia física).
+- Límites mecánicos/operacionales por eje (asimétricos por perfil).
+
+## 5. Referencias de comportamiento (REF01 debe preservar)
+
+Fuentes: símbolos reales del perfil y del código. No se inventan mediciones de
+jitter, latencia ni precisión; se distinguen teórico (T), resultado de test (Tst)
+y medición física (F — pendiente).
+
+| Comportamiento | Fuente / parámetro | Naturaleza |
+|---|---|---|
+| Velocidad máxima de slew | `mount_profile.max_slew_dps` (nrm_ha 6.0, bft 4.0, monturita 10.0 °/s) | T |
+| Velocidad máxima MoveAxis | `mount_profile.max_manual_dps` (nrm_ha/bft 1.0, monturita 4.0 °/s) | T |
+| Tasas de slew discretas | `motors_get_slewing_speed` (fracciones 1/6, 1/2, 3/4, 1 de `max_slew_dps`) | T |
+| Tasas manuales geométricas | `motors_get_move_axis_speed` (fracciones geométricas 0.005…1.0 de `max_manual_dps`) | T |
+| Resolución canónica | `mount_profile.canonical_microsteps` (64/64/128) | T |
+| Resolución física | `axis_deg_per_step` = `full_step_deg / (canonical_microsteps · gear_ratio)` | T |
+| Reducción | `mount_profile.gear_ratio` (300/500/4) | T |
+| Curva de slew | `slew_ramp_velocity` (trapezoidal por distancia) + `slew_ramp_duration` | T / Tst (host `test_slew_ramp`) |
+| Tracking base | `TRACKING_SPEED_*_DPS` (sidereal/solar/lunar); velocidad constante | T / Tst (host tracking) |
+| PulseGuide | offset firmado sumado a la velocidad base; deadline por eje | T / Tst (host `test_move_axis_tracking`, `test_phd_calibration`) |
+| MoveAxis continuo | consigna releída, publicación atómica, inversión, cero localizado, restauración de tracking | T / Tst (host move_axis*) |
+| Precisión de destinos finitos | lote + corrección de residuo fino (pasos canónicos enteros) | T / Tst (host) |
+| Latencia de parada | `MOTION_DRAIN_TIMEOUT_US` (500 ms), `MOTION_IDLE_TIMEOUT_US` (1 s) | T (no medido F) |
+| Límites y protecciones | envolvente mecánica por eje (`hard_*`), operacionales NVS (`limits`), clamp por lote | T / Tst |
+| Restauración de tracking | `resume_tracking` (slew) y `motors_saved_tracking` (MoveAxis) | T / Tst |
+
+**Pendiente de medición física**: jitter de emisión, regularidad temporal del
+tracking, capacidad simultánea de ambos ejes, latencia real de parada y retorno
+físico a HOME. Estas métricas solo pueden establecerse con banco/marcas; no se
+estiman aquí.
+
+## 6. Reproducibilidad
+
+- **Commit de referencia**: `5d6539ed08f9d044cc14173f238815015144f430` ("M06").
+- **Rama**: `main` (adelantada 5 commits respecto a `origin/main`).
+- **Árbol de trabajo**: limpio (`git status` sin cambios; los artefactos de build
+  están ignorados).
+- **ESP-IDF**: `v6.0.1-1-g60c25a96` (commit `60c25a96ca4ab1a3029ac30c7dbe08c0f77ff33b`);
+  ruta `~/.espressif/v6.0.1/esp-idf`.
+- **Target**: ESP32-S3; flash 16 MB; partición `partitions_singleapp_large.csv`;
+  FreeRTOS 1000 Hz; RMT ISR en IRAM; CPU 240 MHz; `-O2`; TinyUSB CDC
+  (VID 0x303A / PID 0x4001). PSRAM no habilitado en `sdkconfig` actual.
+- **Host**: `cc` = Apple clang 17.0.0; Python 3.14.5.
+
+Comandos:
+
+```sh
+# Host (los tres perfiles)
+make -C test/host test-all
+
+# Firmware (por perfil)
+source ~/.espressif/v6.0.1/esp-idf/export.sh
+idf.py -B build/nrm_ha     -D MOUNT_PROFILE=nrm_ha     build
+idf.py -B build/bft        -D MOUNT_PROFILE=bft        build
+idf.py -B build/monturita  -D MOUNT_PROFILE=monturita  build
+
+# Recolección CDC (sin hardware)
+cd test/proto && python3 -m pytest --collect-only -q
+```
+
+Resultados obtenidos: ver §3.
+
+Validaciones físicas disponibles: ninguna verificada en esta etapa (solo el
+resultado CDC informado por el usuario en Monturita, con deriva).
+
+Validaciones físicas pendientes: diagnóstico A–E (`test_position_diagnostic.py`),
+suite CDC MoveAxis y CDC completa sobre Monturita, NRM-HA y BFT, con verificación
+de marcas físicas antes/después de cada escenario (procedimiento en
+`ma04_position_drift.txt` §4).
+
+## 7. Entrega
+
+### 7.1 Bloqueos para declarar estable la línea base
+
+- **Principal**: deriva física sin resolver (MA04). No se declara estable hasta
+  que el usuario aporte evidencia física de que la referencia se conserva dentro
+  de tolerancias justificadas.
+- **Secundario**: informes MA01–MA03 y E07_advance.txt ausentes del árbol.
+
+La validación de escritorio (host + builds + recolección CDC) está completa y
+verde; el código compila y las suites host pasan en los tres perfiles. Eso no
+equivale a una línea base estable, que además exige la validación física de MA04.
+
+### 7.2 Nombre de tag propuesto
+
+`BASE01` (coincide con el identificador de la entrega en el plan). Alternativa en
+minúsculas: `base01`. Se creará solo tras la aceptación explícita del usuario.
+
+## 8. Restricciones respetadas
+
+- Sin modificaciones de código de producción, algoritmos, protocolo ni curvas.
+- Sin funcionalidades nuevas; sin ampliación de suites ni del emulador.
+- Sin flasheo ni pruebas que muevan hardware (solo host + compilación + collect-only).
+- Sin commits, tags ni ramas; REF01 no iniciado.
+
+KISS, YAGNI, DRY y las reglas de CLAUDE.md aplicadas: los valores configurables se
+referencian por símbolo, no se duplican numéricamente.
