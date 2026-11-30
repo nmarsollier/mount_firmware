@@ -68,6 +68,11 @@ esp_err_t tmc2209_set_microsteps(uint16_t microsteps)
         ESP_LOGI(TAG, "microsteps set to %u on both axes", (unsigned) microsteps);
     } else {
         ESP_LOGE(TAG, "microstep switch to %u failed — not trusted", (unsigned) microsteps);
+        /* A partially-applied switch leaves one driver at the new resolution and
+         * the other at the old.  Invalidate the cache (0 = unverified) so no
+         * motion is planned against an inconsistent pair; motors_microsteps_
+         * prepare refuses a zero resolution. */
+        tmc_microsteps = 0;
     }
 
     tmc_uart_unlock();

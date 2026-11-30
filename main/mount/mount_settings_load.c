@@ -1,6 +1,7 @@
 /* Mount - mount_settings_load.c
  *
- * Purpose: persist mount settings in NVS.
+ * Restore the site settings persisted in NVS, falling back to built-in defaults
+ * so the mount always starts with valid operating parameters.
  */
 #include "mount_internal.h"
 #include "utils/utils.h"
@@ -14,18 +15,14 @@
 static const char *TAG = "MOUNT_SETTINGS_LOAD";
 static const char *NVS_NAMESPACE = "mount";
 
+/* Seed the settings with the factory-default site. */
 static void mount_settings_storage_set_default_settings(MountSettings *settings) {
     settings->lat = -32.8908f;
     settings->lon = -68.8272f;
     settings->elevation = 750;
 }
 
-/*
- * Business use case: load persisted mount configuration.
- *
- * Objective: start with valid operational parameters, using saved values when
- * available and defaults otherwise.
- */
+/* Load saved site settings, keeping defaults for any field that is missing. */
 void mount_settings_load(MountSettings *settings) {
     if (settings == NULL) {
         ESP_LOGE(TAG, "Invalid output settings pointer");

@@ -1,61 +1,27 @@
-/* Geometry — geometry_german.c — German equatorial mount geometry.
+/* Geometry — geometry_german.c
  *
- * Purpose: convert between physical axis coordinates and equatorial
- * coordinates for a German equatorial mount in the southern hemisphere.
- * Pure — the site longitude, the fractional instant and the mechanical limits
- * arrive in the GeometryContext; no global state or wall clock is read.
+ * German equatorial geometry for the southern hemisphere: converts between
+ * mechanical axis angles and the sky.  Pure — site longitude, instant and
+ * limits arrive in the GeometryContext.
  *
- * =========================================================================
- * MECHANICAL MODEL
- * =========================================================================
+ * Home (ra_axis = dec_axis = 0) has the counterweight down and the scope on the
+ * South Celestial Pole (RA = LST, DEC = -90).  The DEC axis is linear, not a
+ * wrapped circle, and the sign of dec_axis encodes the pier side.  At home the
+ * DEC movement plane is rotated from the meridian by
+ * mount_profile.ra_reference_offset_deg; the RA axis must first rotate to that
+ * angle before DEC opens toward the zenith.
  *
- * Home position (mechanical zero):
- *   - Counterweight down, scope parallel to RA axis.
- *   - Scope points at the South Celestial Pole (SCP).
- *   - ra_axis = 0, dec_axis = 0.
- *   - Reported celestial coordinates: RA = LST, DEC = -90.
- *
- * At mechanical home the DEC movement plane is NOT aligned with the
- * meridian — it is rotated by mount_profile.ra_reference_offset_deg from it.
- * If you move only DEC from home, the scope sweeps laterally, not toward the
- * zenith; to make DEC open toward the zenith the RA axis must first rotate to
- * that offset from home.
- *
- * =========================================================================
- * TWO MECHANICAL SOLUTIONS
- * =========================================================================
- *
- * A German equatorial can point at the same sky position from two
- * mechanically-distinct configurations (one on each side of the pier).
- * Both are computed, and the side is selected by a destination-side policy:
- *
- *   pierEast (0):  ra = HA - ra_reference_offset_deg,   dec =  DEC + 90
- *   pierWest (1):  ra = HA + ra_reference_offset_deg,   dec = -(DEC + 90)
- *
- *   target west of the meridian (HA >= 0)  ->  pierEast
- *   target east of the meridian (HA <  0)  ->  pierWest
- *
- * AUTO applies an asymmetric policy keyed on the current side (the sign of the
- * linear DEC axis):
- *
- *   From WEST -> flip to EAST as soon as the target crosses the meridian
- *                (HA >= 0); if EAST is unreachable, reject — never silently
- *                stay WEST.
- *   From EAST -> keep EAST while it is mechanically reachable, regardless of
- *                hour angle; return to WEST only when EAST is out of limits
- *                and WEST is reachable.  This keeps post-flip Slew-and-Center
- *                gotos from snapping back across the meridian.
- *
- * An explicit EAST/WEST request forces that side and rejects the goto when it
- * is unreachable — so a client can demand a meridian flip and tell it apart
- * from an ordinary goto.
- *
- * The mechanical jump at HA = 0 is the flip itself — inherent to a German
- * equatorial, not a discontinuity to be avoided.
- *
- * DEC axis is a linear coordinate (NOT circular).  It is NOT
- * normalised with normalize_degf() — that would incorrectly wrap
- * +180 to -180, inverting the pier side sign.
+ * A German mount reaches the same sky point from two mechanically distinct
+ * configurations, one on each side of the pier.  The pier-side policy chooses
+ * between them:
+ *   - AUTO leaving the WEST side flips to EAST once the target crosses the
+ *     meridian, and rejects a flip it cannot complete rather than staying WEST.
+ *   - AUTO from the EAST side stays EAST while it is reachable and returns to
+ *     WEST only when EAST leaves the limits, so a goto just after a flip does
+ *     not snap back across the meridian.
+ *   - An explicit EAST or WEST forces that side and rejects an unreachable
+ *     goto, letting a client demand a meridian flip.
+ * The jump at the meridian is the flip itself, inherent to the design.
  */
 #include "mount_geometry.h"
 
@@ -74,8 +40,8 @@ static float normalize_degf(float d) {
     return d;
 }
 
-/* Normalise hours to [0, 24).  fmodf keeps this O(1) and, unlike a `while`
- * loop, cannot spin forever on a non-finite input. */
+/* Normalise hours to [0, 24).  fmodf keeps this O(1) and cannot spin forever on
+ * a non-finite input. */
 static float normalize_hoursf(float h) {
     h = fmodf(h, 24.0f);
     if (h < 0.0f) h += 24.0f;
@@ -88,22 +54,16 @@ static bool axis_within_limits(const GeometryContext *ctx, float ra, float dec) 
         && (dec >= ctx->limits.dec_min && dec <= ctx->limits.dec_max);
 }
 
-/* --------------------------------------------------------------------------
- * Equatorial -> Axis  (forward conversion)
- *
- * Two mechanically-distinct candidates.  `required` selects the pier side:
- * AUTO applies the asymmetric meridian policy (see the module header);
- * EAST/WEST force that side and reject when it is unreachable.
- * -------------------------------------------------------------------------- */
+/* Convert a sky target to the mechanical solution chosen by the pier-side
+ * policy, rejecting it when that side is unreachable. */
 bool geometry_equatorial_to_axis(const GeometryContext *ctx,
                                  EquatorialCoordinates eq,
                                  AxisCoordinates current,
                                  PierSideRequirement required,
                                  float speed_dps,
                                  AxisCoordinates *out) {
-    /* The German geometry does not compensate for arrival here: the mount layer
-     * re-solves at the arrival instant (with the side locked).  `speed_dps` is
-     * therefore unused. */
+    /* Arrival compensation happens by re-solving at the arrival instant (see
+     * geometry_plan_goto), not here. */
     (void) speed_dps;
 
     if (!isfinite(eq.ra_hours) || !isfinite(eq.dec_deg)) {
@@ -114,9 +74,7 @@ bool geometry_equatorial_to_axis(const GeometryContext *ctx,
         return false;
     }
 
-    /* `required` is an internal, reusable function's parameter: a caller that
-     * passes anything outside the AUTO/EAST/WEST range would index c[] out of
-     * bounds below. */
+    /* Reject an out-of-range requirement before indexing the candidate table. */
     if (required < PIER_SIDE_AUTO || required > PIER_SIDE_WEST) {
         return false;
     }
@@ -147,12 +105,9 @@ bool geometry_equatorial_to_axis(const GeometryContext *ctx,
     c[1].dec  = -dec_base;
     c[1].pier = 1;
 
-    /* Asymmetric AUTO policy, keyed on the current side (sign of the linear DEC
-     * axis — the same convention as axis_to_equatorial() and STATE's pier_side):
-     *   WEST -> flip EAST as soon as HA >= 0, no fallback (a flip must reject
-     *           rather than silently stay WEST).
-     *   EAST -> keep EAST while reachable; fall back to WEST only when EAST is
-     *           out of limits and WEST is reachable. */
+    /* Current side from the sign of the linear DEC axis (the same convention as
+     * axis_to_equatorial).  AUTO then applies the asymmetric policy described
+     * in the module header. */
     int current_side = (current.dec_axis_deg >= 0.0f) ? PIER_SIDE_EAST
                                                       : PIER_SIDE_WEST;
 
@@ -193,15 +148,9 @@ bool geometry_equatorial_to_axis(const GeometryContext *ctx,
     return true;
 }
 
-/* --------------------------------------------------------------------------
- * Axis -> Equatorial  (reverse conversion)
- *
- * The pier side is reliably encoded in the sign of dec_axis because
- * DEC is linear (not normalised):
- *
- *   dec_axis >= 0  ->  pierEast  ->  HA = ra + offset,  DEC = dec - 90
- *   dec_axis <  0  ->  pierWest  ->  HA = ra - offset,  DEC = -dec - 90
- * -------------------------------------------------------------------------- */
+/* Convert a mechanical axis pointing to the sky.  The sign of dec_axis encodes
+ * the pier side: non-negative is pierEast (HA = ra + offset, DEC = dec - 90);
+ * negative is pierWest (HA = ra - offset, DEC = -dec - 90). */
 EquatorialCoordinates geometry_axis_to_equatorial(const GeometryContext *ctx,
                                                   AxisCoordinates axis) {
     EquatorialCoordinates out;
@@ -233,10 +182,8 @@ EquatorialCoordinates geometry_axis_to_equatorial(const GeometryContext *ctx,
     return out;
 }
 
-/* --------------------------------------------------------------------------
- * Plan a goto: solve at the request instant, lock the pier side, estimate the
- * two-axis ramp duration and re-solve at the arrival instant on that side.
- * -------------------------------------------------------------------------- */
+/* Plan a goto: solve now, lock the chosen pier side, estimate the ramp duration
+ * and re-solve at the arrival instant on that side. */
 bool geometry_plan_goto(const GeometryContext *ctx, EquatorialCoordinates eq,
                         AxisCoordinates current, PierSideRequirement required,
                         float speed_dps, GotoPlan *plan) {

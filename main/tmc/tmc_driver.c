@@ -268,6 +268,7 @@ esp_err_t tmc_configure_drivers(uint16_t microsteps) {
 
     if (!all_ok) {
         ESP_LOGE(TAG, "Driver failed UART verification — microsteps not trusted");
+        tmc_microsteps = 0;   /* a partial init leaves an inconsistent driver pair */
         tmc2209_set_initialized(false);
         return ESP_FAIL;
     }

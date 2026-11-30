@@ -1,14 +1,8 @@
 /* Mount - mount_pulse_guide.c
  *
- * Purpose: validate mount state for PulseGuide, map astronomical
- * directions (North/South/East/West) to signed RA/DEC speed offsets,
- * and delegate to the motors layer.
- *
- * Direction mapping (offset added to base tracking speed):
- *   East  → +RA  (move scope east relative to sky)
- *   West  → -RA  (move scope west relative to sky)
- *   North → +DEC
- *   South → -DEC
+ * PulseGuide: translate astronomical directions (North/South/East/West) into
+ * signed corrections on the physical axes, superimposed on tracking. Also owns
+ * the per-axis guide rates.
  */
 #include "mount.h"
 #include "mount_internal.h"
@@ -22,6 +16,8 @@
 
 static const char *TAG = "MOUNT_PULSE_GUIDE";
 
+/* Nudge the sky position one step in `direction`, for `duration_ms`, without
+ * disturbing tracking. Refused when the axis's guide rate is zero. */
 MountResult mount_pulse_guide(GuideDirection direction, uint32_t duration_ms) {
     if (mount_is_error()) {
         return mount_result_error_state();
@@ -124,12 +120,14 @@ MountResult mount_pulse_guide(GuideDirection direction, uint32_t duration_ms) {
 static float s_guide_rate_ra  = TRACKING_SPEED_SIDEREAL_DPS * 0.5f;
 static float s_guide_rate_dec = TRACKING_SPEED_SIDEREAL_DPS * 0.5f;
 
+/* True when `rate_dps` is a finite guide rate within the accepted range. */
 bool mount_guide_rate_is_valid(float rate_dps) {
     return isfinite(rate_dps)
            && rate_dps >= 0.0f
            && rate_dps <= MOUNT_MAX_GUIDE_RATE_DPS;
 }
 
+/* Store the RA guide rate; rejects (and keeps the old value) when invalid. */
 bool mount_set_guide_rate_ra(float rate_dps) {
     if (!mount_guide_rate_is_valid(rate_dps)) {
         return false;
@@ -138,6 +136,7 @@ bool mount_set_guide_rate_ra(float rate_dps) {
     return true;
 }
 
+/* Store the DEC guide rate; rejects (and keeps the old value) when invalid. */
 bool mount_set_guide_rate_dec(float rate_dps) {
     if (!mount_guide_rate_is_valid(rate_dps)) {
         return false;
@@ -146,5 +145,8 @@ bool mount_set_guide_rate_dec(float rate_dps) {
     return true;
 }
 
+/* Current RA guide rate, in deg/s. */
 float mount_get_guide_rate_ra(void)           { return s_guide_rate_ra; }
+
+/* Current DEC guide rate, in deg/s. */
 float mount_get_guide_rate_dec(void)          { return s_guide_rate_dec; }

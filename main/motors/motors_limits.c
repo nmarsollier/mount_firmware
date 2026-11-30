@@ -1,11 +1,9 @@
 /* Motors - motors_limits.c
  *
- * Purpose: load, persist, and update operational axis limits.
- *
- * Limits are stored in NVS under the "mount" namespace alongside site
- * settings.  On first boot (no NVS) they default to the factory values
- * below.  The UI can override them at runtime; changes are committed
- * immediately and survive reboot.
+ * Operational axis limits: load, persist and update.  Limits are stored in NVS
+ * under the "mount" namespace alongside site settings and default to the profile
+ * values on first boot.  The UI can override them at runtime; changes are
+ * committed immediately and survive reboot.
  */
 #include "motors.h"
 #include "motors_internal.h"
@@ -24,7 +22,7 @@ static const char *NVS_NS = "mount";
  * Factory defaults and the mechanical envelope come from the selected mount
  * profile: default_min/max seed the operational limits on first boot and reset,
  * and hard_min/max bound every stored or runtime limit.  The envelope is
- * per-axis and may be asymmetric (e.g. BFT DEC [-135, 50]).
+ * per-axis and may be asymmetric.
  */
 static void limits_load_defaults(void) {
     motors_state.limits.ra_min  = mount_profile.axes[AXIS_RA].default_min_deg;
@@ -85,6 +83,8 @@ static bool apply_limits_if_valid(float ra_min, float ra_max,
 
 /* ── NVS persistence ─────────────────────────────────────── */
 
+/* Load persisted limits, falling back to factory defaults on missing or invalid
+ * data. */
 void motors_limits_load(void) {
     limits_load_defaults();
 
@@ -118,6 +118,7 @@ void motors_limits_load(void) {
     }
 }
 
+/* Persist the current limits. */
 void motors_limits_save(void) {
     nvs_handle_t h;
     esp_err_t err = nvs_open(NVS_NS, NVS_READWRITE, &h);
@@ -142,11 +143,12 @@ void motors_limits_save(void) {
 
 /*
  * Each setter stops the mount and keeps command admission CLOSED while it reads
- * the position and writes the new limit, so a concurrent command cannot enqueue
+ * the position and writes the new limit, so a concurrent command cannot start
  * against a half-updated limit set.  Admission is reopened only after the write
  * (and, where applicable, the persistence) has completed.
  */
 
+/* Re-establish HOME at the current position and clear position uncertainty. */
 bool motors_set_current_as_home(void) {
     if (!motors_control_lock()) {
         return false;
@@ -168,12 +170,16 @@ bool motors_set_current_as_home(void) {
         motors_state.position_uncertain = false;
     }
     portEXIT_CRITICAL(&motors_state_lock);
+    /* The generator is the authority over position: re-reference it too. */
+    gen_hw_set_executed(AXIS_RA, 0);
+    gen_hw_set_executed(AXIS_DEC, 0);
     motors_limits_save();
     bool ok = motors_admission_open();
     motors_control_unlock();
     return ok;
 }
 
+/* Set the RA left limit at the current position. */
 bool motors_set_current_as_ra_left_limit(void) {
     if (!motors_control_lock()) {
         return false;
@@ -192,6 +198,7 @@ bool motors_set_current_as_ra_left_limit(void) {
     return ok;
 }
 
+/* Set the RA right limit at the current position. */
 bool motors_set_current_as_ra_right_limit(void) {
     if (!motors_control_lock()) {
         return false;
@@ -210,6 +217,7 @@ bool motors_set_current_as_ra_right_limit(void) {
     return ok;
 }
 
+/* Set the DEC left limit at the current position. */
 bool motors_set_current_as_dec_left_limit(void) {
     if (!motors_control_lock()) {
         return false;
@@ -228,6 +236,7 @@ bool motors_set_current_as_dec_left_limit(void) {
     return ok;
 }
 
+/* Set the DEC right limit at the current position. */
 bool motors_set_current_as_dec_right_limit(void) {
     if (!motors_control_lock()) {
         return false;
@@ -246,6 +255,7 @@ bool motors_set_current_as_dec_right_limit(void) {
     return ok;
 }
 
+/* Reset limits to factory defaults and persist. */
 bool motors_limits_reset(void) {
     if (!motors_control_lock()) {
         return false;

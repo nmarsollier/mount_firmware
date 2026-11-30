@@ -1,18 +1,14 @@
-/* Mount - mount_tracking.c
+/* Mount - mount_set_tracking.c
  *
- * Purpose: change the active tracking mode.
+ * Select how the mount compensates for the sky's apparent motion during an
+ * observation, subject to the current mount state.
  */
 #include "mount.h"
 #include "mount_internal.h"
 
 #include "motors.h"
 
-/*
- * Business use case: change the mount's active tracking mode.
- *
- * Objective: let clients choose how the mount compensates for the sky's
- * apparent motion during observations while respecting state rules.
- */
+/* Start tracking in the requested mode (or stop it with none). */
 MountResult mount_set_tracking(TrackingMode tracking) {
     if (mount_is_error()) {
         return mount_result_error_state();

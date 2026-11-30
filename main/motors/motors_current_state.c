@@ -1,43 +1,59 @@
 /* Motors - motors_current_state.c
  *
- * Purpose: return a copy of the authoritative motors state,
- * and provide degree-format accessors for external consumers.
+ * Coherent snapshot of the motors state, and degree-format accessors for
+ * external consumers.
+ *
+ * The step generator is the sole authority over the executed position and the
+ * guide activity.  The snapshot reads both axes together and derives position
+ * and guiding on demand — there is no periodic copy of those fields.
  */
 #include "motors.h"
 #include "motors_internal.h"
 
 /*
- * Return a snapshot copy of the motors module's authoritative state.
- * External consumers should use this for status and telemetry reads.
- *
- * The whole copy is taken under motors_state_lock so a reader on another core
- * cannot observe a torn int64_t counter or a half-updated multi-field state
- * transition.
+ * Refresh the published position from the generator's authoritative executed
+ * counters, so a target is planned from the live position.
  */
+void motors_refresh_position(void) {
+    gen_axis_snapshot_t ra, dec;
+    gen_hw_axis_snapshots(&ra, &dec);
+    portENTER_CRITICAL(&motors_state_lock);
+    motors_state.ra_steps = ra.executed;
+    motors_state.dec_steps = dec.executed;
+    portEXIT_CRITICAL(&motors_state_lock);
+}
+
+/* Return a coherent snapshot with live position and guide activity. */
 MotorsState motors_current_state(void) {
+    gen_axis_snapshot_t ra, dec;
+    gen_hw_axis_snapshots(&ra, &dec);
+
     MotorsState copy;
     portENTER_CRITICAL(&motors_state_lock);
     copy = motors_state;
     portEXIT_CRITICAL(&motors_state_lock);
+
+    copy.ra_steps = ra.executed;
+    copy.dec_steps = dec.executed;
+    copy.guiding = ra.guide_active || dec.guide_active;
     return copy;
 }
 
+/* Convert an absolute canonical step counter to degrees. */
 float motors_steps_to_deg(int64_t steps) {
     return (float) axis_steps_to_deg(steps);
 }
 
+/* Current RA axis position in degrees. */
 float motors_get_ra_deg(void) {
-    int64_t steps;
-    portENTER_CRITICAL(&motors_state_lock);
-    steps = motors_state.ra_steps;
-    portEXIT_CRITICAL(&motors_state_lock);
-    return motors_steps_to_deg(steps);
+    gen_axis_snapshot_t ra;
+    gen_hw_axis_snapshot(AXIS_RA, &ra);
+    return motors_steps_to_deg(ra.executed);
 }
 
+/* Current DEC axis position in degrees. */
 float motors_get_dec_deg(void) {
-    int64_t steps;
-    portENTER_CRITICAL(&motors_state_lock);
-    steps = motors_state.dec_steps;
-    portEXIT_CRITICAL(&motors_state_lock);
-    return motors_steps_to_deg(steps);
+    gen_axis_snapshot_t dec;
+    gen_hw_axis_snapshot(AXIS_DEC, &dec);
+    return motors_steps_to_deg(dec.executed);
 }

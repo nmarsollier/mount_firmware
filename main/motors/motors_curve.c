@@ -1,18 +1,17 @@
 /* Motors - motors_curve.c
  *
- * EXPERIMENTAL (REF02.2A) — pure motion-math core.  See motors_curve.h.
+ * Pure motion-math core for the step generator (see motors_curve.h).  Hardware
+ * independent.
  *
- * One segment is a constant-acceleration arc evaluated at integer tick
- * boundaries through second-order finite differences:
+ * One segment is a constant-acceleration arc advanced at integer tick boundaries
+ * by second-order finite differences:
  *
  *     p  += d1
  *     d1 += d2
  *
- * where d1 is the displacement of the current tick and d2 the (constant) second
- * difference.  A linear segment is d2 == 0.  All of p, d1, d2 are Q28.36.
- *
- * D1 = v*h + d2/2, so when d2 changes at a segment boundary D1 changes by d2/2
- * to keep the velocity (not D1) continuous.
+ * where d1 is the displacement of the current tick and d2 the constant second
+ * difference (zero for a linear segment).  D1 starts at v*h + d2/2 so velocity,
+ * not D1, stays continuous across a segment boundary.
  */
 
 #include "motors_curve.h"
@@ -22,6 +21,7 @@
 
 /* ── Fixed-point conversions ─────────────────────────────────────────────── */
 
+/* Integer canonical steps to Q28.36, rejecting out-of-range input. */
 bool curve_q_from_int64(int64_t v, int64_t *out) {
     if (out == NULL) {
         return false;
@@ -36,6 +36,7 @@ bool curve_q_from_int64(int64_t v, int64_t *out) {
     return true;
 }
 
+/* Double to Q28.36, rounding to nearest; rejects non-finite / out of range. */
 bool curve_q_from_double(double v, int64_t *out) {
     if (out == NULL) {
         return false;
@@ -52,10 +53,12 @@ bool curve_q_from_double(double v, int64_t *out) {
     return true;
 }
 
+/* Q28.36 to double. */
 double curve_q_to_double(int64_t q) {
     return (double) q / (double) CURVE_Q_ONE;
 }
 
+/* Q28.36 to the nearest canonical step, overflow-safe. */
 int64_t curve_q_round_int64(int64_t q) {
     /* Round half away from zero, using floor division and a non-negative
      * remainder so no intermediate (q + half) or -q can overflow. */
@@ -70,8 +73,7 @@ int64_t curve_q_round_int64(int64_t q) {
     return up ? i + 1 : i;
 }
 
-/* ── Finite-difference advance ───────────────────────────────────────────── */
-
+/* Advance (p, d1) by `n` ticks of a constant-d2 segment; false on overflow. */
 bool curve_advance_n(int64_t *p, int64_t *d1, int64_t d2, int64_t n) {
     if (n <= 0) {
         return true;
@@ -136,6 +138,7 @@ static void traj_clear(curve_trajectory_t *traj) {
     traj->v_peak_d1 = 0;
 }
 
+/* Plan a finite trapezoidal/triangular move from rest to rest. */
 bool curve_plan_finite(int64_t distance, double v_max, double a_accel,
                        double a_decel, double h, curve_trajectory_t *traj) {
     if (traj == NULL) {
@@ -287,6 +290,7 @@ bool curve_plan_finite(int64_t distance, double v_max, double a_accel,
     return true;
 }
 
+/* Plan an open-ended constant-velocity curve (tracking / MoveAxis). */
 bool curve_plan_linear(double velocity, double h, curve_trajectory_t *traj) {
     if (traj == NULL) {
         return false;
@@ -309,6 +313,7 @@ bool curve_plan_linear(double velocity, double h, curve_trajectory_t *traj) {
     return true;
 }
 
+/* Raw integral at tick `t` (the timing shape, independent of destination). */
 bool curve_trajectory_integral(const curve_trajectory_t *traj, int64_t t, int64_t *out) {
     if (out == NULL) {
         return false;
@@ -333,13 +338,15 @@ bool curve_trajectory_integral(const curve_trajectory_t *traj, int64_t t, int64_
     return true;
 }
 
+/* Effective desired position at tick `t`, clamped and then snapped to the
+ * destination once the trajectory expires. */
 bool curve_trajectory_desired(const curve_trajectory_t *traj, int64_t t, int64_t *out) {
     if (out == NULL) {
         return false;
     }
-    /* Destination boundary condition (E05): once the trajectory expires, the
-     * desired position is exactly the destination — a short integral is snapped
-     * up (down) so the last owed pulse is still emitted. */
+    /* Once the trajectory expires, the desired position is exactly the
+     * destination — a short integral is snapped so the last owed pulse is still
+     * emitted. */
     if (t >= traj->n_total) {
         /* destination is bounded by CURVE_MAX_DISTANCE (< 2^27), so this never
          * fails; propagate the failure anyway for a defensive caller. */
@@ -365,6 +372,7 @@ bool curve_trajectory_desired(const curve_trajectory_t *traj, int64_t t, int64_t
 
 /* ── PulseGuide ──────────────────────────────────────────────────────────── */
 
+/* Elapsed ticks of a guide, capped at its duration. */
 static int64_t guide_elapsed(int64_t now, int64_t start, int64_t duration) {
     int64_t elapsed = (now >= start) ? now - start : 0;
     if (elapsed > duration) {
@@ -373,6 +381,7 @@ static int64_t guide_elapsed(int64_t now, int64_t start, int64_t duration) {
     return elapsed;
 }
 
+/* Start a guide, consolidating any active one first. */
 bool curve_guide_start(curve_guide_t *g, int64_t d1, int64_t now, int64_t duration) {
     if (!curve_guide_consolidate(g, now)) {
         return false;
@@ -383,6 +392,7 @@ bool curve_guide_start(curve_guide_t *g, int64_t d1, int64_t now, int64_t durati
     return true;
 }
 
+/* Fold the active guide into accrued and clear it. */
 bool curve_guide_consolidate(curve_guide_t *g, int64_t now) {
     if (g->d1 == 0) {
         return true;
@@ -403,6 +413,7 @@ bool curve_guide_consolidate(curve_guide_t *g, int64_t now) {
     return true;
 }
 
+/* Total guide displacement (accrued + active) at `now`, without mutating. */
 bool curve_guide_displacement(const curve_guide_t *g, int64_t now, int64_t *out) {
     if (out == NULL) {
         return false;

@@ -11,45 +11,31 @@ per-mount constants; the caller supplies the CAPABILITIES ``slew`` ramp.
 import math
 
 
-def capped_speed(speed_dps, distance_deg, min_speed_dps, short_distance_deg,
-                 gentle_distance_deg, gentle_max_dps):
-    """Target speed after the gentle-slew cap (motors ramp_velocity)."""
-    if distance_deg < short_distance_deg:
-        return min_speed_dps
-    if distance_deg < gentle_distance_deg:
-        return min(speed_dps, gentle_max_dps)
-    return speed_dps
-
-
 def slew_time(distance_deg, speed_dps, ramp):
-    """Exact single-axis slew duration (s) under the ramp profile `ramp`.
+    """Single-axis finite slew duration (s) under the time-based profile `ramp`.
 
-    Velocity ramps linearly with *distance* from ``min_speed_dps`` up to the
-    capped target and back down to ``min_speed_dps`` — a trapezoid, or a triangle
-    when the move is shorter than the accel+decel window.  Below
-    ``short_distance_deg`` the axis runs at constant ``min_speed_dps``.
-    dt = ∫ dx / v(x) has the closed form below.
+    A finite slew is a trapezoid (constant acceleration ``accel_dps2`` up to the
+    cruise speed, then constant deceleration ``decel_dps2`` back to zero), or a
+    triangle when the move is too short to reach the cruise speed.  Below
+    ``gentle_distance_deg`` the move runs at the fine resolution and its speed is
+    capped at ``max_manual_dps``.
 
-    `ramp` is the CAPABILITIES ``slew`` object: min_speed_dps,
-    short_distance_deg, gentle_distance_deg, gentle_max_dps, accel_distance_deg,
-    decel_distance_deg.
+    `ramp` is the CAPABILITIES ``slew`` object: accel_dps2, decel_dps2,
+    gentle_distance_deg, max_manual_dps.
     """
     if distance_deg <= 0.0:
         return 0.0
-    min_speed = ramp["min_speed_dps"]
-    short = ramp["short_distance_deg"]
-    accel = ramp["accel_distance_deg"]
-    decel = ramp["decel_distance_deg"]
-    capped = capped_speed(speed_dps, distance_deg, min_speed, short,
-                          ramp["gentle_distance_deg"], ramp["gentle_max_dps"])
-    if distance_deg < short:
-        return distance_deg / min_speed
-    ramp_ln = math.log(capped / min_speed) / (capped - min_speed)
-    if distance_deg <= accel + decel:  # triangular
-        return distance_deg * ramp_ln
-    t_accel = accel * ramp_ln
-    t_decel = decel * ramp_ln
-    return t_accel + t_decel + (distance_deg - accel - decel) / capped
+    v = speed_dps
+    if distance_deg < ramp["gentle_distance_deg"] and v > ramp["max_manual_dps"]:
+        v = ramp["max_manual_dps"]
+    a1 = ramp["accel_dps2"]
+    a2 = ramp["decel_dps2"]
+    d_accel = v * v / (2.0 * a1)
+    d_decel = v * v / (2.0 * a2)
+    if distance_deg >= d_accel + d_decel:  # trapezoid
+        return v / a1 + (distance_deg - d_accel - d_decel) / v + v / a2
+    v_peak = math.sqrt(2.0 * distance_deg * a1 * a2 / (a1 + a2))  # triangle
+    return v_peak / a1 + v_peak / a2
 
 
 def goto_time(ra_dist_deg, dec_dist_deg, speed_dps, ramp):

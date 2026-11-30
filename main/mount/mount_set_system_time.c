@@ -1,6 +1,7 @@
 /* Mount - mount_set_system_time.c
  *
- * Purpose: parse time values and update the system clock.
+ * Own the system clock and its validity flag. Go-to depends on a valid UTC
+ * time, so this module accepts ISO-8601 timestamps and gates pointing on them.
  */
 #include "mount.h"
 #include "mount_internal.h"
@@ -113,6 +114,8 @@ bool mount_time_string_is_valid(const char *iso_time) {
     return parse_iso8601_to_time(iso_time, &t);
 }
 
+/* Set the system clock (and mark time valid) from an ISO-8601 UTC timestamp.
+ * A valid clock is a prerequisite for go-to. */
 MountResult mount_set_system_time(const char *iso_time) {
     if (iso_time == NULL || iso_time[0] == '\0') {
         return mount_result_error("Missing time");
@@ -131,6 +134,7 @@ MountResult mount_set_system_time(const char *iso_time) {
     return mount_result_ok();
 }
 
+/* True once a valid system time has been set — gates GOTO. */
 bool mount_time_is_valid(void) {
     return mount_time_valid;
 }

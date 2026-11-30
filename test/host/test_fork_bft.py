@@ -25,8 +25,9 @@ class ForkBftTests(unittest.TestCase):
         lib = Path(cls.tmp.name) / "fork.so"
         subprocess.run([
             "cc", "-shared", "-fPIC", "-std=c11", "-Wall", "-Wextra", "-Werror",
-            "-I" + str(ROOT / "main"), "-I" + str(ROOT / "main/profiles"), "-I" + str(ROOT / "main/motion"),
+            "-I" + str(ROOT / "main"), "-I" + str(ROOT / "main/motors"), "-I" + str(ROOT / "main/profiles"), "-I" + str(ROOT / "main/motion"),
             str(ROOT / "main/motion/axis_units.c"),
+            str(ROOT / "main/motors/motors_curve.c"),
             str(ROOT / "main/motion/slew_ramp.c"),
             str(ROOT / "main/geometry/geometry_common.c"),
             str(ROOT / "main/geometry/geometry_fork.c"),
@@ -174,13 +175,13 @@ class ForkBftTests(unittest.TestCase):
             self.assertFalse(ok, (ra_h, dec_d))
 
     # ── shared helpers (slew duration) ──────────────────────────────
-    def test_slew_duration_singular_case(self):
-        # At exactly min speed the estimator's log(v/vmin)/(v-vmin) is 0/0; it
-        # must resolve to the analytic limit 1/vmin, never NaN.
+    def test_slew_duration_finite(self):
+        # A short (fine-resolution) move at 0.8 deg/s with 2 deg/s^2 accel/decel
+        # is a trapezoid: 0.8/2 + (5 - 2*0.16)/0.8 + 0.8/2 = 6.65 s.
         d = self.lib.host_fork_slew_duration(5.0, 0.8)
         self.assertTrue(math.isfinite(d))
         self.assertGreater(d, 0.0)
-        self.assertAlmostEqual(d, 6.25, places=3)   # 5 deg * (1 / 0.8 deg/s)
+        self.assertAlmostEqual(d, 6.65, places=2)
 
 
 if __name__ == "__main__":

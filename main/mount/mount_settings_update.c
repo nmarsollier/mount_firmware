@@ -1,12 +1,13 @@
 /* Mount - mount_settings_update.c
  *
- * Purpose: validate and apply mount settings.
+ * Validate new site settings and make them active and persistent.
  */
 #include "mount.h"
 #include "mount_internal.h"
 
 #include <math.h>
 
+/* Apply validated latitude/longitude/elevation and persist them. */
 MountResult mount_settings_update(MountSettings settings) {
     if (!isfinite(settings.lat) || settings.lat < -90.0f || settings.lat > 90.0f) {
         return mount_result_error("Latitude is outside valid range -90 <= lat <= 90");

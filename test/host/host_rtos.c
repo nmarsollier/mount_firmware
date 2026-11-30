@@ -1,7 +1,6 @@
 /* Host — pthread-backed FreeRTOS primitives.  The production motion task runs
- * in a real thread; the queue/notification/semaphore semantics match ESP-IDF
- * closely enough to exercise the scheduler, the queue, and the notification
- * wake-up faithfully. */
+ * in a real thread; the notification/semaphore semantics match ESP-IDF closely
+ * enough to exercise the scheduler and the notification wake-up faithfully. */
 #include <pthread.h>
 #include <stdint.h>
 #include <stdbool.h>
@@ -262,6 +261,17 @@ BaseType_t xTaskNotify(TaskHandle_t task, uint32_t value, eNotifyAction action) 
 
 BaseType_t xTaskNotifyGive(TaskHandle_t task) {
     return xTaskNotify(task, 0, eIncrement);
+}
+
+void vTaskNotifyGiveFromISR(TaskHandle_t task, BaseType_t *higher_prio_woken) {
+    if (higher_prio_woken != NULL) {
+        *higher_prio_woken = pdFALSE;
+    }
+    xTaskNotifyGive(task);
+}
+
+TaskHandle_t xTaskGetCurrentTaskHandle(void) {
+    return tls_task;
 }
 
 uint32_t ulTaskNotifyTake(BaseType_t clear_count, TickType_t wait_ticks) {

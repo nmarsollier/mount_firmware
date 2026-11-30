@@ -1,12 +1,14 @@
 /* Mount - mount_get_visible_status_data.c
  *
- * Purpose: build the visible status snapshot for UI and API consumers.
+ * Build the status snapshot the protocol and UI read: motion state, tracking,
+ * RA/DEC, LST, pier side and the active site settings.
  */
 #include "mount.h"
 #include "mount_internal.h"
 
 #include "motors.h"
 
+/* Snapshot the mount's current observable state for clients. */
 VisibleStatusData mount_get_visible_status(void) {
     MotorsState pos = motors_current_state();
     AxisCoordinates axis = {

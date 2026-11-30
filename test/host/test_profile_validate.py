@@ -24,12 +24,9 @@ class ProfileSnapshot(C.Structure):
         ("slew_microsteps", C.c_int),
         ("max_slew_dps", C.c_float),
         ("max_manual_dps", C.c_float),
-        ("slew_min_speed_dps", C.c_float),
-        ("slew_short_distance_deg", C.c_float),
+        ("slew_accel_dps2", C.c_float),
+        ("slew_decel_dps2", C.c_float),
         ("slew_gentle_distance_deg", C.c_float),
-        ("slew_gentle_max_dps", C.c_float),
-        ("slew_accel_distance_deg", C.c_float),
-        ("slew_decel_distance_deg", C.c_float),
         ("ra_hard_min_deg", C.c_float),
         ("ra_hard_max_deg", C.c_float),
         ("ra_default_min_deg", C.c_float),
@@ -107,16 +104,15 @@ class ProfileInvariantTests(unittest.TestCase):
 
     def test_slew_ramp_valid(self):
         self.assertTrue(
-            math.isfinite(self.p.slew_min_speed_dps) and self.p.slew_min_speed_dps > 0,
-            "slew.min_speed_dps must be positive and finite")
-        for name in ("slew_short_distance_deg", "slew_gentle_distance_deg",
-                     "slew_accel_distance_deg", "slew_decel_distance_deg"):
-            v = getattr(self.p, name)
-            self.assertTrue(math.isfinite(v) and v >= 0,
-                            f"{name} must be non-negative and finite")
+            math.isfinite(self.p.slew_accel_dps2) and self.p.slew_accel_dps2 > 0,
+            "slew.accel_dps2 must be positive and finite")
         self.assertTrue(
-            math.isfinite(self.p.slew_gentle_max_dps) and self.p.slew_gentle_max_dps > 0,
-            "slew.gentle_max_dps must be positive and finite")
+            math.isfinite(self.p.slew_decel_dps2) and self.p.slew_decel_dps2 > 0,
+            "slew.decel_dps2 must be positive and finite")
+        self.assertTrue(
+            math.isfinite(self.p.slew_gentle_distance_deg)
+            and self.p.slew_gentle_distance_deg >= 0,
+            "slew.gentle_distance_deg must be non-negative and finite")
 
     def test_mechanical_limits_ordered(self):
         self.assertTrue(

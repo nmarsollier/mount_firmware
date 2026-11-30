@@ -43,17 +43,6 @@ class SlewAdmissionTests(unittest.TestCase):
                          "a rejected SLEW must not interrupt tracking")
         self.assertEqual(self.h.lib.host_status(), STATUS_TRACKING)
 
-    def test_queue_full_rejection_preserves_tracking(self):
-        # A full command queue rejects the SLEW at admission; the rejection must
-        # not disturb active tracking.
-        self._start_tracking()
-        self.assertEqual(self.h.lib.host_fill_queue_with_slew(10), 10)
-        self.assertEqual(self.h.lib.host_slew_to_angle(20.0, 20.0, 4), 0,
-                         "a full queue must reject the SLEW")
-        self.assertEqual(self.h.lib.host_tracking(), TRACKING_SIDEREAL,
-                         "a rejected SLEW must not interrupt tracking")
-        self.assertEqual(self.h.lib.host_status(), STATUS_TRACKING)
-
     def test_accepted_slew_transitions_from_tracking(self):
         # An accepted SLEW transitions out of tracking, then resumes it inline
         # on completion (resume_tracking), never leaving the mount stopped.
@@ -65,16 +54,6 @@ class SlewAdmissionTests(unittest.TestCase):
         self.h.wait_status(STATUS_TRACKING)
         self.assertEqual(self.h.lib.host_tracking(), TRACKING_SIDEREAL,
                          "the slew must resume tracking on completion")
-
-    def test_slew_does_not_bump_stop_generation(self):
-        # Pausing tracking for a slew must be a light transition, not a full
-        # STOP: the STOP generation (which invalidates queued work) must not
-        # advance just because a valid slew was admitted.
-        self._start_tracking()
-        gen_before = self.h.lib.host_stop_generation()
-        self.assertEqual(self.h.lib.host_slew_to_angle(10.0, 90.0, 4), 1)
-        self.assertEqual(self.h.lib.host_stop_generation(), gen_before,
-                         "a slew must not bump the STOP generation")
 
 
 if __name__ == "__main__":

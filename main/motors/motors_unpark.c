@@ -1,13 +1,13 @@
 /* Motors - motors_unpark.c
  *
- * Purpose: leave the parked state and return to READY.
- *
- * PARKED restricts all movement; this is the only transition out of it.
- * STOP deliberately preserves PARKED, so a stray stop cannot unpark.
+ * Leave the parked state and return to READY.  PARKED restricts all movement;
+ * this is the only transition out of it.  STOP deliberately preserves PARKED, so
+ * a stray stop cannot unpark.
  */
 #include "motors.h"
 #include "motors_internal.h"
 
+/* Leave PARKED and return to READY; a no-op when not parked. */
 MotorResultCode motors_unpark(void) {
     if (motors_status_is_error(motors_state.status)) {
         return MOTOR_ERR_HARDWARE_ERROR;

@@ -66,6 +66,7 @@ class ForkTests(unittest.TestCase):
             "-I" + str(ROOT / "test/host/stubs"), "-I" + str(ROOT / "main"),
             "-I" + str(ROOT / "main/motors"), "-I" + str(ROOT / "main/profiles"), "-I" + str(ROOT / "main/motion"),
             str(ROOT / "main/motion/axis_units.c"),
+            str(ROOT / "main/motors/motors_curve.c"),
             str(ROOT / "main/motion/slew_ramp.c"),
             str(ROOT / "main/geometry/geometry_common.c"),
             str(ROOT / "main/geometry/geometry_german.c"),

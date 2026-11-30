@@ -1,9 +1,8 @@
 /* Mount - mount_destination_side_of_pier.c
  *
- * Purpose: predict, without moving, which pier side a goto to the given
- * equatorial position would select at this instant.  Backs the ASCOM
- * DestinationSideOfPier property; it must select exactly as a real goto would,
- * so it uses the same geometry_plan_goto() planner as mount_slew_to_coordinates.
+ * Predict, without moving, which pier side a go-to would select. Backs the
+ * ASCOM DestinationSideOfPier property, so it must select exactly as a real
+ * go-to: it shares the goto planner with mount_slew_to_coordinates.
  */
 #include "mount.h"
 #include "mount_internal.h"
@@ -11,6 +10,7 @@
 #include "motors.h"
 #include "mount_profile.h"
 
+/* Predict the pier side a go-to to `ra`/`dec` would pick at this instant. */
 MountResult mount_destination_side_of_pier(float ra, float dec, int *side) {
     if (!mount_time_valid) {
         return mount_result_error("Time not synchronized — set the UTC date first");

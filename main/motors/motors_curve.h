@@ -1,37 +1,20 @@
 /* Motors — motors_curve.h
  *
- * EXPERIMENTAL (REF02.2A) — pure motion-math core for the REF02 generator.
+ * Pure motion-math core for the step generator.  Q28.36 fixed point over signed
+ * int64, finite-difference advance, and triangular/trapezoidal trajectory
+ * planning in canonical units.  Hardware independent: no GPIO, timer, ISR or
+ * RTOS dependency.
  *
- * Q28.36 fixed point over signed int64, finite-difference advance, and
- * triangular/trapezoidal trajectory planning in canonical units.  Hardware
- * independent: no GPIO, timer, ISR or RTOS dependency.
+ * Units: canonical microsteps for position, ticks of h seconds for time,
+ * canonical steps/second and steps/second^2 for velocity and acceleration.
  *
- * NOT part of the production build yet (not listed in main/CMakeLists.txt).
- * The host suite compiles it standalone (test/host/curve_driver.c).  During
- * this stage it has no production consumers.
- *
- * Units and domain
- * ----------------
- *   Position: canonical microsteps (integers); time: ticks of h seconds.
- *   Velocity: canonical steps/second; acceleration: canonical steps/second^2.
- *   Valid inputs to curve_plan_finite():
- *     - |distance| <= CURVE_MAX_DISTANCE (2^25 canonical steps; ~5x the widest
- *       profile, BFT 0.9 deg at +/-180 deg).
- *     - v_max, a_accel, a_decel, h finite and strictly positive.
- *     - the resulting tick counts and Q coefficients fit int64 (checked).
- *   Tick indices (guide `now`/`start`) are non-negative and monotonic.
- *
- * Integral vs desired position (E05)
- * ----------------------------------
- * A finite trajectory distinguishes two positions:
- *   - the RAW INTEGRAL of the segments (the timing shape), `disp` at the end;
- *   - the EFFECTIVE DESIRED position, which never exceeds the destination in the
- *     direction of motion and is fixed to the destination once the trajectory
- *     expires.  This boundary condition is what guarantees the exact pulse
- *     count under the emission rule `|desired - executed| >= quantum`: an
- *     undershooting integral is snapped to the destination at expiry, so the
- *     last owed pulse is still emitted.  Temporal expiry does NOT mean physical
- *     completion — the generator keeps the destination until it is executed.
+ * Integral vs desired position: a finite trajectory has a RAW integral (the
+ * timing shape) and an EFFECTIVE DESIRED position that never exceeds the
+ * destination in the direction of motion and is fixed to the destination once
+ * the trajectory expires.  That boundary condition guarantees the exact pulse
+ * count: an undershooting integral is snapped to the destination, so the last
+ * owed pulse is still emitted.  Temporal expiry does not mean physical
+ * completion — the generator keeps the destination until it is executed.
  */
 
 #pragma once
@@ -123,7 +106,7 @@ bool curve_plan_linear(double velocity, double h, curve_trajectory_t *traj);
 bool curve_trajectory_integral(const curve_trajectory_t *traj, int64_t t, int64_t *out);
 
 /* Effective desired position (Q) at tick `t`, with the destination boundary
- * condition (E05): while the trajectory runs the integral is clamped so it never
+ * condition: while the trajectory runs the integral is clamped so it never
  * exceeds `destination` in the direction of motion, and once t >= n_total it is
  * fixed to `destination` exactly.  This is the position a generator compares
  * against the executed counter to decide emission.  Returns false on overflow. */

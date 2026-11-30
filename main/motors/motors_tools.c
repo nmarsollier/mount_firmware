@@ -1,6 +1,7 @@
 /* Motors - motors_tools.c
  *
- * Purpose: motors enum/string helpers and state utilities.
+ * Canonical enum/string helpers and the state predicates derived from the mount
+ * status and tracking mode.
  */
 #include "motors.h"
 #include "motors_internal.h"
@@ -27,10 +28,12 @@ const char *motors_status_to_string(MotorsStatus status) {
     }
 }
 
+/* True when the status is the fatal ERROR state. */
 bool motors_status_is_error(MotorsStatus status) {
     return status == MOTORS_STATUS_ERROR;
 }
 
+/* True when the status is PARKED (movement requires unpark first). */
 bool motors_status_is_parked(MotorsStatus status) {
     return status == MOTORS_STATUS_PARKED;
 }
@@ -54,6 +57,7 @@ const char *motors_tracking_to_string(TrackingMode tracking) {
     }
 }
 
+/* Parse a canonical tracking name; unknown values map to TRACKING_NONE. */
 TrackingMode motors_tracking_from_string(const char *value) {
     if (value == NULL) {
         return TRACKING_NONE;
@@ -78,13 +82,12 @@ TrackingMode motors_tracking_from_string(const char *value) {
     return TRACKING_NONE;
 }
 
-/*
- * Validate axis positions against the configured mechanical limits.
- */
+/* True when `value` is within the RA operational limits. */
 bool motors_is_valid_ra(float value) {
     return value >= motors_state.limits.ra_min && value <= motors_state.limits.ra_max;
 }
 
+/* True when `value` is within the DEC operational limits. */
 bool motors_is_valid_dec(float value) {
     return value >= motors_state.limits.dec_min && value <= motors_state.limits.dec_max;
 }

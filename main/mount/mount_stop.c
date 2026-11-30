@@ -1,17 +1,14 @@
 /* Mount - mount_stop.c
  *
- * Purpose: stop any active mount movement.
+ * Abort any active motion and return the mount to a READY state, ready for the
+ * next command.
  */
 #include "mount.h"
 #include "mount_internal.h"
 
 #include "motors.h"
 
-/*
- * Business use case: stop an active movement operation.
- *
- * Objective: leave the mount ready for the next command after a STOP request.
- */
+/* Stop all motion immediately (the STOP request). */
 MountResult mount_stop(void) {
     if (mount_is_error()) {
         return mount_result_error_state();

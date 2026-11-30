@@ -53,9 +53,8 @@ void proto_handle_capabilities(const char *req, uint32_t id, char *out, size_t c
 
     proto_buf_append(out, cap, &len,
         "],\"tracking_modes\":[\"none\",\"sidereal\",\"lunar\",\"solar\"],"
-        "\"slew\":{\"min_speed_dps\":%.4f,\"short_distance_deg\":%.4f,"
-        "\"gentle_distance_deg\":%.4f,\"gentle_max_dps\":%.4f,"
-        "\"accel_distance_deg\":%.4f,\"decel_distance_deg\":%.4f},"
+        "\"slew\":{\"accel_dps2\":%.4f,\"decel_dps2\":%.4f,"
+        "\"gentle_distance_deg\":%.4f},"
         "\"mechanical_limits_deg\":{\"ra_min\":%.4f,\"ra_max\":%.4f,"
         "\"dec_min\":%.4f,\"dec_max\":%.4f},"
         "\"default_limits_deg\":{\"ra_min\":%.4f,\"ra_max\":%.4f,"
@@ -64,9 +63,8 @@ void proto_handle_capabilities(const char *req, uint32_t id, char *out, size_t c
         "\"move_axis\":true,\"slew\":true,\"tracking\":true,\"sync\":false,"
         "\"meridian_flip\":%s}"
         "}}",
-        mount_profile.slew.min_speed_dps, mount_profile.slew.short_distance_deg,
-        mount_profile.slew.gentle_distance_deg, mount_profile.slew.gentle_max_dps,
-        mount_profile.slew.accel_distance_deg, mount_profile.slew.decel_distance_deg,
+        mount_profile.slew.accel_dps2, mount_profile.slew.decel_dps2,
+        mount_profile.slew.gentle_distance_deg,
         mount_profile.axes[AXIS_RA].hard_min_deg, mount_profile.axes[AXIS_RA].hard_max_deg,
         mount_profile.axes[AXIS_DEC].hard_min_deg, mount_profile.axes[AXIS_DEC].hard_max_deg,
         mount_profile.axes[AXIS_RA].default_min_deg, mount_profile.axes[AXIS_RA].default_max_deg,

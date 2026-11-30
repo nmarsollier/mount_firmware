@@ -1,4 +1,7 @@
-/* Profile — profile_bft.c — BFT (fork equatorial) data. */
+/* Profile — profile_bft.c
+ *
+ * BFT: link-time data for a fork equatorial mount.
+ */
 #include "mount_profile.h"
 
 const MountProfile mount_profile = {
@@ -17,7 +20,7 @@ const MountProfile mount_profile = {
 
     .axes = {
         [AXIS_RA] = {
-            .dir_positive_level = false, /* positive rotation -> DIR LOW */
+            .dir_positive_level = false,
             .hard_min_deg = -100.0f,
             .hard_max_deg = 100.0f,
             .default_min_deg = -100.0f,
@@ -33,12 +36,9 @@ const MountProfile mount_profile = {
     },
 
     .slew = {
-        .min_speed_dps = 0.8f,
-        .short_distance_deg = 2.0f,
         .gentle_distance_deg = 8.0f,
-        .gentle_max_dps = 3.2f,
-        .accel_distance_deg = 10.0f,
-        .decel_distance_deg = 10.0f,
+        .accel_dps2 = 2.0f,
+        .decel_dps2 = 2.0f,
     },
 
     .hardware = {

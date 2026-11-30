@@ -6,13 +6,14 @@
 #define GEOMETRY_SIDEREAL_DPS 0.004178074f
 
 /*
- * Pure mount geometry — coordinate spaces and conversion functions.
+ * Mount geometry — the bridge between the sky and the mechanical axes.
  *
- * The geometry is a pure layer: every conversion takes an explicit context
- * (site, instant, mechanical limits) and never reads global state, the wall
- * clock, NVS, GPIO or motor state.  The same inputs always produce the same
- * output.  The mount layer (mount_coordinate_tools.c) adapts these pure
- * functions to the current mutable state.
+ * Converts a pointing between equatorial coordinates and the mount's axis
+ * space, and plans gotos by choosing a mechanical solution and accounting for
+ * the sky moving during the slew.
+ *
+ * Pure and deterministic: every conversion takes an explicit GeometryContext
+ * (site, instant, limits) and reads no global state, wall clock or motor state.
  *
  * Coordinate spaces:
  *   Equatorial (sky):   RA in decimal hours [0,24), DEC in degrees [-90,90].
@@ -20,57 +21,60 @@
  *                       and is NOT normalised as a circle.
  */
 
-/* Equatorial (sky) coordinates. */
+/* A pointing on the sky. */
 typedef struct {
-    float ra_hours;
-    float dec_deg;
+    float ra_hours;     /* right ascension, hours [0,24) */
+    float dec_deg;      /* declination, degrees [-90,90] */
 } EquatorialCoordinates;
 
-/* Mechanical axis coordinates.  `pier_side` is filled by the forward conversion. */
+/* A pointing in the mount's mechanical axis space.  The forward conversion also
+ * reports the pier side it implies. */
 typedef struct {
-    float ra_axis_deg;
-    float dec_axis_deg;
-    int pier_side;      /* 0 = pierEast, 1 = pierWest */
+    float ra_axis_deg;  /* RA axis angle from HOME, degrees  */
+    float dec_axis_deg; /* DEC axis angle from HOME, degrees */
+    int pier_side;      /* 0 = pierEast, 1 = pierWest        */
 } AxisCoordinates;
 
-/* Destination pier side requested for a goto (German equatorial policy). */
+/* Which side of the pier a goto must land on (a German-mount concern; the fork
+ * has no pier side). */
 typedef enum {
-    PIER_SIDE_AUTO = -1,
+    PIER_SIDE_AUTO = -1,   /* let the geometry choose under its policy */
     PIER_SIDE_EAST = 0,
     PIER_SIDE_WEST = 1,
 } PierSideRequirement;
 
-/* Mechanical limits snapshot (immutable for a single conversion). */
+/* Mechanical travel limits (axis degrees) that a conversion must respect. */
 typedef struct {
-    float ra_min;
-    float ra_max;
-    float dec_min;
-    float dec_max;
+    float ra_min;   /* lowest RA axis angle, degrees  */
+    float ra_max;   /* highest RA axis angle, degrees */
+    float dec_min;  /* lowest DEC axis angle, degrees */
+    float dec_max;  /* highest DEC axis angle, degrees */
 } GeometryLimits;
 
-/* Immutable geometry context: site, fractional instant and limits snapshot. */
+/* Immutable inputs of one conversion: observer site, fractional instant and a
+ * snapshot of the mechanical limits. */
 typedef struct {
-    float lat_deg;       /* unused by the German model; the fork (PR3) uses it */
-    float lon_deg;
-    double unix_seconds; /* fractional unix instant */
+    float lat_deg;       /* site latitude; selects the reference pole (fork) */
+    float lon_deg;       /* site longitude, east positive                    */
+    double unix_seconds; /* fractional unix instant                          */
     GeometryLimits limits;
 } GeometryContext;
 
-/* GMST in hours [0,24) for a fractional unix instant (USNO formula). */
+/* Greenwich mean sidereal time in hours [0,24) at a fractional instant. */
 double geometry_gmst_hours(double unix_seconds);
 
-/* Local sidereal time in hours [0,24) for a longitude at a fractional instant. */
+/* Local sidereal time in hours [0,24) at a longitude and fractional instant. */
 float geometry_lst(float lon_deg, double unix_seconds);
 
-/* Reverse conversion — axis (mechanical) to equatorial (sky).  Pure. */
+/* Convert a mechanical axis pointing back to the sky.  Pure. */
 EquatorialCoordinates geometry_axis_to_equatorial(const GeometryContext *ctx,
                                                   AxisCoordinates axis);
 
-/* Forward conversion — equatorial to axis, selecting the mechanical solution.
- * Pure.  `speed_dps` drives the arrival compensation: the German geometry
- * ignores it (the mount layer re-solves at the arrival instant); the fork
- * geometry advances each candidate by the sidereal rate over its travel time.
- * `required` is the German pier-side policy; the fork rejects non-AUTO. */
+/* Convert a sky target to the mechanical axis pointing that reaches it.  Pure.
+ * `required` is the German pier-side policy; the fork rejects anything but AUTO.
+ * `speed_dps` drives arrival compensation: the fork advances each candidate by
+ * the sidereal rate over its travel time, while the German model ignores it and
+ * re-solves at arrival instead. */
 bool geometry_equatorial_to_axis(const GeometryContext *ctx,
                                  EquatorialCoordinates eq,
                                  AxisCoordinates current,
@@ -78,18 +82,18 @@ bool geometry_equatorial_to_axis(const GeometryContext *ctx,
                                  float speed_dps,
                                  AxisCoordinates *out);
 
-/* A planned goto: the final axis target, the selected pier side and the
- * estimated single-slew duration. */
+/* A resolved goto: where the axes end, on which pier side, and the estimated
+ * slew duration. */
 typedef struct {
-    AxisCoordinates target;
-    int pier_side;      /* PIER_SIDE_EAST/WEST (german) or -1 (fork) */
-    float duration_s;
+    AxisCoordinates target; /* final mechanical target              */
+    int pier_side;          /* PIER_SIDE_EAST/WEST, or -1 when none */
+    float duration_s;       /* estimated single-slew time, seconds  */
 } GotoPlan;
 
-/* Plan a goto: select the mechanical solution and apply the arrival
- * compensation, returning the final axis target for the sky target.  The
- * geometry owns the strategy (German: lock side, re-solve at arrival; fork:
- * minimum travel with per-candidate advance) from a single context.  Pure. */
+/* Plan a goto from a single context: choose the mechanical solution, account
+ * for the sky moving during the slew and return the final axis target.  The
+ * geometry owns the strategy — the German model locks a side and re-solves at
+ * arrival; the fork takes the minimum-travel candidate.  Pure. */
 bool geometry_plan_goto(const GeometryContext *ctx, EquatorialCoordinates eq,
                         AxisCoordinates current, PierSideRequirement required,
                         float speed_dps, GotoPlan *plan);

@@ -1,3 +1,11 @@
+/* Motors — motors.h
+ *
+ * Public contract of the motors subsystem: mount status and tracking modes,
+ * the authoritative position/state snapshot, and the motion entry points the
+ * protocol layer maps to go-to/home, tracking, MoveAxis, PulseGuide, STOP,
+ * park/unpark and limit configuration.
+ */
+
 #pragma once
 
 #include <stdbool.h>
@@ -61,12 +69,11 @@ typedef struct {
     int64_t ra_steps;
     /* Current DEC axis position — absolute microstep counter. */
     int64_t dec_steps;
-    /* Latched: true after an interrupted batched move (STOP mid-slew/move-axis)
-     * may have left already-emitted microsteps uncounted, so the step counters
-     * no longer provably match the physical axes.  Cleared only when the
-     * position is re-established against a physical reference
-     * (motors_set_current_as_home).  While set, clients must not treat the
-     * reported position as a trustworthy absolute. */
+    /* Latched: true after a power loss, when already-emitted microsteps may
+     * not have moved the physical axes, so the step counters no longer provably
+     * match the axes.  Cleared only when the position is re-established against
+     * a physical reference (motors_set_current_as_home).  While set, clients
+     * must not treat the reported position as a trustworthy absolute. */
     bool position_uncertain;
     /* High-level motors-derived status. */
     MotorsStatus status;
@@ -131,8 +138,8 @@ bool motors_has_power(void);
 
 /*
  * True when the mount is slewing (high-speed motion).  The runtime power probe
- * skips its UART read while slewing — the UART activity would disturb the RMT
- * step stream — but reads during tracking (slow) and idle.
+ * skips its UART read while slewing — the UART activity would disturb the
+ * GPTimer step stream — but reads during tracking (slow) and idle.
  */
 bool motors_is_slewing(void);
 
@@ -201,9 +208,9 @@ MotorResultCode motors_set_move_axis_speed(float ra_speed, float dec_speed);
 /*
  * Move a single axis (0 = RA, 1 = DEC) continuously at `rate` deg/s, preserving
  * the other axis's current rate.  A zero rate that leaves both axes at zero
- * finalizes the manual session.  The read of the other axis, the modification
- * and the publication are one atomic admission transaction, so concurrent
- * single-axis updates cannot lose each other's rate.
+ * finalizes the manual session.  Reading the other axis, updating this one and
+ * publishing happen as one atomic step, so concurrent single-axis updates cannot
+ * lose each other's rate.
  */
 MotorResultCode motors_set_move_axis_rate(int axis, float rate);
 
@@ -211,16 +218,16 @@ MotorResultCode motors_set_move_axis_rate(int axis, float rate);
  * Stop the continuous MoveAxis motion only, and restore the tracking mode the
  * manual session saved if the session is still valid.  A redundant zero (no
  * manual session) is a no-op and does not cancel tracking, guiding or a goto.
- * The whole stop+restore runs under the control mutex, so a concurrent STOP
+ * The stop and restore are serialised against a concurrent STOP, so that STOP
  * cannot cancel the tracking this operation resumes.  Returns
  * MOTOR_ERR_HARDWARE_ERROR if motors are in ERROR state.
  */
 MotorResultCode motors_move_axis_stop(void);
 
 /*
- * Read the signed MoveAxis setpoint (deg/s) for both axes, under the admission
- * lock.  Used by the mount layer to build single-axis orders that preserve the
- * other axis's current rate without keeping a duplicate cache.
+ * Read the signed MoveAxis setpoint (deg/s) for both axes.  An observability
+ * accessor used by the host test harness; the per-axis producers read the other
+ * axis's setpoint inside their atomic update, never through this function.
  */
 void motors_get_move_axis_setpoint(float *ra_dps, float *dec_dps);
 
@@ -261,9 +268,8 @@ MotorResultCode motors_slew_axis_ra(float degrees, int speed_rate);
 MotorResultCode motors_slew_axis_dec(float degrees, int speed_rate);
 
 /*
- * Enqueue a PulseGuide command.  The motion task dequeues and executes
- * it — no direct state writes from the caller.  Works whether tracking
- * is active or not.
+ * Arm a PulseGuide correction on one axis.  Works whether tracking is active or
+ * not.
  *
  * axis: 0 = RA, 1 = DEC
  * offset_dps: signed angular speed offset in deg/s
@@ -272,12 +278,6 @@ MotorResultCode motors_slew_axis_dec(float degrees, int speed_rate);
  * Returns MOTOR_ERR_HARDWARE_ERROR if motors are in ERROR state.
  */
 MotorResultCode motors_pulse_guide_start(int axis, float offset_dps, uint32_t duration_ms);
-
-/*
- * Return true if a PulseGuide is active on either axis.
- * Reads motors_state.guiding — written exclusively by the motion task.
- */
-bool motors_is_pulse_guiding(void);
 
 /* ── Axis limits (NVS-persisted, configurable at runtime) ── */
 

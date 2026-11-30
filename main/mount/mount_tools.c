@@ -1,12 +1,14 @@
 /* Mount - mount_tools.c
  *
- * Purpose: mount result helpers and command validation support.
+ * Uniform success/error results for every mount command, and translation of
+ * motor result codes into client-facing messages.
  */
 #include "mount.h"
 #include "mount_internal.h"
 
 #include "motors.h"
 
+/* Build a failed result carrying a client-facing message. */
 MountResult mount_result_error(const char *message) {
     MountResult result = {
         .ok = false,
@@ -16,16 +18,12 @@ MountResult mount_result_error(const char *message) {
     return result;
 }
 
-/*
- * Business use case: normalize mount command responses.
- *
- * Objective: provide a uniform success/error contract for the protocol and UI
- * clients.
- */
+/* Build a successful result. */
 MountResult mount_result_ok() {
     return (MountResult){.ok = true, .message = "OK"};
 }
 
+/* Translate a motor result code into a mount result with a readable message. */
 MountResult motors_result_code_error_result(MotorResultCode rc) {
     switch (rc) {
         case MOTOR_OK:

@@ -30,8 +30,8 @@ static void main_loop_task(void *arg) {
     while (true) {
         /* Every ~1 s, probe both TMC2209s over UART as the "TMC working" sense
          * and feed the result to the motors power gating.  During a high-speed
-         * slew the probe is skipped — its UART/GPIO activity would disturb the
-         * RMT step stream — but it runs during tracking (slow) and idle, so a
+         * slew the probe is skipped — its UART activity would add jitter to the
+         * GPTimer ISR cadence — but it runs during tracking (slow) and idle, so a
          * power fault is still detected while the mount is tracking. */
         if (++tick >= 5) {
             tick = 0;
