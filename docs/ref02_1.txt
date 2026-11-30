@@ -1,0 +1,692 @@
+================================================================================
+REF02.1 — Análisis definitivo de BASE02
+================================================================================
+
+Proyecto: mount_firmware
+Fecha: 29 de noviembre de 2026
+Punto de partida: BASE02 (commit e2bb659, rama main)
+Objeto: definir una arquitectura matemática de movimiento más sencilla que la
+        implementación actual. No se modifica código de producción.
+
+Convención de marcas en este documento:
+
+  [HECHO]      Afirmación verificada contra el código en disco.
+  [CÁLCULO]    Resultado derivado aritméticamente de los perfiles; verificable.
+  [ESTIMACIÓN] Valor razonable pendiente de medición física.
+  [HIPÓTESIS]  Supuesto que requiere validación experimental.
+
+Este documento no repite REF02_BASE.md; es la auditoría del árbol real. El
+alcance se limita a analizar. No se implementa, no se flashea, no se mueve
+hardware.
+
+--------------------------------------------------------------------------------
+1. INVENTARIO DEL CÓDIGO ACTUAL
+--------------------------------------------------------------------------------
+
+La capa motors vive en main/motors/ y es el objetivo principal del cambio. Las
+capas mount, proto, usb_cdc, tmc, led, buzzer, geometry y profiles quedan fuera
+del reemplazo (conservar), salvo las piezas que acoplan con RMT.
+
+1.1 Archivos del dominio motors (main/motors/)
+
+  HECHO — inventario real del árbol (commit e2bb659):
+
+  motors_init.c             Estado global, locks, secuencia de arranque.
+  motors_current_state.c    Snapshot coherente + acceso en grados.
+  motors_tools.c            Strings de estado/tracking, validación de límites.
+  motors_enter_error_state.c  ERROR + latch de fallo de hardware.
+  motors_power.c            Gate de alimentación (probe TMC), re-init.
+  motors_microsteps.c       Selección MRES/chopper por comando.
+  motors_command_queue.c    Cola FreeRTOS + admisión + generación STOP.
+  motors_stop.c             STOP/PARK/reset: barrera de reposo, mutex control.
+  motors_hw.c               DIR GPIO (nivel + DIR setup 50 µs).
+  motors_rmt.c              RMT+DMA: canales, encode, transmit, recreate.
+  motors_axis_exec.c        Ejecutor por eje: acumulador, doble buffer, drain.
+  motors_motion_task.c      Task + 3 loops planner: slew/tracking/move_axis.
+  motors_home.c             HOME = STOP + slew a (0,0).
+  motors_park.c             PARK = STOP + estado PARKED.
+  motors_unpark.c           Salida de PARKED.
+  motors_slew_axis.c        Movimiento relativo por eje.
+  motors_slew_to_angle.c    GoTo absoluto por ángulos de eje.
+  motors_start_tracking.c   Tracking continuo.
+  motors_pulse_guide.c      PulseGuide (encolado).
+  motors_move_axis_speed.c  MoveAxis continuo (setpoint + sesión manual).
+  motors_is_pulse_guiding.c / motors_is_slewing.c  Consultas de estado.
+  motors_get_slewing_speed.c / motors_get_move_axis_speed.c /
+  motors_get_tracking_speed.c  Escalas de velocidad por rate.
+
+  motion/slew_ramp.c/.h     Rampa basada en distancia + integral de duración.
+  motion/axis_units.c/.h    Conversión grados <-> pasos canónicos.
+
+1.2 Piezas que el cambio afecta fuera de motors/
+
+  - main/CMakeLists.txt: lista esp_driver_rmt y los .c de RMT/ejecutor.
+  - test/host/host_rmt.c: mock RMT completo (~600 líneas) + observabilidad STEP.
+  - test/host/stubs/driver/rmt_tx.h: cabecera stub del driver RMT.
+  - test/host/*_driver.c y test/host/test_rmt_*.py: suites acopladas a RMT.
+  - docs/*: REF02_BASE.md es la referencia activa.
+
+1.3 Mecanismo de emisión actual (hechos del código)
+
+  HECHO — La emisión física es RMT+DMA. RA usa GDMA (canal 3, 1024 símbolos),
+  DEC usa FIFO (48 símbolos) rellenado por la task. La forma del pulso es
+  hardware; el inicio del pulso depende del scheduler de la task.
+
+  HECHO — Paso a paso: la task llama axis_exec_integrate() (acumula fase
+  fraccional en double) y axis_exec_step() (transmite batches de hasta
+  RMT_BATCH_MAX_STEPS=100 pulsos, doble buffer por eje, confirmación por
+  semáforo contador). El periodo uniforme dentro de un batch es el candidato
+  plausible —no demostrado— de la regresión de suavidad.
+
+  HECHO — Las velocidades se convierten con deg_per_pulse = deg/canónico × spp.
+  El contador canónico (ra_steps/dec_steps) avanza en múltiplos de spp al
+  confirmar un batch; el slew grueso termina con una fase fina residual
+  (slew_apply_fine_residual) que reconmuta a resolución canónica.
+
+1.4 Clasificación por función (resumen; detalle en §9)
+
+  Conservar: cola + admisión + generaciones STOP, mutex de control, barreras de
+  reposo, ERROR/PARKED/power, límites, estado canónico int64, conversión de
+  unidades, perfiles, capas mount/proto/tmc/geometry.
+
+  Modificar: microstepping (política sin residual fino), motores de velocidad
+  (clamp a capacidad real), hw (STEP deja de ser RMT), init (sin RMT), CMake.
+
+  Reemplazar: slew_ramp (distancia -> tiempo), axis_exec (batches -> punto fijo),
+  los 3 loops planner (batches -> publicación de trayectorias).
+
+  Eliminar: motors_rmt.c completo, el struct axis_exec_t y sus helpers, la
+  lógica de recreación/drenaje RMT, el residual fino, host_rmt.c y tests RMT.
+
+--------------------------------------------------------------------------------
+2. MODELO MATEMÁTICO PROPUESTO
+--------------------------------------------------------------------------------
+
+2.1 Ecuación única por segmento
+
+  P(t) = P0 + V0·t + ½·a·t²   (posición en unidades canónicas)
+
+  a = 0 representa una curva lineal (tracking, crucero, MoveAxis). Una
+  trayectoria finita es una lista de segmentos (acel, crucero, decel). Esto
+  cubre con una sola estructura:
+
+    - Tracking: 1 segmento lineal permanente (a=0, V0 = tasa sideral/lunar/solar).
+    - PulseGuide: corrección independiente aditiva C(t)=g·clamp(t-t0,0,T).
+    - MoveAxis: cambio de pendiente en el instante efectivo (V0 nuevo, a=0).
+    - GoTo / relativo: trayectoria finita triangular o trapezoidal.
+    - HOME: trayectoria finita con restricción de alcanzabilidad exacta de cero.
+    - Meridian flip: compuesto de dos GoTo (RA/DEC), sin estructura nueva.
+
+  HIPÓTESIS — Una sola estructura de curva por segmento + una corrección de
+  guiado independiente es suficiente para todos los movimientos vigentes. No se
+  introducen cúbicas, jerk limitado ni perfiles S.
+
+2.2 Separación planner / generador
+
+  El planner (task de movimiento) calcula destinos, curvas, límites y
+  transiciones usando float/double fuera del camino crítico. Publica una
+  trayectoria por eje como segmentos precalculados (fronteras temporales,
+  posición/velocidad coherentes). El generador (ISR) avanza la trayectoria con
+  diferencias finitas y materializa el error P−E en pulsos. El generador no
+  conoce GoTo/tracking/HOME/MoveAxis.
+
+2.3 Diferencias finitas (camino normal)
+
+  Con h = 1/F_tick, D1 = V0·h + a·h²/2, D2 = a·h²:
+
+    P    += D1
+    D1   += D2
+
+  El orden importa: primero se usa D1 y después se incrementa. a=0 => D2=0 y
+  D1 constante (suma pura en tracking). n=1 usa solo sumas en el camino normal.
+
+2.4 Avance de n ticks (recuperación)
+
+    P_new  = P + n·D1 + n(n−1)/2·D2
+    D1_new = D1 + n·D2
+
+  Se usa solo en recuperación excepcional (ISR demorada), con n acotado. Si un
+  intervalo cruza frontera de segmento, vencimiento de guía o cambio de
+  consigna, se integra cada tramo por separado; nunca se extrapola una
+  aceleración fuera de su vigencia.
+
+2.5 Deuda de desplazamiento
+
+  El generador mantiene error = P − E (punto fijo). Emite un pulso positivo si
+  error ≥ quantum y uno negativo si error ≤ −quantum; E es el contador entero de
+  pulsos emitidos. La deuda se conserva mientras la trayectoria siga válida; el
+  margen F_normal ≤ F_hard permite absorber demoras pequeñas de forma natural.
+  STOP cancela toda deuda pendiente.
+
+--------------------------------------------------------------------------------
+3. ANÁLISIS NUMÉRICO VERIFICABLE
+--------------------------------------------------------------------------------
+
+3.1 Unidades y tasas por perfil  [CÁLCULO]
+
+  u = θ/(C·R) grados/canónico; pasos/grado = C·R/θ.
+
+  Perfil     C    R    θ     pasos/grado  "/canónico  tracking@C (Hz)
+  NRM-HA     64   300  1.8   10666.67     0.3375      44.57
+  BFT        64   500  1.8   17777.78     0.2025      74.28
+  Monturita  128  4    1.8   284.44       12.656      1.19
+
+  Manual máx @canónico (max_manual_dps): NRM-HA 10667 Hz, BFT 17778 Hz,
+  Monturita 1138 Hz.
+  Slew máx @8 (spp = C/8): NRM-HA 8000 Hz, BFT 8889 Hz, Monturita 178 Hz.
+
+  Motores futuros 0,9° duplican todas las tasas de NRM-HA/BFT:
+    tracking NRM-HA 89.1 Hz, BFT 148.6 Hz; manual@64 21333/35556 Hz;
+    slew@8 16000/17778 Hz.
+
+3.2 Rangos de posición  [CÁLCULO]
+
+  Pasos canónicos por vuelta (360°): NRM-HA 3 840 000; BFT 6 400 000;
+  Monturita 102 400. Con motor 0,9° BFT: 12 800 000 por vuelta.
+
+  Envolvente por media vuelta (±180°):
+    NRM-HA 1,8°: ±1 920 000
+    BFT  1,8°: ±3 200 000
+    BFT  0,9°: ±6 400 000
+    (límites operativos reales son menores: NRM-HA RA ±100°, BFT RA ±100°,
+     BFT DEC [−135,+50].)
+
+3.3 Formatos candidatos  [CÁLCULO]
+
+  Q32.32: 32 bits fraccionales. Rango entero ±2^31 = ±2 147 483 648.
+          ULP = 2.3283e−10.
+  Q28.36: 36 bits fraccionales. Rango entero ±2^27 = ±134 217 728.
+          ULP = 1.4552e−11.
+  Q24.40: 40 bits fraccionales. Rango entero ±2^23 = ±8 388 608.
+          ULP = 9.0949e−13.
+
+3.4 Error de redondeo de D2 en rampas (40 kHz)  [CÁLCULO]
+
+  Cota: |E_num| ≤ n/(2S) + n(n−1)/(4S), con S = 2^F. Aporte dominante del
+  redondeo de D2 por tramo:
+
+    Duración  n ticks   Q32.32      Q28.36      Q24.40
+    1 s       40 000    0.0931      0.00582     0.000364
+    2 s       80 000    0.3725      0.0233      0.00146
+    5 s       200 000   2.3283      0.1455      0.00909
+    10 s      400 000   9.3132      0.5821      0.03638
+
+  Conclusión: Q32.32 es insuficiente para rampas largas (9.31 pasos canónicos
+  de deriva en 10 s = ~3.1″ en NRM-HA). Q28.36 mantiene el error de rampa por
+  debajo de 1 paso canónico hasta ~10 s. Q24.40 mejora aún más pero su rango
+  entero (±8.39e6) es ajustado frente a BFT 0,9° (±6.4e6) y deja poco margen
+  para productos intermedios de recuperación.
+
+3.5 Error de tracking lineal (D2 = 0)  [CÁLCULO]
+
+  Aporte del redondeo de D1 por hora (40 kHz, 1.44e8 ticks, ½ ULP por tick):
+    Q32.32: 0.0168 pasos/h = 0.0057″/h (NRM-HA)
+    Q28.36: 1.05e−3 pasos/h = 0.00035″/h
+    Q24.40: 6.55e−5 pasos/h
+  Todos quedan muy por debajo de la resolución física; el reloj y la mecánica
+  dominan. No se selecciona la escala por precisión de tracking.
+
+3.6 Productos intermedios y desbordamiento  [CÁLCULO]
+
+  Magnitudes de D1 y D2 (canónico):
+    D1 máx ≈ 3.56 pasos/tick (BFT 0,9° slew@8).
+    D2 máx ≈ 2e−4 pasos/tick² (aceleración agresiva a velocidad plena en ~0.2 s).
+
+  Camino normal (n=1): suma de int64; sin desbordamiento en ningún formato.
+
+  Recuperación (n ticks): los productos n·D1 y n(n−1)/2·D2 en Q28.36 permanecen
+  bajo 9.2e18 para n ≤ ~1e5 ticks (~2.5 s). Para n mayores (ISR demorada más
+  allá del techo acordado) el producto cuadrático se acerca al límite, por lo
+  que el avance de recuperación debe acotarse (ver §6.6). Con n ≤ 40 000
+  (1 s) no hay riesgo.
+
+3.7 Selección de escala  [DECISIÓN DE ANÁLISIS]
+
+  Candidato principal: Q28.36. Rango sobrante para todos los perfiles incluido
+  BFT 0,9°, precisión de rampa < 1 paso hasta ~10 s, y coste idéntico de suma
+  de 64 bits. Q24.40 se reserva como alternativa solo si un perfil real
+  necesitara la precisión extra y se verificara su rango. Q32.32 queda
+  descartado por el error de D2. Una sola escala para todo el sistema (KISS).
+
+  El contador público canónico (ra_steps/dec_steps, int64) no se convierte a
+  punto fijo: sigue siendo el contador entero de ejecución.
+
+--------------------------------------------------------------------------------
+4. DISEÑO DE LAS NUEVAS RAMPAS
+--------------------------------------------------------------------------------
+
+4.1 Sustitución del perfil por distancia
+
+  HECHO — El perfil actual (SlewProfile) es por distancia: min_speed_dps,
+  short_distance_deg, gentle_distance_deg, gentle_max_dps, accel_distance_deg,
+  decel_distance_deg. La rampa es velocidad en función de la distancia
+  recorrida, con piso de velocidad min_speed_dps (no arranca ni termina en
+  cero) y duración por integral logarítmica (slew_ramp_duration).
+
+  El modelo nuevo usa parámetros por tiempo:
+
+    v_max    velocidad de crucero (deg/s)   — deriva de max_slew_dps × rate
+    a_accel  aceleración angular máx (deg/s²)
+    a_decel  desaceleración angular máx (deg/s²)
+
+  La curva finita arranca en V0=0 y termina en V=0. Aceleración constante por
+  segmento. Valores iniciales conservadores [ESTIMACIÓN], derivados de la
+  mecánica prevista y de los parámetros vigentes (no validados físicamente):
+
+    NRM-HA/BFT/Monturita: a_accel = a_decel ≈ 6 deg/s² (slew), de modo que el
+    tramo de aceleración a 6°/s dure ~1 s. Se ajustará por medición.
+
+  La suavidad mecánica no se presume: la retícula temporal, MRES, chopper,
+  carga y resonancias pueden introducir saltos aunque la curva sea continua
+  (HIPÓTESIS a verificar en Monturita).
+
+4.2 Perfil triangular vs trapezoidal
+
+  Sea d = |desplazamiento|. Con a_accel y a_decel iguales (a):
+
+    d_tri = v_max² / a      (distancia que justo alcanza crucero sin tramo plano)
+
+  d < d_tri : triangular, pico < v_max.
+  d ≥ d_tri : trapezoidal (acel + crucero + decel).
+
+  Movimientos muy cortos (d pequeño): triangular de pico pequeño; el error de
+  cuantización al destino queda acotado por la retícula (§7). Movimientos
+  largos, positivos, negativos y simultáneos (RA y DEC independientes) usan la
+  misma fórmula por eje; cada eje puede terminar en instante distinto.
+
+4.3 Duración estimada desde la trayectoria
+
+  La duración sale de la geometría de la curva (cerrado), no de un estimador
+  paralelo:
+
+    trapezoidal: t = (v_max/a_accel) + (d − v_max²/(2a_accel) −
+                     v_max²/(2a_decel))/v_max + (v_max/a_decel)
+    triangular:   t = 2·sqrt(d/a)  (caso simétrico)
+
+  Con a_accel ≠ a_decel se usa la forma general (conservar el vínculo exacto
+  entre la curva que ejecuta el generador y la duración publicada, como hoy
+  garantiza slew_ramp para su modelo).
+
+4.4 Integración con la compensación temporal de GoTo
+
+  La duración de cada eje es una función determinista de su distancia; el GoTo
+  sigue compensando el instante de llegada con la duración del eje más lento
+  (la estimación se alimenta de la misma curva que ejecuta el generador). No se
+  añade corrección fina residual al final de un slew normal: la posición final
+  es la retícula más cercana (§7).
+
+--------------------------------------------------------------------------------
+5. REPRESENTACIÓN DE CURVAS Y SEGMENTOS
+--------------------------------------------------------------------------------
+
+5.1 Estructura de segmento (por eje)
+
+  Un segmento precalculado contiene:
+
+    t_start     instante de inicio (ticks o µs de la base monótona)
+    p_start     posición deseada al inicio (canónico, exacta en la frontera)
+    v_start     velocidad al inicio (canónico/s, exacta en la frontera)
+    accel       aceleración del segmento (canónico/s²; 0 = lineal)
+    d1, d2      incrementos por tick en punto fijo (precomputados por el planner)
+
+  La frontera garantiza continuidad de P y de V entre segmentos adyacentes. La
+  trayectoria de un eje es una lista pequeña de segmentos (≤ 3 para un slew).
+
+5.2 Curvas abiertas vs finitas
+
+  - Tracking: un solo segmento lineal sin fin (a=0, V0 = tasa). El planner lo
+    re-publica solo ante cambio de modo.
+  - MoveAxis: un segmento lineal con V0 = setpoint firmado; al cambiar la
+    consigna se publica una nueva pendiente en el instante efectivo, manteniendo
+    continuidad de posición.
+  - PulseGuide: no es un segmento de la curva principal sino una corrección
+    aditiva por eje con velocidad g, instante t0 y duración T. Al vencer se
+    conserva el desplazamiento devengado y se limpia la curva temporal.
+
+5.3 El generador avanza por fronteras
+
+  El generador evalúa la curva hasta el tiempo real. Si el tiempo cruza una
+  frontera de segmento, integra el segmento vigente solo hasta esa frontera y
+  adopta el siguiente (d1/d2 nuevos). No conoce el significado de los
+  segmentos: solo aplica d1/d2 y compara P−E contra el quantum.
+
+--------------------------------------------------------------------------------
+6. DISEÑO DEL GENERADOR FÍSICO
+--------------------------------------------------------------------------------
+
+6.1 Reloj único compartido
+
+  Un único GPTimer de hardware, frecuencia fija común a RA y DEC. Candidato
+  experimental inicial: 40 kHz (25 µs/tick); alternativas 20/10 kHz si las
+  mediciones lo exigen. HIPÓTESIS — no se afirma que 40 kHz sea óptimo.
+
+6.2 Tiempo real transcurrido
+
+  La ISR calcula los ticks transcurridos desde la base monótona del timer, no
+  por conteo de entradas a la ISR (una alarma perdida no se detecta con un
+  contador de entradas). Se conserva la referencia temporal y el residuo
+  fraccional para no acumular deriva. No se mezclan ticks y µs sin mapeo.
+
+6.3 Contrato de la ISR
+
+  Por cada tick, para cada eje:
+    1. Avanzar la curva vigente hasta el tiempo real (n ticks, normal n=1).
+    2. error = P − E (punto fijo).
+    3. Si |error| ≥ quantum y se puede emitir (límite, intervalo eléctrico,
+       no STOP), emitir un flanco STEP en el signo del error.
+    4. Contabilizar solo el pulso emitido (E ±= quantum).
+
+  Máximo un pulso por eje y tick. Sin bucles de materialización de deuda. Sin
+  esperas bloqueantes dentro de la ISR. STOP y fallo atendidos inmediatamente.
+
+6.4 Flancos STEP y DIR
+
+  El pulso STEP debe tener ancho mínimo HIGH y LOW. Configuración de referencia
+  actual: 2 µs HIGH + 2 µs LOW mínimo (RMT_RESOLUTION_HZ 2 MHz). El mecanismo
+  concreto del flanco LOW (segunda fase del timer, segundo compare, o demora
+  acotada de ~2 µs) es DECISIÓN PENDIENTE del análisis de hardware de REF02.2;
+  no se usa RMT ni un híbrido.
+
+  DIR se cambia desde el planner (no en la ISR) solo con el eje sin pulso
+  pendiente, y el generador respeta un setup mínimo antes del primer STEP en la
+  dirección nueva. El DIR setup vigente (50 µs, motors_hw.c) se conserva como
+  cota conservadora; su ubicación (task vs ISR) se decide en REF02.2.
+
+6.5 Margen de emisión
+
+  F_tick: frecuencia de reloj (oportunidades por eje).
+  F_hard: techo real de pulsos (F_tick, temporización STEP/DIR, latencia).
+  F_normal: techo planificado; candidato inicial F_normal ≤ 0.5·F_hard.
+
+  HIPÓTESIS — F_hard = F_tick si las mediciones lo justifican; en caso
+  contrario se limita la oportunidad por el intervalo mínimo real o se baja
+  F_tick. Una ISR tardía no genera dos pulsos excesivamente próximos. No se
+  hacen ráfagas para compensar interrupciones omitidas.
+
+6.6 Recuperación acotada
+
+  El avance de n ticks usa la forma cerrada §2.4 con n acotado por un techo
+  (candidato: ~1 s de atraso). Si el atraso supera el techo, no se intenta
+  materializar toda la deuda: se aplica una política de fallo acotada (a definir
+  con mediciones), nunca una recuperación indefinida. La deuda válida se absorbe
+  de a un pulso por tick gracias al margen F_normal < F_hard.
+
+6.7 Ubicación del contador ejecutado
+
+  E (ra_steps/dec_steps) lo escribe ahora la ISR (único escritor de ejecución),
+  en lugar de la task. La task de movimiento pasa a ser planner/publisher:
+  publica trayectorias y lee E para snapshots. Ver §8 por la sincronización.
+
+--------------------------------------------------------------------------------
+7. SELECCIÓN DE MICROSTEPPING
+--------------------------------------------------------------------------------
+
+7.1 Política
+
+  Resolución constante durante toda la trayectoria o sesión. Se selecciona antes
+  de empezar, con la mayor resolución compatible con la velocidad prevista y el
+  margen seguro.
+
+  Tracking/guía: canónica (StealthChop), constante.
+  MoveAxis: canónica (StealthChop) durante la sesión; limitar velocidad si la
+            consigna supera la capacidad segura de la resolución.
+  Slew (GoTo/relativo/HOME): slew_microsteps (SpreadCycle) para toda la curva.
+            La llegada es la posición gruesa representable más cercana — no hay
+            segunda pasada fina.
+
+7.2 Eliminación del residual fino
+
+  HECHO — Hoy un slew grueso termina con slew_apply_fine_residual: reconmuta a
+  canónica y materializa el residuo exacto. El modelo nuevo lo elimina: el
+  destino es la retícula gruesa más cercana. Error máximo medio pulso grueso
+  (spp/2 canónico): NRM-HA 1,8° = 1.35″, BFT 1,8° = 0.81″; 0,9° = 0.675″ /
+  0.405″. Es un cambio de comportamiento acordado que debe reflejarse en las
+  pruebas CDC de posición/destino (§10.3).
+
+7.3 HOME
+
+  HOME conserva la referencia canónica exacta (0,0). Si la retícula gruesa no
+  contiene el cero desde la posición de partida, HOME selecciona resolución
+  fina (limitando velocidad) o una pasada fina final. DECISIÓN PENDIENTE de
+  detalle; el principio es: no redefinir HOME ni ocultar errores con
+  recalibración.
+
+7.4 Transición MRES
+
+  Inhibir pulsos, reposo eléctrico, confirmación del driver por read-back,
+  coherencia de fase/posición antes de emitir. Se conserva la verificación del
+  driver (tmc2209_set_microsteps con read-back). La transición ocurre una sola
+  vez por trayectoria (no dos como hoy). El chopper sigue a la resolución
+  (StealthChop↔SpreadCycle) una vez, en reposo.
+
+--------------------------------------------------------------------------------
+8. MODELO DE CONCURRENCIA Y SEGURIDAD
+--------------------------------------------------------------------------------
+
+8.1 Estado actual  [HECHO]
+
+  Dos spinlocks (motors_state_lock para int64 de posición + snapshot;
+  motors_admission_lock para admisión + generación STOP), un mutex FreeRTOS
+  (control, para serializar STOP/PARK/limits), la task en core 1 y los
+  productores en core 0. Los int64 no son atómicos en ESP32-S3 (núcleo 32
+  bits); se guardan con portENTER_CRITICAL.
+
+8.2 Cambio de escritor de posición
+
+  El contador E pasa a ser escrito por la ISR. Para evitar tearing en lecturas
+  cruzadas de núcleo se elige UN único mecanismo breve:
+
+  Recomendación (KISS): fijar el GPTimer ISR en core 1 (el mismo núcleo de la
+  task de movimiento). La task lee E bajo una sección crítica breve que
+  enmascara interrupciones; la ISR escribe E de forma naturalmente atómica
+  respecto a sí misma. Los lectores de core 0 (proto/STATE) no leen E
+  directamente: leen el snapshot MotorsState que publica la task bajo
+  motors_state_lock. Así no hay escritura cruzada de núcleo sobre el int64.
+
+  Alternativa si se exige lectura lock-free de posición desde core 0: seqlock
+  (contador de secuencia par/impar) sobre E. Se adopta solo si la medición lo
+  justifica; no se introduce de entrada.
+
+8.3 Publicación coherente de trayectorias
+
+  La trayectoria (segmentos, d1/d2, quantum, límites, generación, estado) la
+  publica la task y la consume la ISR. Se publica completa bajo una sección
+  crítica breve con la ISR (misma sección que §8.2). El generador nunca ve una
+  trayectoria a medio escribir ni versiones mezcladas. READY/PARKED se publican
+  solo cuando el generador confirma reposo (sin pulso pendiente).
+
+8.4 Garantías de seguridad conservadas
+
+  Admisión transaccional, generaciones STOP, invalidadión de comandos
+  anteriores a STOP, confirmación de reposo asociada a la generación correcta,
+  no reapertura en ERROR/PARKED, fallos de alimentación, posición incierta ante
+  estado eléctrico no confiable, snapshots coherentes, independencia de ejes,
+  restauración de tracking, protección de HOME. Se simplifican los mecanismos
+  específicos de RMT (recreate/drain/doble buffer) sin perder esas garantías:
+  con el generador no existen "batches comprometidos" que drenar — la
+  confirmación de reposo pasa a ser "sin pulso pendiente y sin deuda".
+
+  Nota: la confirmación de reposo, los estados y las protecciones no se eliminan
+  por la desaparición de RMT.
+
+--------------------------------------------------------------------------------
+9. CÓDIGO CANDIDATO A ELIMINACIÓN
+--------------------------------------------------------------------------------
+
+  Eliminar (sin consumidores tras el reemplazo):
+
+    main/motors/motors_rmt.c              Todo (canales, encode, transmit,
+                                           recreate, semáforos de done).
+    main/motors/motors_axis_exec.c        Todo (struct axis_exec_t, integración
+                                           por double, batches, drain).
+    main/motion/slew_ramp.c / .h          Perfil por distancia + integral.
+    main/motors/motors_motion_task.c      Las tres loops planner basadas en
+                                           batches y el residual fino
+                                           (slew_apply_fine_residual); el
+                                           esqueleto de task se reescribe como
+                                           planner/publisher.
+    test/host/host_rmt.c                  Mock RMT completo.
+    test/host/stubs/driver/rmt_tx.h       Stub del driver.
+    test/host/test_rmt_abort.py,
+    test/host/test_rmt_drain.py,
+    test/host/test_rmt_harness.py         Suites específicas de RMT.
+
+  Reemplazar (por nuevas unidades):
+
+    motion/slew_ramp            -> motors_curve (rampas por tiempo, punto fijo).
+    motors_axis_exec            -> motors_step_generator (ISR + diferencias
+                                   finitas + emisión STEP/DIR).
+    La contabilidad por batch   -> contabilidad por pulso emitido en la ISR.
+
+  Modificar (no eliminar):
+
+    motors_internal.h           Quitar tipos RMT y axis_exec_t; añadir tipos de
+                                segmento/trayectoria.
+    motors_hw.c                 STEP deja de ser RMT (GPIO desde ISR); DIR igual.
+    motors_microsteps.c         Política sin residual fino; una transición por
+                                trayectoria.
+    motors_power.c              Revisar el skip de probe durante slew (la razón
+                                actual era no perturbar el stream RMT; con
+                                generador por GPIO puede dejar de ser necesario).
+    motors_is_slewing.c         Ídem (el gate de probe depende de lo anterior).
+    motors_init.c / CMakeLists  Quitar esp_driver_rmt y los .c eliminados.
+
+  No se crean capas de compatibilidad para sostener la arquitectura RMT.
+
+--------------------------------------------------------------------------------
+10. IMPACTO SOBRE PRUEBAS
+--------------------------------------------------------------------------------
+
+10.1 Tests host a conservar (garantías funcionales, no RMT)
+
+  test_stop_*.py (barrera, generación, concurrencia), test_move_axis_*.py
+  (admisión, sesión, finalización, preemption, tracking restore), test_slew_
+  admission/completion, test_fault_admission.py, test_queue_saturation.py,
+  test_profile_contract/validate.py, test_mount_guard.py, test_fork*.py.
+
+10.2 Tests host a sustituir
+
+  test_rmt_*.py, test_microstep_accounting.py y las piezas de
+  test_slew_duration.py / test_slew_ramp.py atadas al modelo por distancia y al
+  residual fino se reemplazan por pruebas equivalentes de las garantías
+  (emisión observable, drenaje/STOP, contabilidad de pulsos), no se eliminan sin
+  reemplazo.
+
+10.3 Pruebas matemáticas independientes (nuevas)
+
+  Con oráculo independiente (evaluación directa en double):
+    - Tracking largo en los 3 perfiles (deriva de D1, sin acumulación de error).
+    - Rampas cortas/largas, ambos signos, simultáneas RA/DEC.
+    - Cambio de segmento y frontera exacta.
+    - Precisión y desbordamiento de d1/d2 en cada formato.
+    - Avance de n ticks (recuperación), incl. cruce de frontera.
+    - Guía con vencimiento y reemplazo entre ticks.
+    - Continuidad MoveAxis, inversión sin paso espurio.
+    - Cancelación STOP (deuda cancelada, sin pulsos pendientes).
+    - Destinos alcanzables y límites.
+    - Validar intervalos de emisión, no solo el conteo final.
+
+10.4 Harness
+
+  El harness host se adapta con un reloj virtual pequeño y emisión STEP
+  observable (ya existen esp_timer mock y registro de pasos). El mock RMT se
+  sustituye por un mock GPTimer + observabilidad de flancos. No se construye un
+  emulador de hardware complejo.
+
+10.5 Tests CDC
+
+  Reutilizar la suite sin relajar expectativas. Cambios de comportamiento ya
+  acordados a identificar y justificar antes de adaptar:
+    - Cuantización de destino del slew (llegada a la retícula gruesa más
+      cercana) frente al oráculo de posición de oracle.py.
+    - Limitación de velocidad del joystick/manual a capacidad segura.
+    - Modelo de duración de slew (oracle.py) actualizado al trapezoidal por
+      tiempo.
+  Se conserva la preservación de HOME y las expectativas de seguridad mecánica.
+
+--------------------------------------------------------------------------------
+11. PLAN CONCRETO DE IMPLEMENTACIÓN DE REF02.2
+--------------------------------------------------------------------------------
+
+  Objetivo: núcleo matemático + temporización física mínima, dos ejes, reloj
+  real, pruebas deterministas. No se integra aún la máquina de comandos.
+
+  1. motors_curve (puro, host-testable):
+     - Punto fijo Q28.36, diferencias finitas n=1 y n-ticks.
+     - Construcción de trayectoria trapezoidal/triangular por tiempo.
+     - Duración cerrada; fronteras de segmento.
+     - Sin dependencias de hardware.
+
+  2. motors_step_generator (mínimo):
+     - Un GPTimer (40 kHz candidato), ISR en core 1.
+     - Avance de curva + decisión de pulso por eje (máx 1 por tick).
+     - Emisión STEP/DIR (mecanismo de flanco según decisión de hardware).
+     - STOP y fallo atendidos; sin esperas bloqueantes.
+
+  3. Harness host:
+     - Reloj virtual + mock GPTimer + observabilidad de flancos.
+     - Pruebas del §10.3 con oráculo independiente.
+
+  4. Medición sobre ESP32-S3 (con autorización, señales observables, sin carga
+     mecánica peligrosa):
+     - Precisión matemática, tiempo de ejecución, carga de CPU, jitter.
+     - Tiempos eléctricos STEP/DIR, frecuencia sostenida.
+     - Dos ejes simultáneos, recuperación de demoras, STOP.
+     - Suavidad de aceleración/desaceleración.
+     - Elegir F_tick y techo seguro preliminar por resultados, no por el valor
+       teórico de 40 kHz. Detenerse si el núcleo no cumple.
+
+--------------------------------------------------------------------------------
+12. ESTRATEGIA DE INTEGRACIÓN DE REF02.3
+--------------------------------------------------------------------------------
+
+  En la rama experimental, integrar el generador con las protecciones y API
+  existentes, en este orden (sujeto a confirmación de la auditoría):
+
+  1. Migrar trayectorias continuas: tracking + PulseGuide, luego MoveAxis
+     (camino lineal del generador; menor superficie).
+  2. Migrar movimientos finitos: slew / GoTo / relativo / HOME (rampas por
+     tiempo; cambio de llegada a retícula gruesa).
+  3. Integrar transiciones: STOP/PARK/ERROR/power, admisión y generaciones;
+     confirmación de reposo sin batches.
+  4. Eliminar RMT + axis_exec + slew_ramp + host_rmt mock; adaptar harness.
+  5. En cada paso: builds por perfil y suite host. No declarar listo para uso
+     físico hasta el final. No mantener arquitectura híbrida como solución
+     final. No cambiar motores ni ampliar alcance (MA05, cometas, satélites).
+
+--------------------------------------------------------------------------------
+13. DECISIONES PENDIENTES Y RIESGOS
+--------------------------------------------------------------------------------
+
+  Decisiones pendientes (se resuelven con cálculo o medición en REF02.2/2.3):
+
+    - F_tick final (40/20/10 kHz) y F_hard/F_normal reales, por medición.
+    - Escala de punto fijo final (candidato Q28.36), tras verificar el perfil
+      real y todas las operaciones intermedias.
+    - Mecanismo de flanco STEP HIGH/LOW (fases de timer vs demora acotada).
+    - Ubicación y valor del DIR setup en el nuevo generador.
+    - Techo de recuperación acotada y política de fallo por demora extraordinaria.
+    - Estrategia exacta de HOME (fina directa vs gruesa+fina).
+    - Reserva de capacidad de guía bajo F_normal (combinación tracking+guía),
+      y limitación de joystick/manual para 0,9° a resolución canónica.
+    - Aceptación formal del cambio de llegada (retícula gruesa) en el contrato
+      CDC y su reflejo en oracle.py / profiles.py.
+
+  Riesgos:
+
+    - Rendimiento sin medir: no asumir 4 % de CPU ni 0,5–1 µs por ISR; medir
+      máximos y distribución de latencias con dos ejes y caminos excepcionales.
+    - Jitter y suavidad sin medir: la continuidad matemática no garantiza
+      suavidad mecánica.
+    - Causa de la deriva MA04 sin demostrar: no atribuir su resolución a la
+      eliminación de RMT sin verificación física.
+    - Capacidad de guía: no degradar una corrección válida por saturación
+      silenciosa; reservar margen para las combinaciones admitidas.
+    - Complejidad de sincronización ISR/task: mitigada con un único mecanismo
+      breve (mismo núcleo + sección crítica corta), sin asumir atomicidad de 64
+      bits.
+
+--------------------------------------------------------------------------------
+Fin del análisis. Se detiene aquí; no se modifica producción, no se hace commit,
+no se flashea y no se mueve hardware.
+================================================================================

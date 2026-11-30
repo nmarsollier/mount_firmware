@@ -297,7 +297,7 @@ Comparar complejidad con BASE02 y BASE01: líneas de código, módulos, estado c
 - Commit y tag BASE02; registrar hash, perfil, versión de ESP-IDF, builds y tests disponibles. Conservar BASE01.
 - Crear rama experimental desde ese commit, sin alterar la rama de recuperación. No declarar validación física completa.
 
-### REF02.1 — Auditoría matemática y del código de BASE02 (siguiente)
+### REF02.1 — Auditoría matemática y del código de BASE02 (COMPLETADO)
 
 Sin modificar producción. Revisar el árbol real y contratos, identificar productores de comandos, estado, locks, barreras STOP, notificaciones, TMC MRES/chopper, límites, referencias HOME, curvas y estimadores de rampas actuales. Mapear dependencias RMT hasta compilación y harness, y clasificar archivos en conservar/modificar/eliminar. Distinguir lógica de negocio de infraestructura física. Verificar también el código anterior de rampas en BASE01.
 
@@ -305,11 +305,13 @@ Recalcular tasas, rangos de punto fijo, errores por curva, duración de tramos, 
 
 Entregar informe `ref02_1.txt` (nombre propuesto) con referencias a código, fórmulas verificables, inventario de archivos/tests, decisiones demostradas, incertidumbres, diseño mínimo de experimento y criterios medibles. No repetir los documentos originales. No implementar ni flashear; consultar únicamente decisiones que impliquen cambiar requisitos o aumentar complejidad.
 
-### REF02.2 — Generador experimental mínimo
+### REF02.2 — Generador experimental mínimo (COMPLETADO)
 
 Implementar núcleo matemático y temporización física mínima, con dos ejes, reloj real y pruebas deterministas. No integrar todavía toda la máquina de comandos. Compilar y medir el generador sobre ESP32-S3 con autorización del responsable; comenzar con señales observables sin carga mecánica peligrosa. Evaluar frecuencia, jitter, recuperación, CPU y flancos. Elegir F_tick y techo seguro preliminar según resultados, no por el valor teórico de 40 kHz. Detenerse si el núcleo no cumple los requisitos.
 
-### REF02.3 — Integración y eliminación de RMT
+[COMPLETADO] Etapas cerradas: REF02.2A núcleo matemático puro (ref02_2a.txt), REF02.2B generador físico GPTimer (ref02_2b.txt), REF02.2C instrumentación y validación (ref02_2c.txt).  Validación computacional y mecánica satisfactoria (Monturita, MRES=128, StealthChop: SEQUENCE OK, retorno contabilizado y físico, fault=0).  Se conservan para REF02.3 el núcleo motors_curve, el generador motors_step_generator y su capa hardware motors_step_generator_hw; las aplicaciones experimentales se eliminaron en la limpieza previa al checkpoint.
+
+### REF02.3 — Integración y eliminación de RMT (siguiente)
 
 En la rama experimental integrar el generador con las protecciones y API existentes. Migrar primero trayectorias continuas (tracking/guía y MoveAxis), luego movimientos finitos y transiciones; orden concreto sujeto a la auditoría de BASE02. No mantener una arquitectura híbrida como solución final. Si se necesitan pasos intermedios de trabajo, no declararlos listos para uso físico. Eliminar código y stubs RMT sin consumidores. Ejecutar builds y host por perfil en cada paso. No cambiar motores ni ampliar alcance a MA05.
 

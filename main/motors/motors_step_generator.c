@@ -1,0 +1,336 @@
+/* Motors - motors_step_generator.c
+ *
+ * EXPERIMENTAL (REF02.2B) — pure per-axis state machine (see the header).
+ *
+ * The hot path advances the loaded motion with incremental finite differences
+ * (p += d1; d1 += d2), crossing segment boundaries by re-adopting the next
+ * segment's d1_start (velocity continuity).  DIR is derived from the sign of
+ * (desired - executed).  A finite trajectory finishes (running -> false) once it
+ * reaches its destination or a limit and no pulse is pending (E11/E19).
+ */
+
+#include "motors_step_generator.h"
+
+#include <math.h>
+#include <stddef.h>
+
+/* Reset the relative motion state only.  The ELECTRICAL state (pulse_high, dir)
+ * is deliberately preserved (E10) so STOP can finish an in-progress pulse; the
+ * guide, now, origin, executed and limits are persistent. */
+static void motion_reset(gen_axis_t *ax) {
+    ax->running = false;
+    ax->finite = false;
+    ax->traj = NULL;
+    ax->seg = 0;
+    ax->t = 0;
+    ax->p = 0;
+    ax->d1 = 0;
+    ax->dest_q = 0;
+    ax->vel_d1 = 0;
+    ax->quantum = 0;
+    ax->pending_q = 0;
+    ax->finish = GEN_FINISH_NONE;
+    ax->limited = false;
+}
+
+void gen_axis_init(gen_axis_t *ax) {
+    motion_reset(ax);
+    ax->guide = (curve_guide_t){0};
+    ax->now = 0;
+    ax->origin_q = 0;
+    ax->executed = 0;
+    ax->has_limits = false;
+    ax->limit_min_q = 0;
+    ax->limit_max_q = 0;
+    ax->pulse_high = false;
+    ax->dir = 0;
+}
+
+/* Base desired position (origin + relative integral), excluding the guide.
+ * Checked (E21): returns false if the executed position or the sum is out of the
+ * Q28.36 range. */
+static bool gen_base_desired(const gen_axis_t *ax, int64_t *out) {
+    if (!ax->running) {
+        return curve_q_from_int64(ax->executed, out);
+    }
+    const int64_t rel = (ax->finite && ax->seg >= ax->traj->count) ? ax->dest_q : ax->p;
+    return !__builtin_add_overflow(ax->origin_q, rel, out);
+}
+
+bool gen_axis_load_trajectory(gen_axis_t *ax, const curve_trajectory_t *traj,
+                              uint32_t quantum) {
+    if (ax->running || ax->pulse_high) {
+        return false;   /* E33: require mathematical AND electrical rest */
+    }
+    if (traj == NULL || quantum == 0 || quantum >= (1u << 27) || traj->count == 0
+        || traj->open) {
+        return false;   /* E29: quantum must be < 2^27 so quantum*Q_ONE fits int64 */
+    }
+    int64_t dest_q;
+    if (!curve_q_from_int64(traj->destination, &dest_q)) {
+        return false;
+    }
+    if (traj->destination % (int64_t) quantum != 0) {
+        return false;   /* E33: the displacement must be a multiple of the quantum */
+    }
+    /* E33: the origin is the EXECUTED position (the axis is at rest). */
+    if (!curve_q_from_int64(ax->executed, &ax->origin_q)) {
+        return false;
+    }
+    /* Validate the absolute destination is representable in Q28.36. */
+    int64_t dest_abs_q;
+    if (__builtin_add_overflow(ax->origin_q, dest_q, &dest_abs_q)) {
+        return false;
+    }
+    motion_reset(ax);
+    ax->guide = (curve_guide_t){0};   /* no guide during a finite trajectory (E26) */
+    ax->running = true;
+    ax->finite = true;
+    ax->traj = traj;
+    ax->quantum = quantum;
+    ax->dest_q = dest_q;
+    ax->seg = 0;
+    ax->t = 0;
+    ax->p = 0;
+    ax->d1 = traj->seg[0].d1_start;
+    return true;
+}
+
+bool gen_axis_load_velocity(gen_axis_t *ax, double velocity, double h, uint32_t quantum) {
+    if (ax->pulse_high) {
+        return false;   /* do not replace a motion mid-pulse */
+    }
+    if (quantum == 0 || quantum >= (1u << 27) || !isfinite(velocity)
+        || !isfinite(h) || h <= 0.0) {
+        return false;
+    }
+    int64_t vel_d1;
+    if (!curve_q_from_double(velocity * h, &vel_d1)) {
+        return false;
+    }
+    if (!gen_base_desired(ax, &ax->origin_q)) {
+        return false;
+    }
+    motion_reset(ax);
+    ax->running = true;
+    ax->finite = false;
+    ax->vel_d1 = vel_d1;
+    ax->quantum = quantum;
+    ax->d1 = vel_d1;
+    return true;
+}
+
+bool gen_axis_guide(gen_axis_t *ax, int64_t guide_d1, int64_t duration) {
+    if (ax->running && ax->finite) {
+        return false;   /* no PulseGuide during a finite trajectory (E26) */
+    }
+    return curve_guide_start(&ax->guide, guide_d1, ax->now, duration);
+}
+
+void gen_axis_set_limits(gen_axis_t *ax, int64_t min_steps, int64_t max_steps) {
+    /* An invalid configuration is rejected and leaves the existing limits
+     * untouched (E16). */
+    if (min_steps >= max_steps) {
+        return;
+    }
+    int64_t min_q, max_q;
+    if (!curve_q_from_int64(min_steps, &min_q) || !curve_q_from_int64(max_steps, &max_q)) {
+        return;
+    }
+    ax->limit_min_q = min_q;
+    ax->limit_max_q = max_q;
+    ax->has_limits = true;
+}
+
+void gen_axis_clear_limits(gen_axis_t *ax) {
+    ax->has_limits = false;
+}
+
+/* Advance the finite-difference state by `ticks` ticks. */
+static bool gen_advance(gen_axis_t *ax, int64_t ticks) {
+    if (!ax->finite) {
+        return curve_advance_n(&ax->p, &ax->d1, 0, ticks);   /* d2 == 0 */
+    }
+    while (ticks > 0 && ax->seg < ax->traj->count) {
+        const curve_segment_t *s = &ax->traj->seg[ax->seg];
+        const int64_t remaining = s->n - ax->t;
+        if (remaining <= 0) {
+            ax->seg++;
+            if (ax->seg < ax->traj->count) {
+                ax->d1 = ax->traj->seg[ax->seg].d1_start;   /* velocity-continuous */
+                ax->t = 0;
+            }
+            continue;
+        }
+        const int64_t use = (ticks < remaining) ? ticks : remaining;
+        if (!curve_advance_n(&ax->p, &ax->d1, s->d2, use)) {
+            return false;
+        }
+        ax->t += use;
+        ticks -= use;
+        if (ax->t >= s->n) {
+            ax->seg++;
+            if (ax->seg < ax->traj->count) {
+                ax->d1 = ax->traj->seg[ax->seg].d1_start;
+                ax->t = 0;
+            }
+        }
+    }
+    return true;
+}
+
+/* Relative desired position (destination boundary for finite, raw for open). */
+static int64_t gen_relative_desired(const gen_axis_t *ax) {
+    if (!ax->finite) {
+        return ax->p;
+    }
+    if (ax->seg >= ax->traj->count) {
+        return ax->dest_q;   /* expired: snap to the relative destination */
+    }
+    if (ax->dest_q >= 0) {
+        return (ax->p > ax->dest_q) ? ax->dest_q : ax->p;
+    }
+    return (ax->p < ax->dest_q) ? ax->dest_q : ax->p;
+}
+
+/* Signed magnitude, overflow-safe (E21): returns false for INT64_MIN. */
+static bool q_magnitude(int64_t x, int64_t *out) {
+    if (x == INT64_MIN) {
+        return false;   /* |x| is not representable */
+    }
+    *out = (x >= 0) ? x : -x;
+    return true;
+}
+
+bool gen_axis_step(gen_axis_t *ax, int axis, int64_t elapsed, int64_t max_pending_q,
+                   gen_emit_fn emit, void *ctx) {
+    if (!ax->running || elapsed <= 0) {
+        ax->pending_q = 0;
+        return true;
+    }
+
+    if (__builtin_add_overflow(ax->now, elapsed, &ax->now)) {
+        return false;
+    }
+
+    if (!gen_advance(ax, elapsed)) {
+        return false;
+    }
+
+    int64_t desired;
+    if (__builtin_add_overflow(ax->origin_q, gen_relative_desired(ax), &desired)) {
+        return false;
+    }
+    int64_t guide_disp;
+    if (!curve_guide_displacement(&ax->guide, ax->now, &guide_disp)) {
+        return false;
+    }
+    if (__builtin_add_overflow(desired, guide_disp, &desired)) {
+        return false;
+    }
+    if (ax->has_limits) {
+        if (desired > ax->limit_max_q) {
+            desired = ax->limit_max_q;
+            ax->limited = true;   /* truncation by a limit (E19) */
+        }
+        if (desired < ax->limit_min_q) {
+            desired = ax->limit_min_q;
+            ax->limited = true;
+        }
+    }
+
+    int64_t executed_q;
+    if (!curve_q_from_int64(ax->executed, &executed_q)) {
+        return false;   /* executed position out of the Q28.36 range */
+    }
+    int64_t err;
+    if (__builtin_sub_overflow(desired, executed_q, &err)) {
+        return false;
+    }
+    int64_t mag;
+    if (!q_magnitude(err, &mag)) {
+        return false;
+    }
+    ax->pending_q = mag;
+
+    /* E22: refuse to emit when the pending debt exceeds the recovery ceiling. */
+    if (mag > max_pending_q) {
+        return false;
+    }
+
+    const int sign = (err > 0) ? 1 : (err < 0) ? -1 : 0;
+    const int64_t quantum_q = (int64_t) ax->quantum * CURVE_Q_ONE;
+    if (sign != 0 && mag >= quantum_q && !ax->pulse_high) {
+        if (ax->dir != sign) {
+            ax->dir = sign;   /* DIR change: defer the pulse one phase for setup */
+        } else {
+            /* E27/E29: validate the resulting executed position BEFORE emitting
+             * the physical pulse — both the add and its Q28.36 representability. */
+            const int64_t delta = (int64_t) sign * (int64_t) ax->quantum;
+            int64_t new_executed;
+            if (__builtin_add_overflow(ax->executed, delta, &new_executed)) {
+                return false;
+            }
+            int64_t q_tmp;
+            if (!curve_q_from_int64(new_executed, &q_tmp)) {
+                return false;
+            }
+            if (emit(axis, sign, ctx)) {
+                ax->executed = new_executed;
+                ax->pulse_high = true;
+            }
+        }
+    }
+
+    /* E11/E19: a finite trajectory finishes once it expired, no pulse is pending
+     * and the residual displacement is below the quantum.  `finish` distinguishes
+     * destination reached from real limit truncation (never mixes absolute
+     * executed with the relative destination). */
+    if (ax->finite && ax->seg >= ax->traj->count && !ax->pulse_high) {
+        int64_t executed_q_after;
+        if (!curve_q_from_int64(ax->executed, &executed_q_after)) {
+            return false;
+        }
+        int64_t err_after;
+        if (__builtin_sub_overflow(desired, executed_q_after, &err_after)) {
+            return false;
+        }
+        int64_t mag_after;
+        if (!q_magnitude(err_after, &mag_after)) {
+            return false;
+        }
+        if (mag_after < quantum_q) {
+            ax->running = false;
+            /* E33: confirm DESTINATION only when the executed position EXACTLY
+             * matches the absolute destination (origin + destination); otherwise
+             * it is a real limit truncation (or a planning error). */
+            if (ax->limited) {
+                ax->finish = GEN_FINISH_LIMIT;
+            } else {
+                int64_t dest_abs_q;
+                if (__builtin_add_overflow(ax->origin_q, ax->dest_q, &dest_abs_q)) {
+                    return false;
+                }
+                ax->finish = (executed_q_after == dest_abs_q)
+                                 ? GEN_FINISH_DESTINATION : GEN_FINISH_LIMIT;
+            }
+        }
+    }
+    return true;
+}
+
+void gen_axis_stop(gen_axis_t *ax) {
+    /* E13: cancel the motion, the active guide, the accumulated corrections and
+     * the pending displacement; adopt the executed position as the reference.
+     * pulse_high and dir are preserved (E10) for safe electrical completion. */
+    motion_reset(ax);
+    ax->guide = (curve_guide_t){0};
+    int64_t q;
+    if (!curve_q_from_int64(ax->executed, &q)) {
+        /* Defensive clamp: executed is bounded in practice (the step would have
+         * faulted before an out-of-range position). */
+        const int64_t lim = ((1LL << (63 - CURVE_Q_FRAC_BITS)) - 1) * CURVE_Q_ONE;
+        q = (ax->executed > 0) ? lim : -lim;
+    }
+    ax->origin_q = q;
+}
