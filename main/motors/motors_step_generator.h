@@ -39,7 +39,6 @@ typedef struct {
     int64_t p;                       /* Q: relative integral              */
     int64_t d1;                      /* Q: current D1                     */
     int64_t dest_q;                  /* Q: relative destination (finite)  */
-    int64_t vel_d1;                  /* Q: velocity * h (open velocity)   */
     uint32_t quantum;                /* canonical steps per pulse         */
 
     /* PulseGuide — independent temporal velocity correction. */
@@ -94,9 +93,6 @@ bool gen_axis_guide(gen_axis_t *ax, int64_t guide_d1, int64_t duration);
  * configuration (min >= max or out of range) is rejected and leaves the existing
  * limits untouched. */
 void gen_axis_set_limits(gen_axis_t *ax, int64_t min_steps, int64_t max_steps);
-
-/* Remove the operational limits. */
-void gen_axis_clear_limits(gen_axis_t *ax);
 
 /* Advance one axis by `elapsed` ticks and, if a pulse is owed and electrically
  * safe, emit it via `emit` and account the executed counter.  A finite

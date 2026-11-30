@@ -10,15 +10,6 @@
 
 #include "freertos/semphr.h"
 
-/* Test hook — weak no-op overridden by the host harness to pause a stop after
- * admission is closed and the motion aborted, before the rest wait. */
-void __attribute__((weak)) motors_test_hook_after_stop_begin(void) {}
-
-/* Test hooks defined (weak) in motors_move_axis_speed.c, now shared by the
- * manual-finalization helpers below. */
-void motors_test_hook_after_move_axis_stop_open(void);
-void motors_test_hook_before_move_axis_tracking_restore(void);
-
 /* Serialises complete control operations (STOP/PARK/limits) against each other,
  * so one operation cannot reopen admission while another is still finalising.
  * A FreeRTOS mutex (not a spinlock): held across the bounded rest-wait, never
@@ -66,10 +57,6 @@ MotorResultCode motors_stop_and_wait(void) {
     /* Closes admission and invalidates the manual session atomically. */
     motors_stop_begin();
     motors_motion_stop();
-
-    /* Test hook: pause here (admission already closed, motion already aborted)
-     * to exercise a concurrent admission. */
-    motors_test_hook_after_stop_begin();
 
     /* Confirm the generator's mathematical and electrical rest directly. */
     if (!motors_wait_generator_rest()) {
@@ -131,10 +118,7 @@ MotorResultCode motors_manual_finish(TrackingMode restore) {
     }
     portEXIT_CRITICAL(&motors_state_lock);
 
-    motors_test_hook_after_move_axis_stop_open();
-
     if (restore != TRACKING_NONE) {
-        motors_test_hook_before_move_axis_tracking_restore();
         motors_tracking_restore(restore);
     }
     return MOTOR_OK;

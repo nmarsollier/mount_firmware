@@ -50,8 +50,6 @@ extern portMUX_TYPE motors_admission_lock;
 void motors_stop_begin(void);
 /* Close admission unless a STOP already did. */
 void motors_admission_close(void);
-/* True while admission is closed (a STOP/PARK is in progress). */
-bool motors_admission_is_closed(void);
 /* Reopen admission unless the motors are in ERROR. */
 bool motors_admission_open(void);
 /* Reopen admission unconditionally. */

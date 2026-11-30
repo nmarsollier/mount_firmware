@@ -1,35 +1,11 @@
 /* Mount - mount_get_visible_status_data.c
  *
- * Build the status snapshot the protocol and UI read: motion state, tracking,
- * RA/DEC, LST, pier side and the active site settings.
+ * Return the active site settings snapshot the protocol reads for CONFIG.
  */
 #include "mount.h"
 #include "mount_internal.h"
 
-#include "motors.h"
-
-/* Snapshot the mount's current observable state for clients. */
+/* Return the active site settings snapshot. */
 VisibleStatusData mount_get_visible_status(void) {
-    MotorsState pos = motors_current_state();
-    AxisCoordinates axis = {
-        .ra_axis_deg = motors_get_ra_deg(),
-        .dec_axis_deg = motors_get_dec_deg()
-    };
-
-    EquatorialCoordinates eq = axis_to_equatorial(axis);
-
-    /* Pier side from dec_axis sign (DEC is linear, not normalised):
-     * dec_axis >= 0 -> pierEast, dec_axis < 0 -> pierWest. */
-    int pier = (axis.dec_axis_deg >= 0.0f) ? 0 : 1;
-
-    return (VisibleStatusData)
-    {
-        .status = pos.status,
-        .tracking = pos.tracking,
-        .ra = ra_hours_to_hms(eq.ra_hours),
-        .dec = dec_deg_to_dms(eq.dec_deg),
-        .lst_hours = mount_get_lst(),
-        .pier_side = pier,
-        .settings = mount_internal_state,
-    };
+    return (VisibleStatusData){ .settings = mount_internal_state };
 }

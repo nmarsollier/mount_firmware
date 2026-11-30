@@ -148,7 +148,7 @@ aparentemente válidos).
   "ra_speed_dps": 0.0, "dec_speed_dps": 0.0,
   "microsteps": 64,                            // resolución activa (64 tracking, 8 en slews grandes)
   "guiding": false, "at_home": false, "at_park": false,
-  "position_uncertain": false,                 // true tras un STOP que interrumpe un movimiento a mitad de un batch RMT
+  "position_uncertain": false,                 // true tras un STOP que interrumpe un movimiento a mitad de camino
   "power": true, "time_valid": true,
   "limits": { "ra_min": -100.0, "ra_max": 100.0, "dec_min": -150.0, "dec_max": 150.0 },
   "config_rev": 3, "uptime_ms": 123456
@@ -156,7 +156,7 @@ aparentemente válidos).
 ```
 
 `position_uncertain` se enciende cuando un `stop` interrumpe un slew o un
-move-axis a mitad de un batch RMT: parte de los micropasos ya emitidos no se
+move-axis a mitad de camino: parte de los micropasos ya emitidos no se
 contabilizaron, por lo que `ra_steps`/`dec_steps` ya no reproducen con certeza la
 posición física. Solo vuelve a `false` al re-referenciar el origen físico
 (`limits` → `set_home`). Mientras esté en `true`, el cliente no debe tratar la
@@ -264,7 +264,7 @@ Respuesta (alcanzable):
 
 - `destination_side_of_pier`: predice qué lado (`"east"`|`"west"`) elegiría un GOTO
   a (RA, DEC) **en este instante**, usando exactamente la misma selección que el
-  GOTO real (`equatorial_to_axis` con política AUTO). Solo lectura. Si no hay
+  GOTO real (`geometry_plan_goto` con política AUTO). Solo lectura. Si no hay
   solución mecánica alcanzable (o no hay hora válida), responde `ok: false` con
   `error`.
 

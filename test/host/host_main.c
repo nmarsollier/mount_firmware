@@ -8,178 +8,12 @@
  */
 #include <stdint.h>
 #include <stdbool.h>
-#include <stdatomic.h>
-#include <time.h>
 
 #include "mount.h"
 #include "motors.h"
 #include "motors_internal.h"
 #include "motion/slew_ramp.h"
 #include "host_internal.h"
-
-/* ── Deterministic race hooks ─────────────────────────────────────────────
- * Override the weak motors_test_hook_*() no-ops so tests can pause the producer
- * (MoveAxis) or the motion task at a precise point and observe a STOP landing in
- * that window.
- *
- * The pause/reached flags are written by one thread (the producer, motion task,
- * STOP, or the test) and read by another, so they are C11 atomics — never a
- * plain `volatile int`, which provides neither atomicity nor a happens-before
- * relationship between threads. */
-static _Atomic int g_pause_after_enqueue = 0;
-static _Atomic int g_reached_enqueue_hook = 0;
-static _Atomic int g_pause_before_enqueue = 0;
-static _Atomic int g_reached_before_enqueue_hook = 0;
-static _Atomic int g_pause_after_process_command = 0;
-static _Atomic int g_reached_process_command_hook = 0;
-static _Atomic int g_pause_after_stop_begin = 0;
-static _Atomic int g_reached_stop_begin_hook = 0;
-static _Atomic int g_pause_after_move_axis_stop_open = 0;
-static _Atomic int g_reached_move_axis_stop_open_hook = 0;
-static _Atomic int g_pause_before_move_axis_tracking_transition = 0;
-static _Atomic int g_reached_before_move_axis_tracking_transition_hook = 0;
-static _Atomic int g_pause_before_move_axis_tracking_restore = 0;
-static _Atomic int g_reached_before_move_axis_tracking_restore_hook = 0;
-static _Atomic int g_pause_after_power_reinit = 0;
-static _Atomic int g_reached_after_power_reinit = 0;
-static _Atomic int g_pause_before_idle_publish = 0;
-static _Atomic int g_reached_before_idle_publish = 0;
-static _Atomic int g_pause_after_motion_loop = 0;
-static _Atomic int g_reached_after_motion_loop = 0;
-static _Atomic int g_pause_loop_top = 0;
-static _Atomic int g_reached_loop_top = 0;
-
-/* Single-shot gate: pause exactly the first producer that reaches the
- * before-enqueue hook while the gate is armed, so a second producer can complete
- * deterministically before the first is released.  Armed by
- * host_arm_first_producer_gate(); the first producer signals reached and then
- * blocks until host_release_first_producer(). */
-static _Atomic int g_first_producer_gate = 0;
-static _Atomic int g_first_producer_reached = 0;
-static _Atomic int g_first_producer_release = 0;
-
-static void pause_on_flag(_Atomic int *flag) {
-    while (atomic_load(flag)) {
-        struct timespec ts = { .tv_sec = 0, .tv_nsec = 1000000 }; /* 1 ms */
-        nanosleep(&ts, NULL);
-    }
-}
-
-void motors_test_hook_after_move_axis_enqueue(void) {
-    atomic_store(&g_reached_enqueue_hook, 1);
-    pause_on_flag(&g_pause_after_enqueue);
-}
-
-void motors_test_hook_before_move_axis_enqueue(void) {
-    atomic_store(&g_reached_before_enqueue_hook, 1);
-    pause_on_flag(&g_pause_before_enqueue);
-
-    /* Single-shot gate: only the first producer is paused, so a second producer
-     * can run to completion while the first remains suspended.  A spins until the
-     * release flag is set (opposite of pause_on_flag's "pause while set"). */
-    if (atomic_exchange(&g_first_producer_gate, 0) == 1) {
-        atomic_store(&g_first_producer_reached, 1);
-        while (atomic_load(&g_first_producer_release) == 0) {
-            struct timespec ts = { .tv_sec = 0, .tv_nsec = 1000000 };
-            nanosleep(&ts, NULL);
-        }
-    }
-}
-
-void motors_test_hook_after_process_command(void) {
-    atomic_store(&g_reached_process_command_hook, 1);
-    pause_on_flag(&g_pause_after_process_command);
-}
-
-void motors_test_hook_after_stop_begin(void) {
-    atomic_store(&g_reached_stop_begin_hook, 1);
-    pause_on_flag(&g_pause_after_stop_begin);
-}
-
-void motors_test_hook_after_move_axis_stop_open(void) {
-    atomic_store(&g_reached_move_axis_stop_open_hook, 1);
-    pause_on_flag(&g_pause_after_move_axis_stop_open);
-}
-
-void motors_test_hook_before_move_axis_tracking_transition(void) {
-    atomic_store(&g_reached_before_move_axis_tracking_transition_hook, 1);
-    pause_on_flag(&g_pause_before_move_axis_tracking_transition);
-}
-
-void motors_test_hook_before_move_axis_tracking_restore(void) {
-    atomic_store(&g_reached_before_move_axis_tracking_restore_hook, 1);
-    pause_on_flag(&g_pause_before_move_axis_tracking_restore);
-}
-
-void motors_test_hook_after_power_reinit(void) {
-    atomic_store(&g_reached_after_power_reinit, 1);
-    pause_on_flag(&g_pause_after_power_reinit);
-}
-
-void motors_test_hook_before_idle_publish(void) {
-    atomic_store(&g_reached_before_idle_publish, 1);
-    pause_on_flag(&g_pause_before_idle_publish);
-}
-
-void motors_test_hook_after_motion_loop(void) {
-    atomic_store(&g_reached_after_motion_loop, 1);
-    pause_on_flag(&g_pause_after_motion_loop);
-}
-
-void motors_test_hook_loop_top(void) {
-    atomic_store(&g_reached_loop_top, 1);
-    pause_on_flag(&g_pause_loop_top);
-}
-
-void host_set_pause_after_enqueue(int pause) { atomic_store(&g_pause_after_enqueue, pause); }
-int host_reached_enqueue_hook(void) { return atomic_load(&g_reached_enqueue_hook); }
-void host_clear_enqueue_hook(void) { atomic_store(&g_reached_enqueue_hook, 0); }
-
-void host_set_pause_before_enqueue(int pause) { atomic_store(&g_pause_before_enqueue, pause); }
-int host_reached_before_enqueue_hook(void) { return atomic_load(&g_reached_before_enqueue_hook); }
-void host_clear_before_enqueue_hook(void) { atomic_store(&g_reached_before_enqueue_hook, 0); }
-
-void host_set_pause_after_process_command(int pause) { atomic_store(&g_pause_after_process_command, pause); }
-int host_reached_process_command_hook(void) { return atomic_load(&g_reached_process_command_hook); }
-void host_clear_process_command_hook(void) { atomic_store(&g_reached_process_command_hook, 0); }
-
-void host_set_pause_after_stop_begin(int pause) { atomic_store(&g_pause_after_stop_begin, pause); }
-int host_reached_stop_begin_hook(void) { return atomic_load(&g_reached_stop_begin_hook); }
-void host_clear_stop_begin_hook(void) { atomic_store(&g_reached_stop_begin_hook, 0); }
-
-void host_set_pause_after_move_axis_stop_open(int pause) { atomic_store(&g_pause_after_move_axis_stop_open, pause); }
-int host_reached_move_axis_stop_open_hook(void) { return atomic_load(&g_reached_move_axis_stop_open_hook); }
-void host_clear_move_axis_stop_open_hook(void) { atomic_store(&g_reached_move_axis_stop_open_hook, 0); }
-
-void host_set_pause_before_move_axis_tracking_transition(int pause) { atomic_store(&g_pause_before_move_axis_tracking_transition, pause); }
-int host_reached_before_move_axis_tracking_transition_hook(void) { return atomic_load(&g_reached_before_move_axis_tracking_transition_hook); }
-void host_clear_before_move_axis_tracking_transition_hook(void) { atomic_store(&g_reached_before_move_axis_tracking_transition_hook, 0); }
-
-void host_set_pause_before_move_axis_tracking_restore(int pause) { atomic_store(&g_pause_before_move_axis_tracking_restore, pause); }
-int host_reached_before_move_axis_tracking_restore_hook(void) { return atomic_load(&g_reached_before_move_axis_tracking_restore_hook); }
-void host_clear_before_move_axis_tracking_restore_hook(void) { atomic_store(&g_reached_before_move_axis_tracking_restore_hook, 0); }
-
-void host_set_pause_after_power_reinit(int pause) { atomic_store(&g_pause_after_power_reinit, pause); }
-int host_reached_after_power_reinit(void) { return atomic_load(&g_reached_after_power_reinit); }
-void host_clear_after_power_reinit(void) { atomic_store(&g_reached_after_power_reinit, 0); }
-
-void host_set_pause_before_idle_publish(int pause) { atomic_store(&g_pause_before_idle_publish, pause); }
-int host_reached_before_idle_publish(void) { return atomic_load(&g_reached_before_idle_publish); }
-void host_clear_before_idle_publish(void) { atomic_store(&g_reached_before_idle_publish, 0); }
-
-void host_set_pause_after_motion_loop(int pause) { atomic_store(&g_pause_after_motion_loop, pause); }
-int host_reached_after_motion_loop(void) { return atomic_load(&g_reached_after_motion_loop); }
-void host_clear_after_motion_loop(void) { atomic_store(&g_reached_after_motion_loop, 0); }
-
-void host_set_pause_loop_top(int pause) { atomic_store(&g_pause_loop_top, pause); }
-int host_reached_loop_top(void) { return atomic_load(&g_reached_loop_top); }
-void host_clear_loop_top(void) { atomic_store(&g_reached_loop_top, 0); }
-
-void host_arm_first_producer_gate(int arm) { atomic_store(&g_first_producer_gate, arm); }
-int host_reached_first_producer_gate(void) { return atomic_load(&g_first_producer_reached); }
-void host_clear_first_producer_gate(void) { atomic_store(&g_first_producer_reached, 0); }
-void host_release_first_producer(void) { atomic_store(&g_first_producer_release, 1); }
-
 
 /* ── Module globals normally defined by motors_init.c / mount_init.c ── */
 
@@ -196,22 +30,6 @@ MotorsState motors_state = {
 portMUX_TYPE motors_state_lock = portMUX_INITIALIZER_UNLOCKED;
 
 MountSettings mount_internal_state;
-
-/* ── Coordinate helpers (only referenced by mount_tools.c's unused accessors;
- *    the guide path uses motors_get_*_deg directly, not these). ── */
-
-EquatorialCoordinates axis_to_equatorial(AxisCoordinates axis) {
-    (void) axis;
-    return (EquatorialCoordinates){0};
-}
-
-bool equatorial_to_axis(EquatorialCoordinates eq, AxisCoordinates current,
-                        double unix_seconds, PierSideRequirement required,
-                        float speed_dps, AxisCoordinates *out) {
-    (void) eq; (void) current; (void) unix_seconds; (void) required;
-    (void) speed_dps; (void) out;
-    return false;
-}
 
 /* ── Harness API ── */
 
@@ -296,31 +114,6 @@ void host_reset(void) {
 
     /* Reopen command admission after the reset. */
     motors_admission_open();
-    atomic_store(&g_pause_after_enqueue, 0);
-    atomic_store(&g_reached_enqueue_hook, 0);
-    atomic_store(&g_pause_before_enqueue, 0);
-    atomic_store(&g_reached_before_enqueue_hook, 0);
-    atomic_store(&g_pause_after_process_command, 0);
-    atomic_store(&g_reached_process_command_hook, 0);
-    atomic_store(&g_pause_after_stop_begin, 0);
-    atomic_store(&g_reached_stop_begin_hook, 0);
-    atomic_store(&g_pause_after_move_axis_stop_open, 0);
-    atomic_store(&g_reached_move_axis_stop_open_hook, 0);
-    atomic_store(&g_pause_before_move_axis_tracking_transition, 0);
-    atomic_store(&g_reached_before_move_axis_tracking_transition_hook, 0);
-    atomic_store(&g_pause_before_move_axis_tracking_restore, 0);
-    atomic_store(&g_reached_before_move_axis_tracking_restore_hook, 0);
-    atomic_store(&g_pause_after_power_reinit, 0);
-    atomic_store(&g_reached_after_power_reinit, 0);
-    atomic_store(&g_pause_before_idle_publish, 0);
-    atomic_store(&g_reached_before_idle_publish, 0);
-    atomic_store(&g_pause_after_motion_loop, 0);
-    atomic_store(&g_reached_after_motion_loop, 0);
-    atomic_store(&g_pause_loop_top, 0);
-    atomic_store(&g_reached_loop_top, 0);
-    atomic_store(&g_first_producer_gate, 0);
-    atomic_store(&g_first_producer_reached, 0);
-    atomic_store(&g_first_producer_release, 0);
 }
 
 void host_wait_idle(void) {
@@ -516,23 +309,6 @@ int host_saved_tracking(void) {
     return (int) v;
 }
 
-/* MoveAxis setpoint — read under the admission lock, matching the producer's
- * publication and the public motors_get_move_axis_setpoint. */
-float host_move_axis_ra_dps(void) {
-    float ra, dec;
-    motors_get_move_axis_setpoint(&ra, &dec);
-    return ra;
-}
-float host_move_axis_dec_dps(void) {
-    float ra, dec;
-    motors_get_move_axis_setpoint(&ra, &dec);
-    return dec;
-}
-
-/* Direct admission-gate observability (s_stopping), read under the admission
- * lock — an occupied operation slot must not be mistaken for a closed gate. */
-int host_admission_closed(void) { return motors_admission_is_closed() ? 1 : 0; }
-
 /* Admit a real (absolute) SLEW via the production motion path (validation,
  * tracking pause/resume, admission), so a test can drive a coarse/fine slew. */
 int host_enqueue_slew(float ra_target_deg, float dec_target_deg, float speed_dps) {
@@ -547,13 +323,6 @@ int host_enqueue_slew_rates(float ra_target_deg, float dec_target_deg,
                               false, 0.0f, 0.0f, false) == MOTOR_OK ? 1 : 0;
 }
 
-/* Admit a single SLEW operation (there is no queue to fill: returns 1 if the
- * discrete operation was admitted, 0 otherwise). */
-int host_fill_queue_with_slew(int n) {
-    (void) n;
-    return host_enqueue_slew(0.0f, 0.0f, 0.1f);
-}
-
 /* Real slew producer — drives the production admission path. */
 int host_slew_to_angle(float ra_deg, float dec_deg, int speed_rate) {
     return motors_slew_to_angle(ra_deg, dec_deg, speed_rate) == MOTOR_OK ? 1 : 0;
@@ -561,11 +330,6 @@ int host_slew_to_angle(float ra_deg, float dec_deg, int speed_rate) {
 
 /* Active microstep resolution (via the motors/TMC layer). */
 int host_microsteps_active(void) { return (int) motors_microsteps_active(); }
-
-/* True when a discrete operation is active (a raw probe of the exclusive-op gate). */
-int host_queue_front_type(void) {
-    return motors_active_op ? 1 : -1;
-}
 
 void host_update_power(int power_ok) { motors_update_power(power_ok ? true : false); }
 

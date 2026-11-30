@@ -14,10 +14,6 @@
 
 static const char *TAG = "MOTORS_POWER";
 
-/* Test hook — weak no-op overridden by the host harness to pause the recovery
- * after a successful TMC re-init but before READY is published. */
-void __attribute__((weak)) motors_test_hook_after_power_reinit(void) {}
-
 /* Cached power state, from the last TMC probe. */
 static bool s_power_ok = true;
 
@@ -82,7 +78,6 @@ void motors_update_power(bool power_ok) {
         ESP_LOGI(TAG, "TMC power restored — motors back to READY");
         /* tmc2209_reinit() re-configured both drivers at the tracking resolution
          * and recorded it, so the microstep state is already in sync. */
-        motors_test_hook_after_power_reinit();
         /* Serialize the final READY + reopen transition with STOP/PARK: once
          * READY is published a STOP could legitimately begin, and this recovery
          * must not then reopen admission behind it.  motors_recover_to_ready()

@@ -48,15 +48,6 @@ void motors_admission_close(void) {
     portEXIT_CRITICAL(&motors_admission_lock);
 }
 
-/* True while a STOP/PARK is in progress. */
-bool motors_admission_is_closed(void) {
-    bool closed;
-    portENTER_CRITICAL(&motors_admission_lock);
-    closed = s_stopping;
-    portEXIT_CRITICAL(&motors_admission_lock);
-    return closed;
-}
-
 /* Reopen admission unconditionally. */
 void motors_admission_open_locked(void) {
     portENTER_CRITICAL(&motors_admission_lock);

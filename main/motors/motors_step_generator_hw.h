@@ -34,8 +34,8 @@ typedef struct {
 esp_err_t gen_hw_init(void);
 
 /* Tick period (seconds) of one emission opportunity — the `h` the planner passes
- * to curve_plan_finite/curve_plan_linear and gen_hw_load_velocity.  Derived from
- * the single generator clock so callers never duplicate the timing. */
+ * to curve_plan_finite and gen_hw_load_velocity.  Derived from the single
+ * generator clock so callers never duplicate the timing. */
 double gen_hw_tick_period(void);
 
 /* Overwrite the executed canonical position of one axis.  The single authority

@@ -10,15 +10,6 @@
 
 #include <math.h>
 
-/*
- * Test hooks — weak no-ops overridden by the host harness.
- */
-void __attribute__((weak)) motors_test_hook_before_move_axis_enqueue(void) {}
-void __attribute__((weak)) motors_test_hook_after_move_axis_enqueue(void) {}
-void __attribute__((weak)) motors_test_hook_after_move_axis_stop_open(void) {}
-void __attribute__((weak)) motors_test_hook_before_move_axis_tracking_transition(void) {}
-void __attribute__((weak)) motors_test_hook_before_move_axis_tracking_restore(void) {}
-
 volatile float motors_move_axis_ra_dps = 0.0f;
 volatile float motors_move_axis_dec_dps = 0.0f;
 
@@ -47,11 +38,7 @@ MotorResultCode motors_set_move_axis_speed(float ra_speed, float dec_speed) {
     if (dec_speed > max_dps) dec_speed = max_dps;
     if (dec_speed < -max_dps) dec_speed = -max_dps;
 
-    motors_test_hook_before_move_axis_enqueue();
-    MotorResultCode rc = motors_motion_move_axis(ra_speed, dec_speed);
-    motors_test_hook_before_move_axis_tracking_transition();
-    motors_test_hook_after_move_axis_enqueue();
-    return rc;
+    return motors_motion_move_axis(ra_speed, dec_speed);
 }
 
 /* Stop the MoveAxis session and restore the tracking it paused; a no-op when no
@@ -83,17 +70,6 @@ MotorResultCode motors_move_axis_stop(void) {
     return rc;
 }
 
-/* Read the signed MoveAxis setpoint for both axes. */
-void motors_get_move_axis_setpoint(float *ra_dps, float *dec_dps) {
-    if (ra_dps == NULL || dec_dps == NULL) {
-        return;
-    }
-    portENTER_CRITICAL(&motors_admission_lock);
-    *ra_dps = motors_move_axis_ra_dps;
-    *dec_dps = motors_move_axis_dec_dps;
-    portEXIT_CRITICAL(&motors_admission_lock);
-}
-
 /* Validate and clamp a single-axis rate and publish it. */
 MotorResultCode motors_set_move_axis_rate(int axis, float rate) {
     if (motors_status_is_error(motors_state.status)) {
@@ -113,12 +89,7 @@ MotorResultCode motors_set_move_axis_rate(int axis, float rate) {
     if (rate > max_dps) rate = max_dps;
     if (rate < -max_dps) rate = -max_dps;
 
-    motors_test_hook_before_move_axis_enqueue();
-
     /* Zero and non-zero rates are unified into one atomic decision: finalize,
      * stop one axis, or open/update the session. */
-    MotorResultCode rc = motors_motion_move_axis_rate(axis, rate);
-    motors_test_hook_before_move_axis_tracking_transition();
-    motors_test_hook_after_move_axis_enqueue();
-    return rc;
+    return motors_motion_move_axis_rate(axis, rate);
 }

@@ -213,6 +213,5 @@ bool geometry_plan_goto(const GeometryContext *ctx, EquatorialCoordinates eq,
         return false;
     }
     plan->pier_side = locked;
-    plan->duration_s = duration;
     return true;
 }

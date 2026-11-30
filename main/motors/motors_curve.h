@@ -47,10 +47,6 @@ bool curve_q_from_double(double v, int64_t *out);
 /* Q -> double (always well-defined). */
 double curve_q_to_double(int64_t q);
 
-/* Q -> nearest integer canonical steps (round half away from zero).  Overflow-
- * safe across the full int64 range. */
-int64_t curve_q_round_int64(int64_t q);
-
 /* ── Finite-difference advance ───────────────────────────────────────────── */
 
 /* Advance the state (p, d1) by `n` ticks of a segment with constant second
@@ -76,8 +72,7 @@ typedef struct {
 typedef struct {
     curve_segment_t seg[CURVE_MAX_SEGMENTS];
     uint8_t count;        /* 0 = empty trajectory (zero distance)      */
-    bool open;            /* true = open-ended linear curve (no destination) */
-    int64_t n_total;      /* total ticks (sum of n); unused when open  */
+    int64_t n_total;      /* total ticks (sum of n)                    */
     int64_t disp;         /* Q: raw integral of the curve (timing shape) */
     int64_t destination;  /* canonical steps: exact requested destination */
     int64_t v_peak_d1;    /* Q: peak D1 (diagnostic)                   */
@@ -91,13 +86,6 @@ typedef struct {
  * is within one canonical step of `destination == distance`. */
 bool curve_plan_finite(int64_t distance, double v_max, double a_accel,
                        double a_decel, double h, curve_trajectory_t *traj);
-
-/* Plan an open-ended constant-velocity curve (tracking / MoveAxis): a single
- * linear segment (d2 == 0) with no destination.  `velocity` is signed steps/s.
- * The destination boundary condition does not apply; the generator clamps the
- * desired position to its configured limits instead.  Returns false on invalid
- * input. */
-bool curve_plan_linear(double velocity, double h, curve_trajectory_t *traj);
 
 /* Raw integral (Q, relative to the start) at tick `t`: the finite-difference
  * sum of the segments, independent of the destination.  For t >= n_total the

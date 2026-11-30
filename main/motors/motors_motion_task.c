@@ -21,12 +21,6 @@
 
 static const char *TAG = "MOTORS_MOTION_TASK";
 
-/* Test hooks — weak no-ops overridden by the host harness. */
-void __attribute__((weak)) motors_test_hook_after_process_command(void) {}
-void __attribute__((weak)) motors_test_hook_before_idle_publish(void) {}
-void __attribute__((weak)) motors_test_hook_after_motion_loop(void) {}
-void __attribute__((weak)) motors_test_hook_loop_top(void) {}
-
 #define MOTION_TASK_STACK_WORDS 4096
 #define MOTION_TASK_PRIORITY    23
 
@@ -281,7 +275,6 @@ MotorResultCode motors_motion_slew(float ra_target_deg, float dec_target_deg,
     portEXIT_CRITICAL(&motors_state_lock);
 
     motors_control_unlock();
-    motors_test_hook_after_process_command();
     return MOTOR_OK;
 }
 
@@ -319,7 +312,6 @@ MotorResultCode motors_motion_tracking(TrackingMode mode) {
         return MOTOR_ERR_HARDWARE_ERROR;
     }
     motors_control_unlock();
-    motors_test_hook_after_process_command();
     return MOTOR_OK;
 }
 
@@ -396,7 +388,6 @@ MotorResultCode motors_motion_move_axis(float ra_speed, float dec_speed) {
 
     MotorResultCode rc = move_axis_apply(ra_speed, dec_speed, new_session);
     motors_control_unlock();
-    motors_test_hook_after_process_command();
     return rc;
 }
 
@@ -455,7 +446,6 @@ MotorResultCode motors_motion_move_axis_rate(int axis, float rate) {
 
     MotorResultCode rc = move_axis_apply(ra_new, dec_new, new_session);
     motors_control_unlock();
-    motors_test_hook_after_process_command();
     return rc;
 }
 
@@ -577,8 +567,6 @@ static void motors_motion_task_run(void *arg) {
     gen_hw_set_notify_task(xTaskGetCurrentTaskHandle());
 
     while (true) {
-        motors_test_hook_before_idle_publish();
-
         if (gen_hw_fault()) {
             motors_enter_hardware_fault();
         }
@@ -587,9 +575,7 @@ static void motors_motion_task_run(void *arg) {
          * concurrent request. */
         coordinator_finalize();
 
-        motors_test_hook_loop_top();
         ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(MOTION_COORDINATOR_POLL_MS));
-        motors_test_hook_after_motion_loop();
     }
 }
 

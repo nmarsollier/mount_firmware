@@ -44,8 +44,6 @@ class CurveMathTests(unittest.TestCase):
         cls.lib.curve_driver_q_from_double.restype = C.c_int
         cls.lib.curve_driver_q_to_double.argtypes = [C.c_int64]
         cls.lib.curve_driver_q_to_double.restype = C.c_double
-        cls.lib.curve_driver_q_round.argtypes = [C.c_int64]
-        cls.lib.curve_driver_q_round.restype = C.c_int64
         cls.lib.curve_driver_q_one.restype = C.c_int64
         cls.lib.curve_driver_max_distance.restype = C.c_int64
         cls.lib.curve_driver_q_frac_bits.restype = C.c_int
@@ -142,21 +140,6 @@ class CurveMathTests(unittest.TestCase):
         for bad in (float("nan"), float("inf"), float("-inf"), 1e30, -1e30,
                     134217728.0, -134217728.0):
             self.assertEqual(self.lib.curve_driver_q_from_double(bad, C.byref(out)), 0, bad)
-
-    def test_q_round_int64(self):
-        self.assertEqual(self.lib.curve_driver_q_round(0), 0)
-        self.assertEqual(self.lib.curve_driver_q_round(Q_ONE), 1)
-        self.assertEqual(self.lib.curve_driver_q_round(-Q_ONE), -1)
-        self.assertEqual(self.lib.curve_driver_q_round(Q_ONE // 2), 1)
-        self.assertEqual(self.lib.curve_driver_q_round(-Q_ONE // 2), -1)
-        self.assertEqual(self.lib.curve_driver_q_round(Q_ONE // 4), 0)
-        self.assertEqual(self.lib.curve_driver_q_round(-Q_ONE // 4), 0)
-
-    def test_q_round_int64_extremes(self):
-        for q in (2 ** 63 - 1, -2 ** 63, 2 ** 62, -2 ** 62,
-                  (2 ** 27 - 1) << 36, -((2 ** 27) << 36)):
-            r = self.lib.curve_driver_q_round(q)
-            self.assertLessEqual(abs(r), 2 ** 27, q)
 
     # ── finite-difference advance ──
     def test_advance_linear(self):

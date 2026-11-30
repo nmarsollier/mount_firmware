@@ -20,7 +20,6 @@ int curve_driver_q_from_double(double v, int64_t *out) {
     return curve_q_from_double(v, out) ? 1 : 0;
 }
 double curve_driver_q_to_double(int64_t q) { return curve_q_to_double(q); }
-int64_t curve_driver_q_round(int64_t q) { return curve_q_round_int64(q); }
 int64_t curve_driver_q_one(void) { return CURVE_Q_ONE; }
 int64_t curve_driver_max_distance(void) { return CURVE_MAX_DISTANCE; }
 int curve_driver_q_frac_bits(void) { return CURVE_Q_FRAC_BITS; }

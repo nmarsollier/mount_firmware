@@ -7,7 +7,6 @@
 #include "mount.h"
 #include "mount_internal.h"
 
-#include <math.h>
 #include <stdbool.h>
 #include <sys/time.h>
 #include <time.h>
@@ -51,31 +50,4 @@ EquatorialCoordinates axis_to_equatorial(AxisCoordinates axis) {
 
     GeometryContext ctx = context_at(now);
     return geometry_axis_to_equatorial(&ctx, axis);
-}
-
-/* =========================================================================
- * HMS / DMS formatting
- * ========================================================================= */
-
-/* Format right ascension in hours as hours/minutes/seconds. */
-RaHMS ra_hours_to_hms(float ra_hours) {
-    RaHMS out;
-    float total = fabsf(ra_hours);
-    out.hours   = (int)total;
-    float rem   = (total - (float)out.hours) * 60.0f;
-    out.minutes = (int)rem;
-    out.seconds = (rem - (float)out.minutes) * 60.0f;
-    return out;
-}
-
-/* Format declination in degrees as a signed degrees/minutes/seconds triple. */
-DecDMS dec_deg_to_dms(float dec_deg) {
-    DecDMS out;
-    out.sign    = (dec_deg >= 0.0f) ? 1 : -1;
-    float total = fabsf(dec_deg);
-    out.degrees = (int)total;
-    float rem   = (total - (float)out.degrees) * 60.0f;
-    out.minutes = (int)rem;
-    out.seconds = (rem - (float)out.minutes) * 60.0f;
-    return out;
 }

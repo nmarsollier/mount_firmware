@@ -31,27 +31,8 @@ typedef enum {
 /* Coordinate types (EquatorialCoordinates, AxisCoordinates,
  * PierSideRequirement) live in geometry/mount_geometry.h. */
 
-/* Formatted astronomical coordinate types. */
+/* Active site settings snapshot (CONFIG). */
 typedef struct {
-    int hours;
-    int minutes;
-    float seconds;
-} RaHMS;
-
-typedef struct {
-    int sign; /* +1 or -1 */
-    int degrees;
-    int minutes;
-    float seconds;
-} DecDMS;
-
-typedef struct {
-    MotorsStatus status;
-    TrackingMode tracking;
-    RaHMS ra;
-    DecDMS dec;
-    float lst_hours;    /* Local sidereal time (hours) */
-    int pier_side;      /* 0 = pierEast (normal), 1 = pierWest (flipped) */
     MountSettings settings;
 } VisibleStatusData;
 
@@ -62,11 +43,6 @@ bool equatorial_to_axis(EquatorialCoordinates eq, AxisCoordinates current,
 
 EquatorialCoordinates axis_to_equatorial(AxisCoordinates axis);
 
-/* Convert decimal RA hours to HMS and DEC degrees to DMS. */
-RaHMS ra_hours_to_hms(float ra_hours);
-
-DecDMS dec_deg_to_dms(float dec_deg);
-
 /* Public API */
 
 /*
@@ -76,8 +52,7 @@ DecDMS dec_deg_to_dms(float dec_deg);
 void mount_init(void);
 
 /*
- * Produce the status view the protocol and UI consume: motion state, tracking
- * mode, RA/DEC, LST, pier side and the active site settings.
+ * Return the active site settings snapshot.
  */
 VisibleStatusData mount_get_visible_status(void);
 

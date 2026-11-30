@@ -58,21 +58,6 @@ double curve_q_to_double(int64_t q) {
     return (double) q / (double) CURVE_Q_ONE;
 }
 
-/* Q28.36 to the nearest canonical step, overflow-safe. */
-int64_t curve_q_round_int64(int64_t q) {
-    /* Round half away from zero, using floor division and a non-negative
-     * remainder so no intermediate (q + half) or -q can overflow. */
-    const int64_t half = CURVE_Q_ONE / 2;
-    int64_t i = q / CURVE_Q_ONE;   /* truncation toward zero */
-    int64_t r = q % CURVE_Q_ONE;   /* sign of q */
-    if (r < 0) {
-        i -= 1;                    /* floor */
-        r += CURVE_Q_ONE;          /* now 0 <= r < CURVE_Q_ONE */
-    }
-    bool up = (q >= 0) ? (r >= half) : (r > half);
-    return up ? i + 1 : i;
-}
-
 /* Advance (p, d1) by `n` ticks of a constant-d2 segment; false on overflow. */
 bool curve_advance_n(int64_t *p, int64_t *d1, int64_t d2, int64_t n) {
     if (n <= 0) {
@@ -131,7 +116,6 @@ static int64_t q_div_round(int64_t num, int64_t den) {
 /* Reset a trajectory to the empty state before an early return. */
 static void traj_clear(curve_trajectory_t *traj) {
     traj->count = 0;
-    traj->open = false;
     traj->n_total = 0;
     traj->disp = 0;
     traj->destination = 0;
@@ -287,29 +271,6 @@ bool curve_plan_finite(int64_t distance, double v_max, double a_accel,
         traj_clear(traj);
         return false;
     }
-    return true;
-}
-
-/* Plan an open-ended constant-velocity curve (tracking / MoveAxis). */
-bool curve_plan_linear(double velocity, double h, curve_trajectory_t *traj) {
-    if (traj == NULL) {
-        return false;
-    }
-    traj_clear(traj);
-    if (!isfinite(velocity) || !isfinite(h) || h <= 0.0) {
-        return false;
-    }
-    int64_t d1;
-    if (!curve_q_from_double(velocity * h, &d1)) {
-        return false;   /* velocity out of the Q28.36 range */
-    }
-    /* Open-ended linear curve: one segment whose duration is effectively
-     * unbounded; the generator advances it incrementally and never reaches the
-     * segment end in practice. */
-    traj->open = true;
-    traj->count = 1;
-    traj->seg[0] = (curve_segment_t){ .n = INT64_MAX / 2, .d1_start = d1, .d2 = 0 };
-    traj->v_peak_d1 = d1;
     return true;
 }
 

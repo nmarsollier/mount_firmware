@@ -225,13 +225,6 @@ MotorResultCode motors_set_move_axis_rate(int axis, float rate);
 MotorResultCode motors_move_axis_stop(void);
 
 /*
- * Read the signed MoveAxis setpoint (deg/s) for both axes.  An observability
- * accessor used by the host test harness; the per-axis producers read the other
- * axis's setpoint inside their atomic update, never through this function.
- */
-void motors_get_move_axis_setpoint(float *ra_dps, float *dec_dps);
-
-/*
  * Return the slewing angular speed (deg/s) for a given speed_rate profile.
  */
 float motors_get_slewing_speed(int speed_rate);

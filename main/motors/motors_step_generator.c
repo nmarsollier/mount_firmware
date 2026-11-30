@@ -25,7 +25,6 @@ static void motion_reset(gen_axis_t *ax) {
     ax->p = 0;
     ax->d1 = 0;
     ax->dest_q = 0;
-    ax->vel_d1 = 0;
     ax->quantum = 0;
     ax->pending_q = 0;
     ax->finish = GEN_FINISH_NONE;
@@ -61,8 +60,7 @@ bool gen_axis_load_trajectory(gen_axis_t *ax, const curve_trajectory_t *traj,
     if (ax->running || ax->pulse_high) {
         return false;   /* requires mathematical AND electrical rest */
     }
-    if (traj == NULL || quantum == 0 || quantum >= (1u << 27) || traj->count == 0
-        || traj->open) {
+    if (traj == NULL || quantum == 0 || quantum >= (1u << 27) || traj->count == 0) {
         return false;   /* quantum must be < 2^27 so quantum*Q_ONE fits int64 */
     }
     int64_t dest_q;
@@ -114,7 +112,6 @@ bool gen_axis_load_velocity(gen_axis_t *ax, double velocity, double h, uint32_t 
     motion_reset(ax);
     ax->running = true;
     ax->finite = false;
-    ax->vel_d1 = vel_d1;
     ax->quantum = quantum;
     ax->d1 = vel_d1;
     return true;
@@ -141,11 +138,6 @@ void gen_axis_set_limits(gen_axis_t *ax, int64_t min_steps, int64_t max_steps) {
     ax->limit_min_q = min_q;
     ax->limit_max_q = max_q;
     ax->has_limits = true;
-}
-
-/* Remove the operational limits. */
-void gen_axis_clear_limits(gen_axis_t *ax) {
-    ax->has_limits = false;
 }
 
 /* Advance the finite-difference state by `ticks` ticks. */

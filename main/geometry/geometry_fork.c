@@ -243,7 +243,7 @@ bool geometry_equatorial_to_axis(const GeometryContext *ctx,
     return true;
 }
 
-/* Resolve a goto with the minimum-travel strategy and estimate its duration. */
+/* Resolve a goto with the minimum-travel strategy. */
 bool geometry_plan_goto(const GeometryContext *ctx, EquatorialCoordinates eq,
                         AxisCoordinates current, PierSideRequirement required,
                         float speed_dps, GotoPlan *plan) {
@@ -255,9 +255,5 @@ bool geometry_plan_goto(const GeometryContext *ctx, EquatorialCoordinates eq,
         return false;
     }
     plan->pier_side = -1;   /* fork: no pier side */
-    float dr = fabsf(plan->target.ra_axis_deg - current.ra_axis_deg);
-    float dd = fabsf(plan->target.dec_axis_deg - current.dec_axis_deg);
-    plan->duration_s = fmaxf(slew_ramp_duration(&mount_profile.slew, dr, speed_dps),
-                             slew_ramp_duration(&mount_profile.slew, dd, speed_dps));
     return true;
 }

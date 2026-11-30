@@ -82,12 +82,10 @@ bool geometry_equatorial_to_axis(const GeometryContext *ctx,
                                  float speed_dps,
                                  AxisCoordinates *out);
 
-/* A resolved goto: where the axes end, on which pier side, and the estimated
- * slew duration. */
+/* A resolved goto: the final mechanical target and its pier side. */
 typedef struct {
     AxisCoordinates target; /* final mechanical target              */
     int pier_side;          /* PIER_SIDE_EAST/WEST, or -1 when none */
-    float duration_s;       /* estimated single-slew time, seconds  */
 } GotoPlan;
 
 /* Plan a goto from a single context: choose the mechanical solution, account

@@ -1,9 +1,8 @@
 /* Proto — proto_query.c — QUERY: read-only predictions.
  *
- * Unlike `action`, a query never moves the mount, never enqueues a command and
- * never changes tracking, HOME or the reported pier side.  It answers a
- * parameterised question about what the mount *would* do, using the same
- * selection a real goto would.
+ * Unlike `action`, a query never moves the mount and never changes tracking,
+ * HOME or the reported pier side.  It answers a parameterised question about
+ * what the mount *would* do, using the same selection a real goto would.
  */
 #include "proto_internal.h"
 

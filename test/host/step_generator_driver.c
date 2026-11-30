@@ -60,8 +60,6 @@ void gen_driver_set_limits(int64_t min, int64_t max) {
     gen_axis_set_limits(&g_ax, min, max);
 }
 
-void gen_driver_clear_limits(void) { gen_axis_clear_limits(&g_ax); }
-
 int gen_driver_step(int64_t elapsed) {
     return gen_axis_step(&g_ax, 0, elapsed, g_max_pending_q, mock_emit, NULL) ? 1 : 0;
 }
