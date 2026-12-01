@@ -11,8 +11,18 @@
  */
 #include "motors_internal.h"
 
-/* Latched hardware fault — set on GPIO/timer init failure, never cleared. */
-static bool s_hardware_fault = false;
+#include <stdatomic.h>
+
+#include "esp_log.h"
+
+static const char *TAG = "MOTORS";
+
+/* Latched hardware fault — set on GPIO/timer init failure, never cleared.
+ * Atomic so an unlocked reader (motors_has_hardware_fault) sees a torn-free
+ * value, but it may still observe the flag before the compound ERROR transition
+ * (status + admission + generator inhibit) completes; those transitions and the
+ * recovery stay protected by motors_state_lock. */
+static atomic_bool s_hardware_fault = false;
 
 /* Publish ERROR and close admission. */
 static void enter_error_locked(void) {
@@ -30,23 +40,31 @@ void motors_enter_error_state(void) {
     portEXIT_CRITICAL(&motors_state_lock);
 }
 
-void motors_enter_hardware_fault(void) {
-    /* Latch the fault and publish ERROR together, so a concurrent reader never
-     * observes the fault flag without the ERROR status (or vice versa). */
+void motors_enter_hardware_fault(const char *reason) {
+    bool first;
+
+    /* Latch the flag and publish ERROR under one lock: a reader that holds
+     * motors_state_lock never observes the flag without the ERROR status (or vice
+     * versa).  An unlocked reader of the atomic flag (motors_has_hardware_fault)
+     * may see it before the compound transition completes. */
     portENTER_CRITICAL(&motors_state_lock);
-    s_hardware_fault = true;
+    first = !atomic_load_explicit(&s_hardware_fault, memory_order_relaxed);
+    atomic_store_explicit(&s_hardware_fault, true, memory_order_relaxed);
     enter_error_locked();
     gen_hw_enter_error();
     portEXIT_CRITICAL(&motors_state_lock);
+
+    /* Log outside the spinlock and only on the first latch, so a caller that
+     * re-asserts an already-latched fault (the coordinator loop polls
+     * gen_hw_fault) does not spam the console. */
+    if (first) {
+        ESP_LOGE(TAG, "hardware fault: %s", reason);
+    }
 }
 
 /* True while a hardware fault is latched. */
 bool motors_has_hardware_fault(void) {
-    bool fault;
-    portENTER_CRITICAL(&motors_state_lock);
-    fault = s_hardware_fault;
-    portEXIT_CRITICAL(&motors_state_lock);
-    return fault;
+    return atomic_load_explicit(&s_hardware_fault, memory_order_relaxed);
 }
 
 /*
@@ -58,7 +76,7 @@ bool motors_has_hardware_fault(void) {
  */
 void motors_recover_to_ready(void) {
     portENTER_CRITICAL(&motors_state_lock);
-    if (!s_hardware_fault) {
+    if (!atomic_load_explicit(&s_hardware_fault, memory_order_relaxed)) {
         gen_hw_clear_error();   /* release the inhibit first */
         motors_state.status = MOTORS_STATUS_READY;
         motors_state.tracking = TRACKING_NONE;
@@ -73,5 +91,5 @@ void motors_recover_to_ready(void) {
  * reuses one process across many tests and must start each from a clean latch.
  */
 void motors_reset_hardware_fault(void) {
-    s_hardware_fault = false;
+    atomic_store_explicit(&s_hardware_fault, false, memory_order_relaxed);
 }

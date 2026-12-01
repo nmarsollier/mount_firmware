@@ -90,6 +90,9 @@ def pytest_addoption(parser):
     parser.addoption(
         "--allow-limit-modification", action="store_true", default=False,
         help="run tests that modify operational limits (development mounts only)")
+    parser.addoption(
+        "--nvs-write", action="store_true", default=False,
+        help="run the NVS/FLASH-write validation test (cache-safe GPTimer ISR)")
 
 
 def pytest_configure(config):
@@ -99,23 +102,29 @@ def pytest_configure(config):
         "markers", "geometry(*geoms): run only on the listed declared geometry")
     config.addinivalue_line(
         "markers", "modify_limits: modifies operational limits (excluded by default)")
+    config.addinivalue_line(
+        "markers", "nvs_write: issues repeated NVS/FLASH writes (cache-safe ISR validation)")
 
 
 def pytest_collection_modifyitems(config, items):
-    """Skip limit-modifying tests unless --allow-limit-modification is given.
+    """Skip limit-modifying and NVS-write tests unless their opt-in flag is given.
 
-    The protocol cannot restore arbitrary operational limits (only ``set_*`` at the
-    current position or ``clear_limits`` to factory defaults), so these tests must
-    not run against a user's configured mount.  Development mounts that are
-    prepared to have their limits changed opt in explicitly.
+    The protocol cannot restore arbitrary operational limits (only ``set_*`` at
+    the current position or ``clear_limits`` to factory defaults), so those tests
+    must not run against a user's configured mount.  Development mounts that are
+    prepared to have their limits changed opt in explicitly.  The NVS-write test
+    issues repeated FLASH writes, so it is also opt-in.
     """
-    if config.getoption("--allow-limit-modification"):
-        return
-    skip = pytest.mark.skip(reason="modifies operational limits; run with "
-                                   "--allow-limit-modification on a dev mount")
+    skip_limits = not config.getoption("--allow-limit-modification")
+    skip_nvs = not config.getoption("--nvs-write")
     for item in items:
-        if item.get_closest_marker("modify_limits"):
-            item.add_marker(skip)
+        if skip_limits and item.get_closest_marker("modify_limits"):
+            item.add_marker(pytest.mark.skip(
+                reason="modifies operational limits; run with "
+                       "--allow-limit-modification on a dev mount"))
+        if skip_nvs and item.get_closest_marker("nvs_write"):
+            item.add_marker(pytest.mark.skip(
+                reason="issues repeated NVS/FLASH writes; run with --nvs-write"))
 
 
 def _incompatible_reason(node, caps):

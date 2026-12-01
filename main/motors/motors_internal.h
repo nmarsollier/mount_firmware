@@ -170,8 +170,8 @@ bool motors_is_valid_dec(float value);
 
 extern MotorsState motors_state;
 
-/* Latch a hardware fault and enter ERROR. */
-void motors_enter_hardware_fault(void);
+/* Latch a hardware fault and enter ERROR, logging the reason. */
+void motors_enter_hardware_fault(const char *reason);
 /* True while a hardware fault is latched. */
 bool motors_has_hardware_fault(void);
 /* Return to READY after a recoverable fault, when no hardware fault is latched. */

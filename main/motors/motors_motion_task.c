@@ -207,7 +207,7 @@ MotorResultCode motors_motion_slew(float ra_target_deg, float dec_target_deg,
 
     gen_hw_stop();
     if (!motors_wait_generator_rest()) {
-        motors_enter_hardware_fault();
+        motors_enter_hardware_fault("slew rest timeout");
         motors_control_unlock();
         return MOTOR_ERR_HARDWARE_ERROR;
     }
@@ -263,7 +263,7 @@ MotorResultCode motors_motion_slew(float ra_target_deg, float dec_target_deg,
     if (!load_finite_axis(AXIS_RA, ra_dist, quantum, ra_v)
         || !load_finite_axis(AXIS_DEC, dec_dist, quantum, dec_v)) {
         if (!motors_error_latched()) {
-            motors_enter_hardware_fault();
+            motors_enter_hardware_fault("slew trajectory load failed");
         }
         motors_control_unlock();
         return MOTOR_ERR_HARDWARE_ERROR;
@@ -294,7 +294,7 @@ MotorResultCode motors_motion_tracking(TrackingMode mode) {
 
     gen_hw_stop();
     if (!motors_wait_generator_rest()) {
-        motors_enter_hardware_fault();
+        motors_enter_hardware_fault("tracking rest timeout");
         motors_control_unlock();
         return MOTOR_ERR_HARDWARE_ERROR;
     }
@@ -306,7 +306,7 @@ MotorResultCode motors_motion_tracking(TrackingMode mode) {
 
     if (!tracking_publish(mode)) {
         if (!motors_error_latched()) {
-            motors_enter_hardware_fault();
+            motors_enter_hardware_fault("tracking publish failed");
         }
         motors_control_unlock();
         return MOTOR_ERR_HARDWARE_ERROR;
@@ -342,7 +342,7 @@ static MotorResultCode move_axis_apply(float ra_speed, float dec_speed, bool new
         }
         gen_hw_stop();
         if (!motors_wait_generator_rest()) {
-            motors_enter_hardware_fault();
+            motors_enter_hardware_fault("move axis rest timeout");
             return MOTOR_ERR_HARDWARE_ERROR;
         }
         if (!motors_microsteps_prepare(false)) {
@@ -355,7 +355,7 @@ static MotorResultCode move_axis_apply(float ra_speed, float dec_speed, bool new
     if (!gen_hw_load_velocity(AXIS_RA, motors_dps_to_steps_per_s(ra_speed), h, 1)
         || !gen_hw_load_velocity(AXIS_DEC, motors_dps_to_steps_per_s(dec_speed), h, 1)) {
         if (!motors_error_latched()) {
-            motors_enter_hardware_fault();
+            motors_enter_hardware_fault("move axis velocity load failed");
         }
         return MOTOR_ERR_HARDWARE_ERROR;
     }
@@ -526,6 +526,46 @@ static void coordinator_finalize(void) {
     gen_axis_snapshot_t ra, dec;
     gen_hw_axis_snapshot(AXIS_RA, &ra);
     gen_hw_axis_snapshot(AXIS_DEC, &dec);
+
+    /* A non-finite axis (MoveAxis or tracking) stopped at the limit: stop both
+     * axes and return the mount to READY, restoring any saved tracking. */
+    if ((!ra.finite && ra.finish == GEN_FINISH_LIMIT)
+        || (!dec.finite && dec.finish == GEN_FINISH_LIMIT)) {
+        gen_hw_stop();
+        if (!motors_wait_generator_rest()) {
+            /* The generator did not confirm rest after the limit stop: latch a
+             * fault rather than publishing READY over a still-moving axis. */
+            motors_enter_hardware_fault("limit stop: rest timeout");
+            motors_control_unlock();
+            return;
+        }
+
+        TrackingMode restore = TRACKING_NONE;
+        portENTER_CRITICAL(&motors_admission_lock);
+        if (motors_manual_move) {
+            motors_manual_invalidate_locked(&restore);
+        }
+        portEXIT_CRITICAL(&motors_admission_lock);
+
+        portENTER_CRITICAL(&motors_state_lock);
+        if (!motors_status_is_error(motors_state.status)) {
+            motors_state.status = MOTORS_STATUS_READY;
+            motors_state.tracking = TRACKING_NONE;
+        }
+        portEXIT_CRITICAL(&motors_state_lock);
+
+        if (restore != TRACKING_NONE) {
+            if (!motors_microsteps_prepare(false) || !tracking_publish(restore)) {
+                if (!motors_error_latched()) {
+                    motors_enter_hardware_fault("tracking restore failed");
+                }
+            }
+        }
+
+        motors_control_unlock();
+        return;
+    }
+
     if (ra.running || dec.running) {
         motors_control_unlock();
         return;   /* still in flight */
@@ -545,7 +585,7 @@ static void coordinator_finalize(void) {
          * never a silent success. */
         if (!motors_microsteps_prepare(false) || !tracking_publish(resume)) {
             if (!motors_error_latched()) {
-                motors_enter_hardware_fault();
+                motors_enter_hardware_fault("tracking restore failed");
             }
         }
     } else if (active) {
@@ -568,7 +608,8 @@ static void motors_motion_task_run(void *arg) {
 
     while (true) {
         if (gen_hw_fault()) {
-            motors_enter_hardware_fault();
+            gen_hw_log_fault();
+            motors_enter_hardware_fault("generator fault");
         }
 
         /* Finish operations and park expired guides; may block briefly against a

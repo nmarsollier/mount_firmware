@@ -1,6 +1,4 @@
 """STP — Stop and cancellation (ACTION stop)."""
-import time
-
 import pytest
 
 from conftest import (
@@ -28,18 +26,6 @@ def test_stop_stops_slew(proto):
     proto.action("stop")
     wait_not_moving(proto)
     assert proto.state()["state"] != "slewing"
-
-
-def test_stop_cancels_queued_goto(proto):
-    """A goto queued behind an active one is cancelled by STOP and never runs."""
-    setup_site_time(proto)
-    proto.action("goto", ra=6.0, dec=-60.0, speed=4)
-    wait_slewing(proto)
-    proto.action("goto", ra=7.0, dec=-50.0, speed=4)   # queued
-    proto.action("stop")
-    wait_not_moving(proto)
-    time.sleep(5.0)
-    assert proto.state()["state"] != "slewing", "cancelled goto re-appeared"
 
 
 def test_repeat_stop_when_quiet(proto):

@@ -33,14 +33,14 @@ flash:
 # Serial protocol suite (one profile, or auto-detect).
 test-cdc:
 	@echo "== Serial protocol (CDC-ACM) =="
-	@cd proto && NRM_SERIAL=$(SERIAL) NRM_TEST_PROFILE=$(NRM_TEST_PROFILE) python3 -m pytest -q
+	@cd proto && NRM_SERIAL=$(SERIAL) NRM_TEST_PROFILE=$(NRM_TEST_PROFILE) python3 -m pytest -v
 
 # Continuous MoveAxis group only (auto-detect profile, or override with
 # NRM_TEST_PROFILE).  Runs the same fixtures/helpers as test-cdc, scoped to
 # test_move_axis_continuous.py.
 test-cdc-move-axis:
 	@echo "== Serial protocol — MoveAxis continuo =="
-	@cd proto && NRM_SERIAL=$(SERIAL) NRM_TEST_PROFILE=$(NRM_TEST_PROFILE) python3 -m pytest -q test_move_axis_continuous.py
+	@cd proto && NRM_SERIAL=$(SERIAL) NRM_TEST_PROFILE=$(NRM_TEST_PROFILE) python3 -m pytest -v test_move_axis_continuous.py
 
 # Serial protocol suite for all profiles (common + per-profile tests).  Every
 # device must be selected explicitly and distinctly; each identity is validated

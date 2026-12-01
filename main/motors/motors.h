@@ -244,10 +244,14 @@ float motors_get_move_axis_speed(int speed_rate);
 const char *motors_status_to_string(MotorsStatus status);
 
 /* True if `status` is a fatal error state (motor fault). */
-bool motors_status_is_error(MotorsStatus status);
+static inline bool motors_status_is_error(MotorsStatus status) {
+    return status == MOTORS_STATUS_ERROR;
+}
 
 /* True if `status` is the parked state (movement requires unpark first). */
-bool motors_status_is_parked(MotorsStatus status);
+static inline bool motors_status_is_parked(MotorsStatus status) {
+    return status == MOTORS_STATUS_PARKED;
+}
 
 const char *motors_tracking_to_string(TrackingMode tracking);
 

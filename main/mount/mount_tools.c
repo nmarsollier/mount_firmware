@@ -39,7 +39,7 @@ MountResult motors_result_code_error_result(MotorResultCode rc) {
         case MOTOR_ERR_PARKED:
             return mount_result_error("Mount is parked");
         case MOTOR_ERR_BUSY:
-            return mount_result_error("Command queue full — try again");
+            return mount_result_error("Mount busy — try again");
         default:
             return mount_result_error("Motor error");
     }

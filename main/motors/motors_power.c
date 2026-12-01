@@ -70,7 +70,7 @@ void motors_update_power(bool power_ok) {
      * directly. */
     if (!motors_wait_generator_rest()) {
         ESP_LOGE(TAG, "TMC power restored but generator did not confirm rest");
-        motors_enter_hardware_fault();
+        motors_enter_hardware_fault("power restore: rest timeout");
         return;
     }
 
@@ -84,13 +84,13 @@ void motors_update_power(bool power_ok) {
          * publishes READY and reopens admission together, only when no fault is
          * latched. */
         if (!motors_control_lock()) {
-            motors_enter_hardware_fault();
+            motors_enter_hardware_fault("power restore: re-init failed");
             return;
         }
         motors_recover_to_ready();
         motors_control_unlock();
     } else {
         ESP_LOGE(TAG, "TMC power restored but re-init failed — hardware fault");
-        motors_enter_hardware_fault();
+        motors_enter_hardware_fault("power restore: recovery failed");
     }
 }

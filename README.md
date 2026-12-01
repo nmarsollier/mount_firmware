@@ -274,6 +274,17 @@ idf.py -B build/monturita -D MOUNT_PROFILE=monturita flash
 sleep 10 && make -C test test-cdc
 ```
 
+Para monitorear consola : 
+
+```sh
+idf.py -B build/monturita -D MOUNT_PROFILE=monturita flash monitor
+```
+En otro terminal
+```sh
+make -C test test-cdc
+```
+
+
 ### Host suite (no hardware)
 
 The host harness compiles the production C with RTOS/RMT mocked and runs the

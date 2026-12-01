@@ -19,10 +19,12 @@
 #include <math.h>
 #include <stddef.h>
 
+#include "esp_attr.h"
+
 /* ── Fixed-point conversions ─────────────────────────────────────────────── */
 
 /* Integer canonical steps to Q28.36, rejecting out-of-range input. */
-bool curve_q_from_int64(int64_t v, int64_t *out) {
+IRAM_ATTR bool curve_q_from_int64(int64_t v, int64_t *out) {
     if (out == NULL) {
         return false;
     }
@@ -59,7 +61,7 @@ double curve_q_to_double(int64_t q) {
 }
 
 /* Advance (p, d1) by `n` ticks of a constant-d2 segment; false on overflow. */
-bool curve_advance_n(int64_t *p, int64_t *d1, int64_t d2, int64_t n) {
+IRAM_ATTR bool curve_advance_n(int64_t *p, int64_t *d1, int64_t d2, int64_t n) {
     if (n <= 0) {
         return true;
     }
@@ -334,7 +336,7 @@ bool curve_trajectory_desired(const curve_trajectory_t *traj, int64_t t, int64_t
 /* ── PulseGuide ──────────────────────────────────────────────────────────── */
 
 /* Elapsed ticks of a guide, capped at its duration. */
-static int64_t guide_elapsed(int64_t now, int64_t start, int64_t duration) {
+static int64_t IRAM_ATTR guide_elapsed(int64_t now, int64_t start, int64_t duration) {
     int64_t elapsed = (now >= start) ? now - start : 0;
     if (elapsed > duration) {
         elapsed = duration;
@@ -375,7 +377,7 @@ bool curve_guide_consolidate(curve_guide_t *g, int64_t now) {
 }
 
 /* Total guide displacement (accrued + active) at `now`, without mutating. */
-bool curve_guide_displacement(const curve_guide_t *g, int64_t now, int64_t *out) {
+IRAM_ATTR bool curve_guide_displacement(const curve_guide_t *g, int64_t now, int64_t *out) {
     if (out == NULL) {
         return false;
     }

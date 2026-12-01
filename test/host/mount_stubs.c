@@ -82,7 +82,6 @@ float motors_get_slewing_speed(int speed_rate) {
         default: return 4.0f;
     }
 }
-bool motors_status_is_error(MotorsStatus s) { return s == MOTORS_STATUS_ERROR; }
 const char *motors_status_to_string(MotorsStatus s) { (void) s; return "ready"; }
 MountResult mount_result_error(const char *msg) { return (MountResult){false, msg}; }
 MountResult mount_result_ok(void) { return (MountResult){true, "OK"}; }

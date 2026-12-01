@@ -27,6 +27,17 @@ typedef enum {
     GEN_FINISH_LIMIT,        /* truncated by an operational limit */
 } gen_finish_t;
 
+/* Why gen_axis_step() reported a fault (GEN_FAULT_EMISSION_DELAY is latched by
+ * the hardware layer, the rest inside gen_axis_step()). */
+typedef enum {
+    GEN_FAULT_NONE = 0,        /* no fault */
+    GEN_FAULT_EMISSION_DELAY,  /* elapsed > recovery ceiling */
+    GEN_FAULT_PENDING_DEBT,    /* |desired - executed| > recovery ceiling */
+    GEN_FAULT_OVERFLOW,        /* arithmetic overflow */
+    GEN_FAULT_POSITION_RANGE,  /* executed position unrepresentable in Q */
+    GEN_FAULT_INTERNAL,        /* other internal error */
+} gen_fault_reason_t;
+
 /* Per-axis runtime state.  Owned by the generator; read by the hardware layer
  * and the snapshot API. */
 typedef struct {
@@ -62,6 +73,7 @@ typedef struct {
     int64_t pending_q;               /* Q: current |desired - executed|   */
     gen_finish_t finish;             /* how the last finite move finished */
     bool limited;                    /* the desired was clamped by a limit */
+    gen_fault_reason_t fault_reason; /* why the last step failed           */
 } gen_axis_t;
 
 /* Pulse emission callback (hardware layer).  Returns true if the pulse was

@@ -25,7 +25,7 @@ class StepGeneratorTests(unittest.TestCase):
         subprocess.run([
             "cc", "-shared", "-fPIC", "-std=c11", "-Wall", "-Wextra", "-Werror",
             "-fsanitize=undefined", "-fno-sanitize-recover=undefined",
-            "-I" + str(ROOT / "main"), "-I" + str(ROOT / "main/motors"),
+            "-I" + str(ROOT / "test/host/stubs"), "-I" + str(ROOT / "main"), "-I" + str(ROOT / "main/motors"),
             str(ROOT / "main/motors/motors_curve.c"),
             str(ROOT / "main/motors/motors_step_generator.c"),
             str(ROOT / "test/host/step_generator_driver.c"),
@@ -148,6 +148,28 @@ class StepGeneratorTests(unittest.TestCase):
         self.assertEqual(self.lib.gen_driver_load_velocity(8000.0, H, 1), 1)
         self.drive(4000)   # would be ~800 steps, but clamped to 2000
         self.assertLessEqual(self.lib.gen_driver_executed(), 2000)
+
+    def test_open_velocity_finishes_at_limit(self):
+        # E88: an open (non-finite) axis stops exactly at the limit, leaving no
+        # recoverable debt (executed == limit, pending == 0).
+        self.lib.gen_driver_set_limits(0, 2000)
+        self.assertEqual(self.lib.gen_driver_load_velocity(8000.0, H, 1), 1)
+        self.drive(20000)   # ~4000 steps requested, clamped at 2000
+        self.assertEqual(self.lib.gen_driver_running(), 0)       # stopped
+        self.assertEqual(self.lib.gen_driver_finish(), 2)        # GEN_FINISH_LIMIT
+        self.assertEqual(self.lib.gen_driver_executed(), 2000)   # exactly at the limit
+        self.assertEqual(self.lib.gen_driver_pending(), 0)       # no abandoned debt
+
+    def test_guide_pushing_to_limit_does_not_finish(self):
+        # E88: a PulseGuide actively pushing the axis to a limit must not latch a
+        # permanent stop; the axis keeps running (clamped) while the guide lasts.
+        self.lib.gen_driver_set_limits(0, 100)
+        self.assertEqual(self.lib.gen_driver_load_velocity(0.0, H, 1), 1)
+        self.assertEqual(self.lib.gen_driver_guide(self.q(1.0), 200), 1)
+        self.drive(150)   # guide drives the axis to 100 (clamped) while still active
+        self.assertEqual(self.lib.gen_driver_executed(), 100)
+        self.assertEqual(self.lib.gen_driver_running(), 1)       # NOT finished
+        self.assertEqual(self.lib.gen_driver_finish(), 0)        # GEN_FINISH_NONE
 
     def test_stop_cancels(self):
         self.assertEqual(self.load(1000), 1)

@@ -27,7 +27,21 @@ typedef struct {
     bool pulse_high;
     int64_t pending_q;     /* Q: |desired - executed|        */
     bool guide_active;     /* the PulseGuide correction is still producing displacement */
+    gen_finish_t finish;   /* how the last finite motion finished (NONE while running) */
 } gen_axis_snapshot_t;
+
+/* Minimal diagnostic of the first latched generator fault, captured in the ISR
+ * before gen_axis_stop() resets the axis state.  Only valid while gen_hw_fault()
+ * is true. */
+typedef struct {
+    gen_fault_reason_t reason;  /* why the fault was latched           */
+    int axis;                   /* failing axis, or -1 for a global fault */
+    int64_t elapsed;            /* emission-opportunity ticks this call */
+    int64_t executed;           /* canonical steps at the fault          */
+    int64_t pending_q;          /* Q: |desired - executed| at the fault */
+    bool finite;                /* true = trajectory, false = velocity  */
+    uint32_t quantum;           /* canonical steps per pulse             */
+} gen_fault_capture_t;
 
 /* Initialize the generator hardware (one GPTimer + STEP/DIR GPIO) and start it.
  * The firmware starts with no motion and no emission. */
@@ -45,6 +59,10 @@ void gen_hw_set_executed(int axis, int64_t steps);
 
 /* True while a generator fault is latched (inhibits emission on both axes). */
 bool gen_hw_fault(void);
+
+/* Emit the first latched generator fault's diagnostic exactly once.  Call from
+ * the coordinator, outside any critical section. */
+void gen_hw_log_fault(void);
 
 /* Latch the motors ERROR state in the generator: stops both axes and inhibits
  * every subsequent load, so an operation admitted before the error cannot

@@ -44,29 +44,21 @@ def test_goto_speed_duration(proto, caps, speed_rate):
 
 @pytest.mark.parametrize("delta", [1.0, 3.0, 5.0])
 def test_small_goto_time(proto, caps, delta):
-    """A small DEC goto of `delta` degrees takes the model time."""
+    """A small DEC goto of `delta` degrees matches the ramp model."""
     setup_site_time(proto)
     lst = proto.state()["lst"]
     ra = (lst - 4.0) % 24.0   # unambiguous side away from the meridian
     proto.action("goto", ra=ra, dec=-60.0, speed=4)
     wait_not_moving(proto)
 
-    start = axis_position(proto)
-    t0 = time.monotonic()
-    proto.action("goto", ra=ra, dec=-60.0 - delta, speed=4)
-    wait_not_moving(proto)
-    elapsed = time.monotonic() - t0
-    end = axis_position(proto)
-
-    dec_dist = abs(end["dec_deg"] - start["dec_deg"])
+    speed_dps = caps["slew_speeds_dps"][3]   # speed=4
+    elapsed, ra_dist, dec_dist = _measure(
+        proto, lambda: proto.action("goto", ra=ra, dec=-60.0 - delta, speed=4))
     assert abs(dec_dist - delta) < 1.0, \
         f"small goto moved DEC {dec_dist:.2f}° (expected ~{delta}°)"
 
-    min_speed = caps["slew"]["min_speed_dps"]
-    const_time = dec_dist / min_speed
-    if delta < 2.0:
-        assert abs(elapsed - const_time) <= 0.75, \
-            f"<2° goto should be constant {min_speed}°/s (~{const_time:.2f}s), got {elapsed:.2f}s"
-    else:
-        assert elapsed < const_time, \
-            f">2° goto should ramp (faster than {const_time:.2f}s), got {elapsed:.2f}s"
+    expected = goto_time(ra_dist, dec_dist, speed_dps, caps["slew"])
+    assert elapsed >= expected * 0.6, \
+        f"goto too fast: {elapsed:.2f}s < {expected * 0.6:.2f}s"
+    assert elapsed <= expected * 1.4 + 3.0, \
+        f"goto too slow: {elapsed:.2f}s > {expected * 1.4 + 3.0:.2f}s"

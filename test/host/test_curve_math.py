@@ -32,7 +32,7 @@ class CurveMathTests(unittest.TestCase):
         subprocess.run([
             "cc", "-shared", "-fPIC", "-std=c11", "-Wall", "-Wextra", "-Werror",
             "-fsanitize=undefined", "-fno-sanitize-recover=undefined",
-            "-I" + str(ROOT / "main"), "-I" + str(ROOT / "main/motors"),
+            "-I" + str(ROOT / "test/host/stubs"), "-I" + str(ROOT / "main"), "-I" + str(ROOT / "main/motors"),
             str(ROOT / "main/motors/motors_curve.c"),
             str(ROOT / "test/host/curve_driver.c"),
             "-lm", "-o", str(lib),

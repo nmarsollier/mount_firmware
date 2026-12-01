@@ -49,14 +49,14 @@ esp_err_t motors_init(void) {
     err = gen_hw_init();
     if (err != ESP_OK) {
         ESP_LOGE("MOTORS_INIT", "gen_hw_init: %s", esp_err_to_name(err));
-        motors_enter_hardware_fault();
+        motors_enter_hardware_fault("generator init failed");
         return err;
     }
 
     err = motors_motion_task_init();
     if (err != ESP_OK) {
         ESP_LOGE("MOTORS_INIT", "motors_motion_task_init failed: %s", esp_err_to_name(err));
-        motors_enter_hardware_fault();
+        motors_enter_hardware_fault("motion task init failed");
         return err;
     }
 

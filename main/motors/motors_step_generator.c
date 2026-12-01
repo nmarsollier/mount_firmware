@@ -14,10 +14,12 @@
 #include <math.h>
 #include <stddef.h>
 
+#include "esp_attr.h"
+
 /* Reset the relative motion state only.  The ELECTRICAL state (pulse_high, dir)
  * is deliberately preserved so a stop can finish an in-progress pulse; the
  * guide, time, origin, executed position and limits are persistent. */
-static void motion_reset(gen_axis_t *ax) {
+static void IRAM_ATTR motion_reset(gen_axis_t *ax) {
     ax->running = false;
     ax->finite = false;
     ax->seg = 0;
@@ -29,6 +31,7 @@ static void motion_reset(gen_axis_t *ax) {
     ax->pending_q = 0;
     ax->finish = GEN_FINISH_NONE;
     ax->limited = false;
+    ax->fault_reason = GEN_FAULT_NONE;
 }
 
 /* Fresh per-axis reset for startup. */
@@ -141,7 +144,7 @@ void gen_axis_set_limits(gen_axis_t *ax, int64_t min_steps, int64_t max_steps) {
 }
 
 /* Advance the finite-difference state by `ticks` ticks. */
-static bool gen_advance(gen_axis_t *ax, int64_t ticks) {
+static bool IRAM_ATTR gen_advance(gen_axis_t *ax, int64_t ticks) {
     if (!ax->finite) {
         return curve_advance_n(&ax->p, &ax->d1, 0, ticks);   /* d2 == 0 */
     }
@@ -174,7 +177,7 @@ static bool gen_advance(gen_axis_t *ax, int64_t ticks) {
 }
 
 /* Relative desired position (destination boundary for finite, raw for open). */
-static int64_t gen_relative_desired(const gen_axis_t *ax) {
+static int64_t IRAM_ATTR gen_relative_desired(const gen_axis_t *ax) {
     if (!ax->finite) {
         return ax->p;
     }
@@ -188,7 +191,7 @@ static int64_t gen_relative_desired(const gen_axis_t *ax) {
 }
 
 /* Signed magnitude, overflow-safe: returns false for INT64_MIN. */
-static bool q_magnitude(int64_t x, int64_t *out) {
+static bool IRAM_ATTR q_magnitude(int64_t x, int64_t *out) {
     if (x == INT64_MIN) {
         return false;   /* |x| is not representable */
     }
@@ -196,9 +199,16 @@ static bool q_magnitude(int64_t x, int64_t *out) {
     return true;
 }
 
+/* Record the fault reason and return false, so the hardware layer can capture
+ * why the step failed before it stops the axis. */
+static bool IRAM_ATTR gen_axis_fault(gen_axis_t *ax, gen_fault_reason_t reason) {
+    ax->fault_reason = reason;
+    return false;
+}
+
 /* Advance one axis by `elapsed` ticks and emit a pulse when one is owed and
  * electrically safe; finish the trajectory at its destination or a limit. */
-bool gen_axis_step(gen_axis_t *ax, int axis, int64_t elapsed, int64_t max_pending_q,
+IRAM_ATTR bool gen_axis_step(gen_axis_t *ax, int axis, int64_t elapsed, int64_t max_pending_q,
                    gen_emit_fn emit, void *ctx) {
     if (!ax->running || elapsed <= 0) {
         ax->pending_q = 0;
@@ -206,24 +216,25 @@ bool gen_axis_step(gen_axis_t *ax, int axis, int64_t elapsed, int64_t max_pendin
     }
 
     if (__builtin_add_overflow(ax->now, elapsed, &ax->now)) {
-        return false;
+        return gen_axis_fault(ax, GEN_FAULT_OVERFLOW);
     }
 
     if (!gen_advance(ax, elapsed)) {
-        return false;
+        return gen_axis_fault(ax, GEN_FAULT_OVERFLOW);
     }
 
     int64_t desired;
     if (__builtin_add_overflow(ax->origin_q, gen_relative_desired(ax), &desired)) {
-        return false;
+        return gen_axis_fault(ax, GEN_FAULT_OVERFLOW);
     }
     int64_t guide_disp;
     if (!curve_guide_displacement(&ax->guide, ax->now, &guide_disp)) {
-        return false;
+        return gen_axis_fault(ax, GEN_FAULT_OVERFLOW);
     }
     if (__builtin_add_overflow(desired, guide_disp, &desired)) {
-        return false;
+        return gen_axis_fault(ax, GEN_FAULT_OVERFLOW);
     }
+    ax->limited = false;   /* refreshed each tick; a transient overshoot must not latch */
     if (ax->has_limits) {
         if (desired > ax->limit_max_q) {
             desired = ax->limit_max_q;
@@ -237,21 +248,21 @@ bool gen_axis_step(gen_axis_t *ax, int axis, int64_t elapsed, int64_t max_pendin
 
     int64_t executed_q;
     if (!curve_q_from_int64(ax->executed, &executed_q)) {
-        return false;   /* executed position out of the Q28.36 range */
+        return gen_axis_fault(ax, GEN_FAULT_POSITION_RANGE);
     }
     int64_t err;
     if (__builtin_sub_overflow(desired, executed_q, &err)) {
-        return false;
+        return gen_axis_fault(ax, GEN_FAULT_OVERFLOW);
     }
     int64_t mag;
     if (!q_magnitude(err, &mag)) {
-        return false;
+        return gen_axis_fault(ax, GEN_FAULT_INTERNAL);
     }
     ax->pending_q = mag;
 
     /* Refuse to emit when the pending debt exceeds the recovery ceiling. */
     if (mag > max_pending_q) {
-        return false;
+        return gen_axis_fault(ax, GEN_FAULT_PENDING_DEBT);
     }
 
     const int sign = (err > 0) ? 1 : (err < 0) ? -1 : 0;
@@ -265,11 +276,11 @@ bool gen_axis_step(gen_axis_t *ax, int axis, int64_t elapsed, int64_t max_pendin
             const int64_t delta = (int64_t) sign * (int64_t) ax->quantum;
             int64_t new_executed;
             if (__builtin_add_overflow(ax->executed, delta, &new_executed)) {
-                return false;
+                return gen_axis_fault(ax, GEN_FAULT_OVERFLOW);
             }
             int64_t q_tmp;
             if (!curve_q_from_int64(new_executed, &q_tmp)) {
-                return false;
+                return gen_axis_fault(ax, GEN_FAULT_POSITION_RANGE);
             }
             if (emit(axis, sign, ctx)) {
                 ax->executed = new_executed;
@@ -285,15 +296,15 @@ bool gen_axis_step(gen_axis_t *ax, int axis, int64_t elapsed, int64_t max_pendin
     if (ax->finite && ax->seg >= ax->traj.count && !ax->pulse_high) {
         int64_t executed_q_after;
         if (!curve_q_from_int64(ax->executed, &executed_q_after)) {
-            return false;
+            return gen_axis_fault(ax, GEN_FAULT_POSITION_RANGE);
         }
         int64_t err_after;
         if (__builtin_sub_overflow(desired, executed_q_after, &err_after)) {
-            return false;
+            return gen_axis_fault(ax, GEN_FAULT_OVERFLOW);
         }
         int64_t mag_after;
         if (!q_magnitude(err_after, &mag_after)) {
-            return false;
+            return gen_axis_fault(ax, GEN_FAULT_INTERNAL);
         }
         if (mag_after < quantum_q) {
             ax->running = false;
@@ -305,12 +316,25 @@ bool gen_axis_step(gen_axis_t *ax, int axis, int64_t elapsed, int64_t max_pendin
             } else {
                 int64_t dest_abs_q;
                 if (__builtin_add_overflow(ax->origin_q, ax->dest_q, &dest_abs_q)) {
-                    return false;
+                    return gen_axis_fault(ax, GEN_FAULT_OVERFLOW);
                 }
                 ax->finish = (executed_q_after == dest_abs_q)
                                  ? GEN_FINISH_DESTINATION : GEN_FINISH_LIMIT;
             }
         }
+    }
+
+    /* A non-finite (open-velocity) axis finishes only when it is clamped by a
+     * limit this tick, has fully reached the clamped position (no recoverable
+     * debt), no pulse is in flight and no temporary guide is still pushing it.
+     * Otherwise it holds the clamped position and resumes once the guide expires
+     * or the velocity reverses. */
+    bool guide_active = (ax->guide.d1 != 0)
+                        && ((ax->now - ax->guide.start) < ax->guide.duration);
+    if (!ax->finite && ax->limited && !ax->pulse_high
+        && mag < quantum_q && !guide_active) {
+        ax->running = false;
+        ax->finish = GEN_FINISH_LIMIT;
     }
     return true;
 }
@@ -319,7 +343,7 @@ bool gen_axis_step(gen_axis_t *ax, int axis, int64_t elapsed, int64_t max_pendin
  * corrections and the pending displacement, and adopt the executed position as
  * the new reference.  pulse_high and dir are preserved for safe electrical
  * completion. */
-void gen_axis_stop(gen_axis_t *ax) {
+IRAM_ATTR void gen_axis_stop(gen_axis_t *ax) {
     motion_reset(ax);
     ax->guide = (curve_guide_t){0};
     int64_t q;

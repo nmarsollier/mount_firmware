@@ -28,16 +28,6 @@ const char *motors_status_to_string(MotorsStatus status) {
     }
 }
 
-/* True when the status is the fatal ERROR state. */
-bool motors_status_is_error(MotorsStatus status) {
-    return status == MOTORS_STATUS_ERROR;
-}
-
-/* True when the status is PARKED (movement requires unpark first). */
-bool motors_status_is_parked(MotorsStatus status) {
-    return status == MOTORS_STATUS_PARKED;
-}
-
 /*
  * Tracking string helpers live here so the protocol and UI layers use the same
  * canonical values as the motors module.
@@ -82,12 +72,23 @@ TrackingMode motors_tracking_from_string(const char *value) {
     return TRACKING_NONE;
 }
 
-/* True when `value` is within the RA operational limits. */
+/* True when `value` is within the RA operational limits.  Reads the min/max
+ * pair coherently, matching the locked writer in motors_limits.c. */
 bool motors_is_valid_ra(float value) {
-    return value >= motors_state.limits.ra_min && value <= motors_state.limits.ra_max;
+    float ra_min, ra_max;
+    portENTER_CRITICAL(&motors_state_lock);
+    ra_min = motors_state.limits.ra_min;
+    ra_max = motors_state.limits.ra_max;
+    portEXIT_CRITICAL(&motors_state_lock);
+    return value >= ra_min && value <= ra_max;
 }
 
 /* True when `value` is within the DEC operational limits. */
 bool motors_is_valid_dec(float value) {
-    return value >= motors_state.limits.dec_min && value <= motors_state.limits.dec_max;
+    float dec_min, dec_max;
+    portENTER_CRITICAL(&motors_state_lock);
+    dec_min = motors_state.limits.dec_min;
+    dec_max = motors_state.limits.dec_max;
+    portEXIT_CRITICAL(&motors_state_lock);
+    return value >= dec_min && value <= dec_max;
 }

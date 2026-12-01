@@ -49,7 +49,7 @@ static bool apply_microsteps(uint16_t target) {
 
     if (tmc2209_set_microsteps(target) != ESP_OK) {
         ESP_LOGE(TAG, "microstep switch to %u failed — hardware fault", (unsigned) target);
-        motors_enter_hardware_fault();
+        motors_enter_hardware_fault("microstep switch failed");
         return false;
     }
 
@@ -69,7 +69,7 @@ static bool apply_chop_mode(TmcChopMode mode) {
     if (tmc2209_set_chop_mode(mode) != ESP_OK) {
         ESP_LOGE(TAG, "chop mode switch to %s failed — hardware fault",
                  mode == TMC_CHOP_SPREAD ? "SpreadCycle" : "StealthChop");
-        motors_enter_hardware_fault();
+        motors_enter_hardware_fault("chop mode switch failed");
         return false;
     }
 
@@ -83,7 +83,7 @@ bool motors_microsteps_prepare(bool coarse) {
      * cannot emit steps: refuse motion rather than assume steps-per-pulse. */
     if (tmc2209_get_microsteps() == 0) {
         ESP_LOGE(TAG, "TMC resolution unverified — refusing motion");
-        motors_enter_hardware_fault();
+        motors_enter_hardware_fault("TMC resolution unverified");
         return false;
     }
 

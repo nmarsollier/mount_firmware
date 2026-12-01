@@ -336,7 +336,7 @@ void host_update_power(int power_ok) { motors_update_power(power_ok ? true : fal
 /* Latch a hardware fault through the real production entry point, so a test can
  * exercise a fault concurrent with the power recovery. */
 int host_enter_hardware_fault(void) {
-    motors_enter_hardware_fault();
+    motors_enter_hardware_fault("test-injected fault");
     return 1;
 }
 int64_t host_ra_steps(void) { return motors_current_state().ra_steps; }

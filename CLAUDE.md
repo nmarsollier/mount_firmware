@@ -204,6 +204,7 @@ Cualquier violacion de estas reglas se trata como defecto critico de seguridad.
 - No documentar supuestos sobre una montura especifica cuando el comportamiento depende de su perfil o de sus capacidades.
 - Un cambio de configuracion no debe requerir actualizar comentarios ni documentacion no relacionados.
 - Los valores numericos pueden aparecer cuando representen propiedades matematicas intrinsecas, especificaciones externas o ejemplos con sentido, no configuracion interna duplicada.
+- Todos los informes de auditoría, implementación y validación deben guardarse en archivos descriptivos dentro de docs/. Conservarlos mientras la etapa esté abierta. Al cerrar la etapa, consolidar las decisiones relevantes en la documentación definitiva y eliminar los informes temporales cuando se solicite.
 
 ### Revision obligatoria antes de completar una tarea
 

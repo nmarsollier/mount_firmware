@@ -68,10 +68,13 @@ bool motors_admission_open(void) {
 }
 
 /* Admit a new motion: the gate must be open and, when `exclusive`, no discrete
- * operation may be active; optionally mark a discrete operation active. */
+ * operation may be active; optionally mark a discrete operation active.  A
+ * discrete operation (GOTO/HOME) also requires no active MoveAxis session, so a
+ * GOTO cannot be admitted while a manual move is running. */
 bool motors_motion_admit(bool exclusive, bool mark_active) {
     portENTER_CRITICAL(&motors_admission_lock);
-    bool ok = !s_stopping && (!exclusive || !motors_active_op);
+    bool busy = motors_active_op || (mark_active && motors_manual_move);
+    bool ok = !s_stopping && (!exclusive || !busy);
     if (ok && mark_active) {
         motors_active_op = true;
     }

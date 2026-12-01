@@ -15,9 +15,12 @@
 
 #include "driver/gpio.h"
 #include "driver/gptimer.h"
+#include "esp_log.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/portmacro.h"
+
+static const char *TAG = "MOTORS_GEN";
 
 #define GEN_TIMER_HZ            80000u   /* 12.5 us per ISR                   */
 #define GEN_EMIT_US             25u      /* 25 us per emission opportunity    */
@@ -58,6 +61,39 @@ static TaskHandle_t s_notify_task;
 static bool s_finish_notified[2];   /* per-axis: finish already reported */
 static bool s_fault_notified;       /* fault already reported */
 
+/* First latched fault's diagnostic, captured in the ISR before gen_axis_stop()
+ * resets the axis state.  Never overwritten by later faults. */
+static gen_fault_capture_t s_fault_capture;
+static bool s_fault_captured;
+static bool s_fault_logged;
+
+/* STEP/DIR GPIO + polarity the ISR needs, copied from mount_profile at init so
+ * the ISR never reads FLASH (.rodata) — a FLASH write/erase would stall it. */
+static struct {
+    int step_gpio[2];
+    int dir_gpio[2];
+    bool dir_positive_level[2];
+} s_pins;
+
+/* Capture the first fault's diagnostic data.  Must be called BEFORE
+ * gen_axis_stop(), which resets the axis state.  `axis` is -1 for a global
+ * fault (emission delay). */
+static void IRAM_ATTR capture_fault(gen_fault_reason_t reason, int axis, int64_t elapsed) {
+    if (s_fault_captured) {
+        return;   /* keep the first fault */
+    }
+    s_fault_captured = true;
+    s_fault_capture.reason = reason;
+    s_fault_capture.axis = axis;
+    s_fault_capture.elapsed = elapsed;
+    if (axis >= 0) {
+        s_fault_capture.executed = s_axis[axis].executed;
+        s_fault_capture.pending_q = s_axis[axis].pending_q;
+        s_fault_capture.finite = s_axis[axis].finite;
+        s_fault_capture.quantum = s_axis[axis].quantum;
+    }
+}
+
 /* Raise STEP only if the driver minimums AND the safe emission interval allow
  * it.  Returns false (not emitted) so the generator does not account the
  * pulse. */
@@ -77,16 +113,16 @@ static bool IRAM_ATTR gen_emit_pulse(int axis, int dir, void *ctx) {
     if (now - s_last_dir_change_us[axis] < GEN_DIR_SETUP_US) {
         return false;
     }
-    gpio_set_level((gpio_num_t) mount_profile.hardware.axes[axis].step_gpio, 1);
+    gpio_set_level((gpio_num_t) s_pins.step_gpio[axis], 1);
     s_last_rising_us[axis] = now;
     return true;
 }
 
 /* Set the DIR level that yields `dir` (positive rotation -> dir_positive_level). */
-static void set_dir_gpio(int axis, int dir) {
+static void IRAM_ATTR set_dir_gpio(int axis, int dir) {
     const bool positive = (dir > 0);
-    const bool high = (positive == mount_profile.axes[axis].dir_positive_level);
-    gpio_set_level((gpio_num_t) mount_profile.hardware.axes[axis].dir_gpio, high ? 1 : 0);
+    const bool high = (positive == s_pins.dir_positive_level[axis]);
+    gpio_set_level((gpio_num_t) s_pins.dir_gpio[axis], high ? 1 : 0);
 }
 
 /* Timer ISR: alternate the emission and cleanup phases, advance both axes and
@@ -124,6 +160,7 @@ static bool IRAM_ATTR gen_timer_isr(gptimer_handle_t timer,
         } else if (elapsed > GEN_MAX_RECOVERY_TICKS) {
             /* excessive delay: bounded global fault. */
             s_fault = true;
+            capture_fault(GEN_FAULT_EMISSION_DELAY, -1, elapsed);
             gen_axis_stop(&s_axis[0]);
             gen_axis_stop(&s_axis[1]);
         } else {
@@ -133,6 +170,7 @@ static bool IRAM_ATTR gen_timer_isr(gptimer_handle_t timer,
                 if (!gen_axis_step(&s_axis[axis], axis, elapsed, GEN_MAX_PENDING_Q,
                                    gen_emit_pulse, NULL)) {
                     axis_fault = true;
+                    capture_fault(s_axis[axis].fault_reason, axis, elapsed);
                     break;
                 }
                 if (s_dir_dirty[axis]) {
@@ -202,6 +240,13 @@ esp_err_t gen_hw_init(void) {
     for (int axis = 0; axis < 2; axis++) {
         step_mask |= 1ULL << mount_profile.hardware.axes[axis].step_gpio;
         dir_mask |= 1ULL << mount_profile.hardware.axes[axis].dir_gpio;
+    }
+    /* Copy the ISR-used GPIO fields to DRAM now (before the timer starts) so the
+     * ISR never reads mount_profile (.rodata / FLASH). */
+    for (int axis = 0; axis < 2; axis++) {
+        s_pins.step_gpio[axis] = mount_profile.hardware.axes[axis].step_gpio;
+        s_pins.dir_gpio[axis] = mount_profile.hardware.axes[axis].dir_gpio;
+        s_pins.dir_positive_level[axis] = mount_profile.axes[axis].dir_positive_level;
     }
     gpio_config_t io = {
         .pin_bit_mask = step_mask | dir_mask,
@@ -288,6 +333,56 @@ bool gen_hw_fault(void) {
     fault = s_fault;
     portEXIT_CRITICAL(&s_lock);
     return fault;
+}
+
+/* Emit the first latched generator fault's diagnostic exactly once.  The capture
+ * is copied under s_lock (the same lock the ISR uses) so the read is coherent;
+ * the log itself runs outside the critical section. */
+void gen_hw_log_fault(void) {
+    gen_fault_capture_t cap;
+    bool log_it = false;
+
+    portENTER_CRITICAL(&s_lock);
+    if (!s_fault_logged && s_fault) {
+        s_fault_logged = true;
+        cap = s_fault_capture;
+        log_it = true;
+    }
+    portEXIT_CRITICAL(&s_lock);
+
+    if (!log_it) {
+        return;
+    }
+
+    switch (cap.reason) {
+        case GEN_FAULT_EMISSION_DELAY:
+            ESP_LOGE(TAG, "generator fault: emission delay (%lld ticks)",
+                     (long long) cap.elapsed);
+            break;
+        case GEN_FAULT_PENDING_DEBT:
+            ESP_LOGE(TAG, "generator fault: axis %d pending debt %lld steps "
+                     "(executed %lld, %s, quantum %u)",
+                     cap.axis, (long long) (cap.pending_q / CURVE_Q_ONE),
+                     (long long) cap.executed,
+                     cap.finite ? "finite" : "continuous", cap.quantum);
+            break;
+        case GEN_FAULT_OVERFLOW:
+            ESP_LOGE(TAG, "generator fault: axis %d arithmetic overflow "
+                     "(elapsed %lld, executed %lld)",
+                     cap.axis, (long long) cap.elapsed, (long long) cap.executed);
+            break;
+        case GEN_FAULT_POSITION_RANGE:
+            ESP_LOGE(TAG, "generator fault: axis %d executed position unrepresentable (%lld)",
+                     cap.axis, (long long) cap.executed);
+            break;
+        case GEN_FAULT_INTERNAL:
+            ESP_LOGE(TAG, "generator fault: axis %d internal error (elapsed %lld)",
+                     cap.axis, (long long) cap.elapsed);
+            break;
+        default:
+            ESP_LOGE(TAG, "generator fault: unknown reason");
+            break;
+    }
 }
 
 /* Latch the motors ERROR in the generator: stop both axes and inhibit every
@@ -395,6 +490,7 @@ static void fill_snapshot(const gen_axis_t *ax, gen_axis_snapshot_t *out) {
     out->pending_q = ax->pending_q;
     out->guide_active = (ax->guide.d1 != 0)
                         && ((ax->now - ax->guide.start) < ax->guide.duration);
+    out->finish = ax->finish;
 }
 
 /* Snapshot one axis; false on a bad axis or NULL output. */

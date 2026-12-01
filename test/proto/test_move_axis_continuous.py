@@ -46,6 +46,7 @@ from conftest import (
     wait_tracking,
     wait_until,
 )
+from client import DeviceError
 
 # ── modelo de tolerancia (segundos de movimiento equivalente + pasos enteros) ──
 
@@ -510,21 +511,28 @@ def test_stop_during_motion_keeps_position_exact(proto, caps):
         "un STOP global drena los lotes y mantiene la posición exacta"
 
 
-def test_goto_accepted_during_move_axis(proto, caps):
-    """Un GOTO emitido durante un MoveAxis es aceptado y se completa al cerrar la
-    sesión manual (no se pierde)."""
+def test_goto_rejected_during_move_axis(proto, caps):
+    """Un GOTO durante un MoveAxis se rechaza (BUSY) y no se difiere."""
     setup_site_time(proto)
     proto.action("goto", ra=6.0, dec=-55.0, speed=4)
     wait_not_moving(proto)
 
     proto.control(manual_ra_dps=0.5 * _max_dps(caps))
     wait_slewing(proto)
-    proto.action("goto", ra=6.0, dec=-60.0, speed=4)   # encolado tras el manual
-    proto.control(manual_ra_dps=0.0)
-    wait_not_moving(proto, timeout=40)
+    dec_before = axis_position(proto)["dec_deg"]
 
-    st = proto.state()
-    assert abs(st["dec"] + 60.0) < 1.0, f"el GOTO no llegó: dec={st['dec']}"
+    with pytest.raises(DeviceError) as exc:
+        proto.action("goto", ra=6.0, dec=-60.0, speed=4)
+    assert exc.value.message == "Mount busy — try again"
+
+    # La sesión manual sigue activa y el GOTO rechazado no se difiere.
+    assert proto.state()["state"] == "slewing"
+
+    proto.control(manual_ra_dps=0.0)
+    wait_not_moving(proto)
+    dec_after = axis_position(proto)["dec_deg"]
+    assert abs(dec_after - dec_before) < 1.0, \
+        f"el GOTO rechazado no debía mover DEC: {dec_before:.2f} -> {dec_after:.2f}"
 
 
 def test_track_accepted_during_move_axis(proto, caps):

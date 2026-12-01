@@ -1,7 +1,14 @@
 """GOT — Pointing at real objects (ACTION goto)."""
 import pytest
 
-from conftest import assert_goto_duration, setup_site_time, wait_not_moving, wait_slewing
+from client import DeviceError
+from conftest import (
+    assert_angular_close,
+    assert_goto_duration,
+    setup_site_time,
+    wait_not_moving,
+    wait_slewing,
+)
 
 
 @pytest.fixture(autouse=True)
@@ -28,10 +35,19 @@ def test_goto_to_current_position(proto):
 
 
 def test_goto_during_goto(proto):
-    """A new GOTO during another GOTO leaves a coherent state."""
+    """A new GOTO during another GOTO is rejected (BUSY); the first completes and
+    the rejected one is never deferred."""
     setup_site_time(proto)
     proto.action("goto", ra=6.0, dec=-60.0, speed=4)
     wait_slewing(proto)
-    proto.action("goto", ra=8.0, dec=-45.0, speed=4)
+
+    with pytest.raises(DeviceError) as exc:
+        proto.action("goto", ra=8.0, dec=-45.0, speed=4)
+    assert exc.value.message == "Mount busy — try again"
+
+    # The first goto is still in flight, then lands on its own target.
+    assert proto.state()["state"] == "slewing"
     wait_not_moving(proto)
-    assert proto.state()["state"] != "slewing"
+    st = proto.state()
+    assert st["state"] != "slewing"
+    assert_angular_close(st["ra"], st["dec"], 6.0, -60.0, 0.1, "first goto arrival")
