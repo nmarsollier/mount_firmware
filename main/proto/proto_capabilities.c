@@ -10,6 +10,7 @@
  */
 #include "proto_internal.h"
 
+#include "axis_units.h"
 #include "mount_profile.h"
 
 /* Firmware version reported in the CAPABILITIES handshake.  Kept separate from
@@ -31,14 +32,13 @@ void proto_handle_capabilities(const char *req, uint32_t id, char *out, size_t c
         "\"capabilities\":{\"axes\":[\"ra\",\"dec\"],"
         "\"geometry\":\"%s\","
         "\"gear_ratio\":%.4f,\"full_step_deg\":%.4f,"
-        "\"canonical_microsteps\":%u,\"slew_microsteps\":%u,"
+        "\"canonical_microsteps\":%u,"
         "\"slew_speeds_dps\":[",
         (unsigned long) id, (unsigned long) proto_boot_id(),
         mount_profile.id, mount_profile.name, MOUNT_FIRMWARE_VERSION,
         (mount_profile.geometry == GEOMETRY_GERMAN) ? "german" : "fork",
         mount_profile.gear_ratio, mount_profile.full_step_deg,
-        (unsigned) mount_profile.canonical_microsteps,
-        (unsigned) mount_profile.slew_microsteps);
+        (unsigned) AXIS_CANONICAL_MICROSTEPS);
 
     for (int rate = 1; rate <= 4; rate++) {
         proto_buf_append(out, cap, &len, "%s%.3f",

@@ -20,8 +20,6 @@ class ProfileSnapshot(C.Structure):
         ("ra_reference_offset_deg", C.c_float),
         ("full_step_deg", C.c_float),
         ("gear_ratio", C.c_float),
-        ("canonical_microsteps", C.c_int),
-        ("slew_microsteps", C.c_int),
         ("max_slew_dps", C.c_float),
         ("max_manual_dps", C.c_float),
         ("slew_accel_dps2", C.c_float),
@@ -51,8 +49,6 @@ class ProfileSnapshot(C.Structure):
         ("buzzer_gpio", C.c_int),
     ]
 
-
-TMC2209_MICROSTEPS = (1, 2, 4, 8, 16, 32, 64, 128, 256)
 
 # ESP32-S3 pins that must not be used for STEP/DIR/UART/LED/buzzer (boot/strapping
 # and the UART0 console).
@@ -85,16 +81,6 @@ class ProfileInvariantTests(unittest.TestCase):
     def test_reduction_positive_finite(self):
         self.assertTrue(math.isfinite(self.p.gear_ratio) and self.p.gear_ratio > 0,
                         "gear_ratio must be positive and finite")
-
-    def test_microsteps_tmc2209(self):
-        self.assertIn(self.p.canonical_microsteps, TMC2209_MICROSTEPS,
-                      "canonical_microsteps is not a TMC2209 MRES value")
-        self.assertIn(self.p.slew_microsteps, TMC2209_MICROSTEPS,
-                      "slew_microsteps is not a TMC2209 MRES value")
-
-    def test_canonical_multiple_of_slew(self):
-        self.assertEqual(self.p.canonical_microsteps % self.p.slew_microsteps, 0,
-                         "canonical_microsteps must be a whole multiple of slew_microsteps")
 
     def test_speeds_positive_finite(self):
         self.assertTrue(math.isfinite(self.p.max_slew_dps) and self.p.max_slew_dps > 0,

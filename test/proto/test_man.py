@@ -4,7 +4,8 @@ import time
 import pytest
 
 from client import DeviceError
-from conftest import axis_position, setup_site_time, wait_not_moving, wait_slewing, wait_until
+from conftest import (axis_position, home_to_origin, setup_site_time,
+                      wait_not_moving, wait_slewing, wait_until)
 
 
 @pytest.fixture(autouse=True)
@@ -98,8 +99,7 @@ def test_change_rate_without_release(proto):
 def test_move_axis_limit(proto, axis):
     """MoveAxis stops at the axis limit, never passes it, and moves back."""
     limit = proto.state()["limits"]["ra_max"] if axis == 0 else proto.state()["limits"]["dec_max"]
-    proto.action("home")
-    wait_not_moving(proto)
+    home_to_origin(proto)
 
     # Manual motion is capped at 1.0 deg/s; the travel to the limit at that
     # rate needs up to ~150 s, so the poll timeout reflects the real travel.

@@ -277,6 +277,10 @@ sleep 10 && make -C test test-cdc
 Para monitorear consola : 
 
 ```sh
+idf.py -B build/bft -D MOUNT_PROFILE=bft flash monitor
+
+idf.py -B build/nrm_ha -D MOUNT_PROFILE=nrm_ha flash monitor
+
 idf.py -B build/monturita -D MOUNT_PROFILE=monturita flash monitor
 ```
 En otro terminal

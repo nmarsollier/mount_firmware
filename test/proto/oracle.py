@@ -16,18 +16,13 @@ def slew_time(distance_deg, speed_dps, ramp):
 
     A finite slew is a trapezoid (constant acceleration ``accel_dps2`` up to the
     cruise speed, then constant deceleration ``decel_dps2`` back to zero), or a
-    triangle when the move is too short to reach the cruise speed.  Below
-    ``gentle_distance_deg`` the move runs at the fine resolution and its speed is
-    capped at ``max_manual_dps``.
+    triangle when the move is too short to reach the cruise speed.
 
-    `ramp` is the CAPABILITIES ``slew`` object: accel_dps2, decel_dps2,
-    gentle_distance_deg, max_manual_dps.
+    `ramp` is the CAPABILITIES ``slew`` object: accel_dps2, decel_dps2.
     """
     if distance_deg <= 0.0:
         return 0.0
     v = speed_dps
-    if distance_deg < ramp["gentle_distance_deg"] and v > ramp["max_manual_dps"]:
-        v = ramp["max_manual_dps"]
     a1 = ramp["accel_dps2"]
     a2 = ramp["decel_dps2"]
     d_accel = v * v / (2.0 * a1)

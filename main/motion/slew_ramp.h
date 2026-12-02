@@ -13,7 +13,6 @@
 
 /* Estimated duration (seconds) of a single-axis finite slew of `distance_deg`
  * at `speed_dps`.  Returns NaN for invalid inputs (non-finite, negative distance
- * or speed) and 0 for a zero-length move.  The speed is capped to the fine
- * resolution's safe ceiling when the move is short enough to run fine. */
+ * or speed) and 0 for a zero-length move. */
 float slew_ramp_duration(const SlewProfile *p, float distance_deg,
                          float target_speed_dps);

@@ -13,8 +13,6 @@ const MountProfile mount_profile = {
 
     .full_step_deg = 1.8f,
     .gear_ratio = 4.0f,
-    .canonical_microsteps = 128,
-    .slew_microsteps = 8,
     .max_slew_dps = 10.0f,
     .max_manual_dps = 4.0f,
 
@@ -59,7 +57,7 @@ const MountProfile mount_profile = {
             },
         },
         .led_gpio = 5,
-        .buzzer_gpio = 4,
+        .buzzer_gpio = 6,
         .irun = 12,
         .ihold = 7,
     },

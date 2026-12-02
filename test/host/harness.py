@@ -69,6 +69,7 @@ class Harness:
         self._bind("host_guide_truncated", C.c_int, [])
         self._bind("host_position_uncertain", C.c_int, [])
         self._bind("host_has_hardware_fault", C.c_int, [])
+        self._bind("host_fault_reason", C.c_int, [])
         self._bind("host_ra_speed", C.c_float, [])
         self._bind("host_dec_speed", C.c_float, [])
         self._bind("host_manual_move", C.c_int, [])
@@ -86,6 +87,9 @@ class Harness:
         self._bind("host_dec_steps", C.c_int64, [])
         self._bind("host_set_ra_deg", None, [C.c_float])
         self._bind("host_set_dec_deg", None, [C.c_float])
+        self._bind("host_set_ra_steps", None, [C.c_int64])
+        self._bind("host_set_dec_steps", None, [C.c_int64])
+        self._bind("host_home", C.c_int, [])
         self._bind("host_set_ra_max_limit", None, [C.c_float])
         self._bind("host_step_count", C.c_int, [])
         self._bind("host_step_get", None, [C.c_int, C.POINTER(HostStep)])
@@ -97,8 +101,15 @@ class Harness:
         self._bind("host_deg_per_step", C.c_float, [])
         self._bind("host_geometry", C.c_int, [])
         self._bind("host_canonical_microsteps", C.c_int, [])
-        self._bind("host_slew_microsteps", C.c_int, [])
+        self._bind("host_microsteps_select", C.c_int, [C.c_float])
+        self._bind("host_curve_peak_velocity", C.c_double, [C.c_int64, C.c_double, C.c_double, C.c_double])
+        self._bind("host_microsteps_min", C.c_int, [])
+        self._bind("host_microsteps_max", C.c_int, [])
+        self._bind("host_pulse_budget_hz", C.c_int, [])
+        self._bind("host_mscnt_signed_delta", C.c_int, [C.c_int, C.c_int])
         self._bind("host_max_manual_dps", C.c_float, [])
+        self._bind("host_gear_ratio", C.c_float, [])
+        self._bind("host_full_step_deg", C.c_float, [])
         self._bind("host_slew_gentle_distance_deg", C.c_float, [])
         self.lib.host_init()
 
@@ -119,16 +130,28 @@ class Harness:
         return self.lib.host_geometry()
 
     def canonical_microsteps(self):
-        """Tracking (finest) microstep resolution from the compiled profile."""
+        """Canonical internal resolution (firmware-wide constant)."""
         return self.lib.host_canonical_microsteps()
 
-    def slew_microsteps(self):
-        """Coarse slew microstep resolution from the compiled profile."""
-        return self.lib.host_slew_microsteps()
+    def microsteps_select(self, max_speed_dps):
+        """Selected physical resolution for a max speed (deg/s), from the firmware."""
+        return self.lib.host_microsteps_select(max_speed_dps)
+
+    def microsteps_min(self):
+        return self.lib.host_microsteps_min()
+
+    def microsteps_max(self):
+        return self.lib.host_microsteps_max()
+
+    def pulse_budget_hz(self):
+        return self.lib.host_pulse_budget_hz()
+
+    def mscnt_signed_delta(self, before, after):
+        return self.lib.host_mscnt_signed_delta(before, after)
 
     def steps_per_pulse(self):
-        """Canonical counter steps advanced by one STEP pulse during a coarse slew."""
-        return self.canonical_microsteps() // self.slew_microsteps()
+        """Canonical counter steps advanced by one STEP pulse at the active resolution."""
+        return self.canonical_microsteps() // self.lib.host_microsteps_active()
 
     # ── RMT STEP observability ──
     def step_records(self):

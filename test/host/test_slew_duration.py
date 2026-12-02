@@ -27,8 +27,6 @@ class SlewDurationTests(unittest.TestCase):
         cls.ramp = {
             "accel_dps2": cls.h.lib.host_slew_accel_dps2(),
             "decel_dps2": cls.h.lib.host_slew_decel_dps2(),
-            "gentle_distance_deg": cls.h.lib.host_slew_gentle_distance_deg(),
-            "max_manual_dps": cls.h.lib.host_max_manual_dps(),
         }
 
     def test_matches_oracle_single_axis(self):

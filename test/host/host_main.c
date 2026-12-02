@@ -104,9 +104,10 @@ void host_reset(void) {
     /* A latched hardware fault is cleared here so each test starts clean;
      * production clears it only on reboot. */
     motors_reset_hardware_fault();
-    /* Clear the generator's error latch too (host_reset publishes READY directly
-     * rather than through motors_recover_to_ready). */
+    /* Clear the generator's error latch AND its fault latch (production clears
+     * both on reboot via gen_hw_init). */
     gen_hw_clear_error();
+    gen_hw_clear_fault();
     /* Reset the TMC stub's cached resolution/chopper/fault-injection state. */
     host_tmc_reset();
 
@@ -176,20 +177,42 @@ int host_geometry(void) {
     return (int) mount_profile.geometry;
 }
 
-/* Microstep resolutions from the compiled profile, so tests compute the
- * canonical→slew step factor instead of hardcoding it. */
-int host_canonical_microsteps(void) {
-    return (int) mount_profile.canonical_microsteps;
+/* Microstep selector — expose the pure selection function for unit tests. */
+int host_microsteps_select(float max_speed_dps) {
+    return (int) motors_microsteps_select(max_speed_dps);
 }
 
-int host_slew_microsteps(void) {
-    return (int) mount_profile.slew_microsteps;
+/* Peak-velocity helper — expose curve_peak_velocity for unit tests. */
+double host_curve_peak_velocity(int64_t distance, double v_max, double a, double d) {
+    return curve_peak_velocity(distance, v_max, a, d);
+}
+
+/* Allowed physical microstep range (firmware-wide constants). */
+int host_microsteps_min(void) { return (int) MOTORS_MIN_MICROSTEPS; }
+int host_microsteps_max(void) { return (int) MOTORS_MAX_MICROSTEPS; }
+
+/* Normal per-axis pulse budget the selector targets (Hz). */
+int host_pulse_budget_hz(void) { return (int) GEN_NORMAL_PULSE_HZ; }
+
+/* Canonical internal resolution (firmware-wide constant). */
+int host_canonical_microsteps(void) {
+    return (int) AXIS_CANONICAL_MICROSTEPS;
+}
+
+/* Pure MSCNT circular signed delta — exposed for unit tests. */
+int host_mscnt_signed_delta(int before, int after) {
+    return (int) motors_mscnt_signed_delta((uint32_t) before, (uint32_t) after);
 }
 
 /* Speed ceilings — read from the compiled profile so the contract test can
  * check the per-mount max speeds against the declared values. */
 float host_max_slew_dps(void) { return mount_profile.max_slew_dps; }
 float host_max_manual_dps(void) { return mount_profile.max_manual_dps; }
+
+/* Mechanical scale floats — for tests that must reproduce the selector's STEP
+ * rate exactly (float precision matters at the pulse-budget boundary). */
+float host_gear_ratio(void) { return mount_profile.gear_ratio; }
+float host_full_step_deg(void) { return mount_profile.full_step_deg; }
 
 /* Per-axis mechanical envelope — asymmetric for BFT DEC [-135, 50]. */
 float host_hard_min_deg(int axis) {
@@ -224,8 +247,6 @@ typedef struct {
     float ra_reference_offset_deg;
     float full_step_deg;
     float gear_ratio;
-    int canonical_microsteps;
-    int slew_microsteps;
     float max_slew_dps;
     float max_manual_dps;
     float slew_accel_dps2;
@@ -250,8 +271,6 @@ const ProfileSnapshot *host_profile_snapshot(void) {
     s.ra_reference_offset_deg = p->ra_reference_offset_deg;
     s.full_step_deg = p->full_step_deg;
     s.gear_ratio = p->gear_ratio;
-    s.canonical_microsteps = p->canonical_microsteps;
-    s.slew_microsteps = p->slew_microsteps;
     s.max_slew_dps = p->max_slew_dps;
     s.max_manual_dps = p->max_manual_dps;
     s.slew_accel_dps2 = p->slew.accel_dps2;
@@ -289,6 +308,7 @@ int host_guiding(void) { return motors_current_state().guiding ? 1 : 0; }
 int host_guide_truncated(void) { return motors_current_state().guide_truncated ? 1 : 0; }
 int host_position_uncertain(void) { return motors_current_state().position_uncertain ? 1 : 0; }
 int host_has_hardware_fault(void) { return motors_has_hardware_fault() ? 1 : 0; }
+int host_fault_reason(void) { return (int) gen_hw_fault_reason(); }
 float host_ra_speed(void) { return motors_current_state().ra_speed; }
 float host_dec_speed(void) { return motors_current_state().dec_speed; }
 
@@ -356,6 +376,26 @@ void host_set_dec_deg(float deg) {
     motors_state.dec_steps = steps;
     portEXIT_CRITICAL(&motors_state_lock);
     gen_hw_set_executed(AXIS_DEC, steps);
+}
+
+/* Set an exact canonical step position (for HOME-exactness tests). */
+void host_set_ra_steps(int64_t steps) {
+    portENTER_CRITICAL(&motors_state_lock);
+    motors_state.ra_steps = steps;
+    portEXIT_CRITICAL(&motors_state_lock);
+    gen_hw_set_executed(AXIS_RA, steps);
+}
+
+void host_set_dec_steps(int64_t steps) {
+    portENTER_CRITICAL(&motors_state_lock);
+    motors_state.dec_steps = steps;
+    portEXIT_CRITICAL(&motors_state_lock);
+    gen_hw_set_executed(AXIS_DEC, steps);
+}
+
+/* Drive HOME through the production producer. */
+int host_home(void) {
+    return motors_home() == MOTOR_OK ? 1 : 0;
 }
 
 /* Test-only: shrink the RA max operational limit in place, without the STOP the

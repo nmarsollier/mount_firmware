@@ -58,6 +58,24 @@ typedef enum TrackingMode {
 #define TRACKING_SPEED_LUNAR_DPS     0.004025576f
 
 /*
+ * PulseGuide correction speed ceiling (deg/s).  The tracking microstep selection
+ * reserves the worst-case sum of the tracking rate plus this ceiling, so any
+ * admissible guide correction fits without reconfiguring the drivers mid-session.
+ * This is the single source of truth for the guide-rate contract; the mount layer
+ * validates configured guide rates against it.
+ */
+#define MOTORS_MAX_GUIDE_RATE_DPS 1.0f
+
+/*
+ * Allowed physical microstep range on the TMC2209 drivers.  The canonical
+ * internal position unit (AXIS_CANONICAL_MICROSTEPS) is independent of this:
+ * each emitted pulse moves AXIS_CANONICAL_MICROSTEPS / active_microsteps
+ * canonical steps.  The drivers boot at the finest allowed resolution.
+ */
+#define MOTORS_MIN_MICROSTEPS   2
+#define MOTORS_MAX_MICROSTEPS 128
+
+/*
  * Authoritative snapshot of the motors module's view of the mount.
  *
  * Position fields are absolute microstep counters (int64_t) for zero
@@ -298,3 +316,16 @@ bool motors_set_current_as_dec_right_limit(void);
 
 /* Reset limits to factory defaults and persist. */
 bool motors_limits_reset(void);
+
+#ifdef CONFIG_MSCNT_PROBE
+/*
+ * TEMPORARY — MSCNT validation probe (see docs/ref02_mscnt_validation.md).
+ * Move one axis exactly one physical STEP pulse in `dir` (+1/-1) using the step
+ * generator, then confirm rest.  Removed once the electrical-position
+ * conservation strategy is decided.
+ */
+MotorResultCode motors_mscnt_probe_step(int axis, int dir);
+
+/* TEMPORARY — apply a microstep resolution through the production path. */
+bool motors_mscnt_probe_set_mres(uint16_t mres);
+#endif

@@ -39,7 +39,6 @@ def test_capabilities_mechanical_scale(expected_profile, caps):
     _assert_close(caps["gear_ratio"], expected_profile["gear_ratio"], "gear_ratio")
     _assert_close(caps["full_step_deg"], expected_profile["full_step_deg"], "full_step_deg")
     assert caps["canonical_microsteps"] == expected_profile["canonical_microsteps"]
-    assert caps["slew_microsteps"] == expected_profile["slew_microsteps"]
 
 
 def test_capabilities_slew_speeds(expected_profile, caps):

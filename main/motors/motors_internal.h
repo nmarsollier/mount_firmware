@@ -5,6 +5,7 @@
 #include "motion/axis_units.h"
 
 #include "motors_step_generator_hw.h"
+#include "tmc.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 
@@ -133,7 +134,7 @@ static inline float motors_get_deg_per_microstep(void) {
 
 /* Angular rate in deg/s to canonical steps per second. */
 static inline double motors_dps_to_steps_per_s(double dps) {
-    return dps * (double) mount_profile.canonical_microsteps
+    return dps * (double) AXIS_CANONICAL_MICROSTEPS
            * (double) mount_profile.gear_ratio
            / (double) mount_profile.full_step_deg;
 }
@@ -142,8 +143,21 @@ static inline double motors_dps_to_steps_per_s(double dps) {
 
 /* Canonical steps represented by one emitted pulse at the active resolution. */
 uint32_t motors_steps_per_pulse(void);
-/* Select the microstep resolution and chopper mode for the upcoming motion. */
-bool motors_microsteps_prepare(bool coarse);
+
+/* Select the largest physical resolution whose STEP rate fits the generator's
+ * normal pulse budget for `max_speed_dps` (deg/s).  Returns 0 when even the
+ * minimum resolution is infeasible.  Pure and called outside the ISR. */
+uint16_t motors_microsteps_select(float max_speed_dps);
+
+/* Apply a microstep resolution to both drivers (no-op when already verified). */
+bool motors_microsteps_apply(uint16_t microsteps);
+
+/* Apply a chopper mode to both drivers (no-op when already verified). */
+bool motors_chop_apply(TmcChopMode mode);
+
+/* Signed circular delta of a 10-bit (0..1023) electrical counter from `before`
+ * to `after`, in [-512, 512].  The half-turn (512) maps to +512.  Pure. */
+int32_t motors_mscnt_signed_delta(uint32_t before, uint32_t after);
 
 /* ── Position ────────────────────────────────────────────────────────────── */
 

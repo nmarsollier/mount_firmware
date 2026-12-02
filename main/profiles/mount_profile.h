@@ -33,11 +33,11 @@ typedef struct {
 
 /* Time-based slew profile.  A finite slew is a trapezoid (a triangle for short
  * moves) that starts and ends at zero velocity; the acceleration and
- * deceleration magnitudes are constant.  A move shorter than
- * `gentle_distance_deg` keeps the fine (canonical) resolution instead of
- * switching to the coarse slew resolution. */
+ * deceleration magnitudes are constant.  A move longer than
+ * `gentle_distance_deg` drives the motors in SpreadCycle, shorter ones in
+ * StealthChop — the microstep resolution is chosen independently from speed. */
 typedef struct {
-    float gentle_distance_deg;  /* below this, a slew uses the fine resolution */
+    float gentle_distance_deg;  /* chopper threshold: above → SpreadCycle       */
     float accel_dps2;           /* slew acceleration magnitude (deg/s^2)       */
     float decel_dps2;           /* slew deceleration magnitude (deg/s^2)       */
 } SlewProfile;
@@ -69,12 +69,11 @@ typedef struct {
     GeometryKind geometry;          /* axis/sky model this mount follows      */
     float ra_reference_offset_deg;  /* RA angle from HOME to the meridian     */
 
-    /* Mechanical scale — shared by both axes (same motor, same reduction, same
-     * TMC2209 resolution applied to both drivers). */
+    /* Mechanical scale — shared by both axes (same motor, same reduction).  The
+     * full-step angle is a physical motor characteristic; the microstep
+     * resolution is NOT stored here — it is selected per motion from speed. */
     float full_step_deg;           /* motor full-step angle                     */
     float gear_ratio;              /* total reduction, motor shaft : axis      */
-    uint16_t canonical_microsteps; /* finest (tracking) resolution             */
-    uint16_t slew_microsteps;      /* coarse slew resolution                   */
 
     /* Speed ceilings — shared by both axes of a mount. */
     float max_slew_dps;            /* slew speed ceiling                       */

@@ -6,6 +6,7 @@
  */
 #include "slew_ramp.h"
 
+#include "axis_units.h"
 #include "mount_profile.h"
 #include "motors_curve.h"
 
@@ -27,25 +28,18 @@ float slew_ramp_duration(const SlewProfile *p, float distance_deg, float target_
     if (distance_deg == 0.0f || target_speed_dps == 0.0f) {
         return 0.0f;
     }
-
-    /* The fine (canonical) resolution cannot sustain the coarse slew ceiling:
-     * a short slew runs fine and is capped at the manual ceiling. */
-    float v = target_speed_dps;
-    if (distance_deg < p->gentle_distance_deg && v > mount_profile.max_manual_dps) {
-        v = mount_profile.max_manual_dps;
-    }
     if (!(p->accel_dps2 > 0.0f) || !(p->decel_dps2 > 0.0f)) {
         return NAN;
     }
 
-    double steps_per_deg = (double) mount_profile.canonical_microsteps
+    double steps_per_deg = (double) AXIS_CANONICAL_MICROSTEPS
                            * (double) mount_profile.gear_ratio
                            / (double) mount_profile.full_step_deg;
     int64_t distance = (int64_t) llround((double) distance_deg * steps_per_deg);
 
     curve_trajectory_t traj;
     if (!curve_plan_finite(distance,
-                           (double) v * steps_per_deg,
+                           (double) target_speed_dps * steps_per_deg,
                            (double) p->accel_dps2 * steps_per_deg,
                            (double) p->decel_dps2 * steps_per_deg,
                            SLEW_NOMINAL_H, &traj)) {

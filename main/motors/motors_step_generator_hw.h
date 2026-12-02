@@ -19,6 +19,14 @@
 #include "motors_curve.h"
 #include "motors_step_generator.h"
 
+/* Emission-opportunity period (µs) and the normal per-axis pulse budget the
+ * planner targets.  The timer alternates emission and cleanup phases, so an
+ * opportunity occurs every 2× the timer period; the normal budget is half that
+ * opportunity rate, leaving headroom for recovery.  The microstep selector
+ * derives the pulse budget from GEN_EMIT_US so the value is never duplicated. */
+#define GEN_EMIT_US          25u
+#define GEN_NORMAL_PULSE_HZ  (1000000u / (2u * GEN_EMIT_US))
+
 /* Coherent snapshot of one axis (a copy, never a pointer into the ISR state). */
 typedef struct {
     bool running;
@@ -28,6 +36,14 @@ typedef struct {
     int64_t pending_q;     /* Q: |desired - executed|        */
     bool guide_active;     /* the PulseGuide correction is still producing displacement */
     gen_finish_t finish;   /* how the last finite motion finished (NONE while running) */
+    /* TEMPORARY stuck diagnostics (finite trajectories only). */
+    uint8_t seg;           /* current segment index                 */
+    uint8_t count;         /* trajectory segment count              */
+    int64_t t;             /* ticks consumed within the segment     */
+    int64_t n_total;       /* trajectory total ticks                */
+    uint32_t quantum;      /* canonical steps per emitted pulse     */
+    int64_t dest_q;        /* Q: relative destination               */
+    int64_t origin_q;      /* Q: desired position at motion start   */
 } gen_axis_snapshot_t;
 
 /* Minimal diagnostic of the first latched generator fault, captured in the ISR
@@ -59,6 +75,13 @@ void gen_hw_set_executed(int axis, int64_t steps);
 
 /* True while a generator fault is latched (inhibits emission on both axes). */
 bool gen_hw_fault(void);
+
+/* Reason of the first latched generator fault (GEN_FAULT_NONE when no fault). */
+gen_fault_reason_t gen_hw_fault_reason(void);
+
+/* Clear the latched generator fault.  The real firmware only does this on reboot
+ * (gen_hw_init); the host harness calls it to reset the latch between tests. */
+void gen_hw_clear_fault(void);
 
 /* Emit the first latched generator fault's diagnostic exactly once.  Call from
  * the coordinator, outside any critical section. */

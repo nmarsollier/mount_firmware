@@ -32,6 +32,10 @@ static const char *TAG = "MOTORS_MOTION_TASK";
 
 TaskHandle_t motors_motion_task_handle = NULL;
 
+/* TEMPORARY: wall-clock (µs) when the generator was last seen running; 0 while at
+ * rest.  Used only by the stuck diagnostic. */
+static int64_t s_running_since_us = 0;
+
 /* =========================================================================
  * Common helpers
  * ========================================================================= */
@@ -118,10 +122,11 @@ static bool arm_guide(int axis, float offset_dps, uint32_t duration_ms) {
     return gen_hw_guide(axis, guide_d1, duration_ticks);
 }
 
-/* Plan and publish a finite slew trajectory for one axis.  Zero distance is a
- * no-op. */
-static bool load_finite_axis(int axis, int64_t distance, uint32_t quantum,
-                             float v_max_dps) {
+/* Plan a finite slew trajectory for one axis (no load, no budget check).  Zero
+ * distance yields an empty trajectory (count == 0). */
+static bool plan_finite_axis(int64_t distance, float v_max_dps,
+                             curve_trajectory_t *traj) {
+    traj->count = 0;
     if (distance == 0) {
         return true;
     }
@@ -129,23 +134,41 @@ static bool load_finite_axis(int axis, int64_t distance, uint32_t quantum,
         return false;
     }
     double h = gen_hw_tick_period();
-    curve_trajectory_t traj;
-    if (!curve_plan_finite(distance,
-                           motors_dps_to_steps_per_s(v_max_dps),
-                           motors_dps_to_steps_per_s(mount_profile.slew.accel_dps2),
-                           motors_dps_to_steps_per_s(mount_profile.slew.decel_dps2),
-                           h, &traj)) {
+    return curve_plan_finite(distance,
+                             motors_dps_to_steps_per_s(v_max_dps),
+                             motors_dps_to_steps_per_s(mount_profile.slew.accel_dps2),
+                             motors_dps_to_steps_per_s(mount_profile.slew.decel_dps2),
+                             h, traj);
+}
+
+/* Peak pulse rate (Hz) of a planned trajectory at `quantum`; 0 for an empty one. */
+static double traj_peak_hz(const curve_trajectory_t *traj, uint32_t quantum) {
+    if (traj->count == 0) {
+        return 0.0;
+    }
+    return curve_q_to_double(traj->v_peak_d1) / (gen_hw_tick_period() * (double) quantum);
+}
+
+/* Select and apply the tracking resolution (the tracking rate plus the guide
+ * ceiling, so any admissible guide correction fits) with StealthChop.  Returns
+ * false on an infeasible resolution or a failed driver switch. */
+static bool tracking_begin(TrackingMode mode) {
+    float rate = motors_get_tracking_speed(mode);
+    uint16_t m = motors_microsteps_select(rate + MOTORS_MAX_GUIDE_RATE_DPS);
+    if (m == 0) {
+        ESP_LOGE(TAG, "tracking resolution infeasible for mode %d", (int) mode);
         return false;
     }
-    return gen_hw_load_trajectory(axis, &traj, quantum);
+    return motors_microsteps_apply(m) && motors_chop_apply(TMC_CHOP_STEALTH);
 }
 
 /* Start the tracking velocity on RA and mark the mount as tracking. */
 static bool tracking_publish(TrackingMode mode) {
     double h = gen_hw_tick_period();
     float rate = motors_get_tracking_speed(mode);
-    if (!gen_hw_load_velocity(AXIS_RA, motors_dps_to_steps_per_s(rate), h, 1)
-        || !gen_hw_load_velocity(AXIS_DEC, 0.0, h, 1)) {
+    uint32_t quantum = motors_steps_per_pulse();
+    if (!gen_hw_load_velocity(AXIS_RA, motors_dps_to_steps_per_s(rate), h, quantum)
+        || !gen_hw_load_velocity(AXIS_DEC, 0.0, h, quantum)) {
         return false;
     }
     portENTER_CRITICAL(&motors_state_lock);
@@ -165,6 +188,32 @@ static bool tracking_publish(TrackingMode mode) {
 /* =========================================================================
  * Direct motion functions
  * ========================================================================= */
+
+/* Restore the state after a rejected slew admission (an infeasible request or a
+ * planning failure, NOT a hardware fault): clear the active-operation marker and
+ * resume the paused tracking (or return to READY).  The driver resolution was not
+ * yet touched, so the tracking resolution is still the active one. */
+static void slew_reject_restore(TrackingMode resume) {
+    portENTER_CRITICAL(&motors_admission_lock);
+    motors_active_op = false;
+    motors_resume_tracking = TRACKING_NONE;
+    portEXIT_CRITICAL(&motors_admission_lock);
+
+    if (resume != TRACKING_NONE) {
+        if (!tracking_begin(resume) || !tracking_publish(resume)) {
+            if (!motors_error_latched()) {
+                motors_enter_hardware_fault("tracking restore failed");
+            }
+        }
+    } else {
+        portENTER_CRITICAL(&motors_state_lock);
+        if (!motors_status_is_error(motors_state.status)) {
+            motors_state.status = MOTORS_STATUS_READY;
+            motors_state.tracking = TRACKING_NONE;
+        }
+        portEXIT_CRITICAL(&motors_state_lock);
+    }
+}
 
 /* Move both axes to an absolute or relative target — the go-to, axis-move and
  * home path.  Tracking is paused for the move and restored afterwards. */
@@ -238,30 +287,133 @@ MotorResultCode motors_motion_slew(float ra_target_deg, float dec_target_deg,
     int64_t ra_abs = (ra_dist_raw < 0) ? -ra_dist_raw : ra_dist_raw;
     int64_t dec_abs = (dec_dist_raw < 0) ? -dec_dist_raw : dec_dist_raw;
 
-    /* Large moves use the coarse resolution; small moves (and home) stay fine. */
-    bool coarse = !home
+    /* Chopper mode follows the mechanical policy (SpreadCycle for large slews,
+     * StealthChop otherwise), independently of the resolution. */
+    bool spread = !home
                   && (fmaxf(motors_steps_to_deg(ra_abs),
                             motors_steps_to_deg(dec_abs))
                       > mount_profile.slew.gentle_distance_deg);
-    if (!motors_microsteps_prepare(coarse)) {
+
+    /* The resolution is selected from the peak velocity each axis actually
+     * reaches, common to both axes: a short triangular move peaks below the
+     * cruise ceiling, so it can use a finer resolution.  HOME must reach (0,0)
+     * exactly, so it refines the resolution until the quantum divides both
+     * displacements, capping its speed when a finer resolution is needed. */
+    float speed_cap = home ? mount_profile.max_manual_dps : mount_profile.max_slew_dps;
+    float ra_v = fminf(ra_speed, speed_cap);
+    float dec_v = fminf(dec_speed, speed_cap);
+
+    uint16_t m;
+    if (home) {
+        m = motors_microsteps_select((float) fmaxf(ra_v, dec_v));
+        if (m == 0) {
+            ESP_LOGE(TAG, "HOME resolution infeasible at minimum microsteps");
+            slew_reject_restore(resume);
+            motors_control_unlock();
+            return MOTOR_ERR_OUT_OF_RANGE;
+        }
+        uint32_t q = (uint32_t) AXIS_CANONICAL_MICROSTEPS / (uint32_t) m;
+        while (m < MOTORS_MAX_MICROSTEPS
+               && ((ra_dist_raw % (int64_t) q != 0)
+                   || (dec_dist_raw % (int64_t) q != 0))) {
+            m *= 2;
+            q /= 2;
+        }
+        /* Verify the definitive quantum divides both displacements.  Reaching the
+         * finest resolution does not by itself guarantee representability (odd
+         * positions would need MRES 256, which is out of scope): reject rather
+         * than silently landing off the origin. */
+        if ((ra_dist_raw % (int64_t) q != 0) || (dec_dist_raw % (int64_t) q != 0)) {
+            ESP_LOGE(TAG, "HOME origin not representable at the finest resolution");
+            slew_reject_restore(resume);
+            motors_control_unlock();
+            return MOTOR_ERR_OUT_OF_RANGE;
+        }
+    } else {
+        const double steps_per_deg = (double) AXIS_CANONICAL_MICROSTEPS
+                                     * (double) mount_profile.gear_ratio
+                                     / (double) mount_profile.full_step_deg;
+        const double accel = motors_dps_to_steps_per_s(mount_profile.slew.accel_dps2);
+        const double decel = motors_dps_to_steps_per_s(mount_profile.slew.decel_dps2);
+        const double ra_peak = curve_peak_velocity(ra_dist_raw,
+                                                   motors_dps_to_steps_per_s(ra_v),
+                                                   accel, decel);
+        const double dec_peak = curve_peak_velocity(dec_dist_raw,
+                                                    motors_dps_to_steps_per_s(dec_v),
+                                                    accel, decel);
+        m = motors_microsteps_select((float) (fmax(ra_peak, dec_peak) / steps_per_deg));
+        if (m == 0) {
+            ESP_LOGE(TAG, "slew resolution infeasible at minimum microsteps");
+            slew_reject_restore(resume);
+            motors_control_unlock();
+            return MOTOR_ERR_OUT_OF_RANGE;
+        }
+    }
+
+    /* If HOME refined past the speed-based resolution, cap the speed to a fraction
+     * of the finer resolution's pulse budget.  The 0.9 factor leaves a real-headroom
+     * margin (≈10 %) so the refined HOME does not run the generator at exactly the
+     * budget, which faults on real hardware. */
+    if (home && m != motors_microsteps_select((float) fmaxf(ra_v, dec_v))) {
+        const float cap_dps = (float)(0.9 * (double) GEN_NORMAL_PULSE_HZ
+                                      * (double) mount_profile.full_step_deg
+                                      / ((double) mount_profile.gear_ratio * (double) m));
+        ra_v = fminf(ra_v, cap_dps);
+        dec_v = fminf(dec_v, cap_dps);
+    }
+
+    /* Plan both definitive trajectories (after destination quantization) and
+     * verify the peak pulse rate fits the budget before publishing either.  A
+     * coarser resolution is retried for a normal slew; HOME keeps its resolution
+     * (exactness) and instead reduces its speed slightly to absorb a marginal
+     * exceedance from the planner's tick quantization. */
+    curve_trajectory_t ra_traj, dec_traj;
+    uint32_t quantum = 0;
+    int64_t ra_dist = 0, dec_dist = 0;
+    bool planned = false;
+    int attempts = 0;
+    while (m >= MOTORS_MIN_MICROSTEPS && attempts++ < 8) {
+        quantum = (uint32_t) AXIS_CANONICAL_MICROSTEPS / (uint32_t) m;
+        ra_dist = reachable_distance(ra_dist_raw, (int64_t) quantum,
+                                     ra_lo, ra_hi, ra_start);
+        dec_dist = reachable_distance(dec_dist_raw, (int64_t) quantum,
+                                      dec_lo, dec_hi, dec_start);
+        if (!plan_finite_axis(ra_dist, ra_v, &ra_traj)
+            || !plan_finite_axis(dec_dist, dec_v, &dec_traj)) {
+            break;
+        }
+        if (traj_peak_hz(&ra_traj, quantum) <= (double) GEN_NORMAL_PULSE_HZ
+            && traj_peak_hz(&dec_traj, quantum) <= (double) GEN_NORMAL_PULSE_HZ) {
+            planned = true;
+            break;
+        }
+        if (home) {
+            ra_v *= 0.98f;   /* reduce speed rather than reject a viable HOME */
+            dec_v *= 0.98f;
+        } else if (m > MOTORS_MIN_MICROSTEPS) {
+            m /= 2;          /* coarser resolution to fit the definitive peak */
+        } else {
+            break;
+        }
+    }
+    if (!planned) {
+        /* A mathematical impossibility detected before touching the drivers or
+         * publishing any trajectory is a rejected request, not a hardware fault. */
+        ESP_LOGE(TAG, "slew plan/verification failed at minimum microsteps");
+        slew_reject_restore(resume);
+        motors_control_unlock();
+        return MOTOR_ERR_OUT_OF_RANGE;
+    }
+
+    if (!motors_microsteps_apply(m)
+        || !motors_chop_apply(spread ? TMC_CHOP_SPREAD : TMC_CHOP_STEALTH)) {
         motors_control_unlock();
         return MOTOR_ERR_HARDWARE_ERROR;
     }
-    uint32_t quantum = motors_steps_per_pulse();
-
-    int64_t ra_dist = reachable_distance(ra_dist_raw, (int64_t) quantum,
-                                         ra_lo, ra_hi, ra_start);
-    int64_t dec_dist = reachable_distance(dec_dist_raw, (int64_t) quantum,
-                                          dec_lo, dec_hi, dec_start);
-
-    float v_cap = coarse ? mount_profile.max_slew_dps : mount_profile.max_manual_dps;
-    float ra_v = fminf(ra_speed, v_cap);
-    float dec_v = fminf(dec_speed, v_cap);
-
     apply_generator_limits();
 
-    if (!load_finite_axis(AXIS_RA, ra_dist, quantum, ra_v)
-        || !load_finite_axis(AXIS_DEC, dec_dist, quantum, dec_v)) {
+    if ((ra_dist != 0 && !gen_hw_load_trajectory(AXIS_RA, &ra_traj, quantum))
+        || (dec_dist != 0 && !gen_hw_load_trajectory(AXIS_DEC, &dec_traj, quantum))) {
         if (!motors_error_latched()) {
             motors_enter_hardware_fault("slew trajectory load failed");
         }
@@ -298,7 +450,7 @@ MotorResultCode motors_motion_tracking(TrackingMode mode) {
         motors_control_unlock();
         return MOTOR_ERR_HARDWARE_ERROR;
     }
-    if (!motors_microsteps_prepare(false)) {
+    if (!tracking_begin(mode)) {
         motors_control_unlock();
         return MOTOR_ERR_HARDWARE_ERROR;
     }
@@ -345,15 +497,20 @@ static MotorResultCode move_axis_apply(float ra_speed, float dec_speed, bool new
             motors_enter_hardware_fault("move axis rest timeout");
             return MOTOR_ERR_HARDWARE_ERROR;
         }
-        if (!motors_microsteps_prepare(false)) {
+        /* The manual session's resolution is selected from the manual ceiling so
+         * later setpoints (up to max_manual_dps) never need a reconfiguration. */
+        uint16_t m = motors_microsteps_select(mount_profile.max_manual_dps);
+        if (m == 0 || !motors_microsteps_apply(m)
+            || !motors_chop_apply(TMC_CHOP_STEALTH)) {
             return MOTOR_ERR_HARDWARE_ERROR;
         }
         apply_generator_limits();
     }
 
     double h = gen_hw_tick_period();
-    if (!gen_hw_load_velocity(AXIS_RA, motors_dps_to_steps_per_s(ra_speed), h, 1)
-        || !gen_hw_load_velocity(AXIS_DEC, motors_dps_to_steps_per_s(dec_speed), h, 1)) {
+    uint32_t quantum = motors_steps_per_pulse();
+    if (!gen_hw_load_velocity(AXIS_RA, motors_dps_to_steps_per_s(ra_speed), h, quantum)
+        || !gen_hw_load_velocity(AXIS_DEC, motors_dps_to_steps_per_s(dec_speed), h, quantum)) {
         if (!motors_error_latched()) {
             motors_enter_hardware_fault("move axis velocity load failed");
         }
@@ -469,16 +626,18 @@ MotorResultCode motors_motion_guide(int axis, float offset_dps, uint32_t duratio
 
     double h = gen_hw_tick_period();
 
-    /* A guide on an idle axis needs that axis running at fine resolution to
-     * produce single-step corrections. */
+    /* A guide on an idle axis (no tracking) selects the resolution from the
+     * guide ceiling and starts the axis at zero velocity to carry the pulse. */
     gen_axis_snapshot_t snap;
     gen_hw_axis_snapshot(axis, &snap);
     if (!snap.running) {
-        if (!motors_microsteps_prepare(false)) {
+        uint16_t m = motors_microsteps_select(MOTORS_MAX_GUIDE_RATE_DPS);
+        if (m == 0 || !motors_microsteps_apply(m)
+            || !motors_chop_apply(TMC_CHOP_STEALTH)) {
             motors_control_unlock();
             return MOTOR_ERR_HARDWARE_ERROR;
         }
-        if (!gen_hw_load_velocity(axis, 0.0, h, 1)) {
+        if (!gen_hw_load_velocity(axis, 0.0, h, motors_steps_per_pulse())) {
             motors_control_unlock();
             return MOTOR_ERR_HARDWARE_ERROR;
         }
@@ -555,7 +714,7 @@ static void coordinator_finalize(void) {
         portEXIT_CRITICAL(&motors_state_lock);
 
         if (restore != TRACKING_NONE) {
-            if (!motors_microsteps_prepare(false) || !tracking_publish(restore)) {
+            if (!tracking_begin(restore) || !tracking_publish(restore)) {
                 if (!motors_error_latched()) {
                     motors_enter_hardware_fault("tracking restore failed");
                 }
@@ -567,9 +726,43 @@ static void coordinator_finalize(void) {
     }
 
     if (ra.running || dec.running) {
+        /* TEMPORARY stuck detection: a finite trajectory should never stay running
+         * this long.  Log the generator state once per minute of continuous
+         * running so a stuck axis can be diagnosed on hardware.  Remove after the
+         * root cause is fixed. */
+        if (s_running_since_us == 0) {
+            s_running_since_us = (int64_t) esp_timer_get_time();
+        } else if ((int64_t) esp_timer_get_time() - s_running_since_us
+                   > 60LL * 1000000LL) {
+            ESP_LOGW(TAG,
+                     "generator stuck: ra(run=%d fin=%d pulse=%d finish=%d "
+                     "exec=%lld pend=%lld seg=%d/%d t=%lld/%lld q=%u "
+                     "orig=%lld dest=%lld) "
+                     "dec(run=%d fin=%d pulse=%d finish=%d "
+                     "exec=%lld pend=%lld seg=%d/%d t=%lld/%lld q=%u "
+                     "orig=%lld dest=%lld)",
+                     (int) ra.running, (int) ra.finite, (int) ra.pulse_high,
+                     (int) ra.finish, (long long) ra.executed,
+                     (long long) (ra.pending_q / CURVE_Q_ONE),
+                     (int) ra.seg, (int) ra.count, (long long) ra.t,
+                     (long long) ra.n_total, (unsigned) ra.quantum,
+                     (long long) (ra.origin_q / CURVE_Q_ONE),
+                     (long long) (ra.dest_q / CURVE_Q_ONE),
+                     (int) dec.running, (int) dec.finite, (int) dec.pulse_high,
+                     (int) dec.finish, (long long) dec.executed,
+                     (long long) (dec.pending_q / CURVE_Q_ONE),
+                     (int) dec.seg, (int) dec.count, (long long) dec.t,
+                     (long long) dec.n_total, (unsigned) dec.quantum,
+                     (long long) (dec.origin_q / CURVE_Q_ONE),
+                     (long long) (dec.dest_q / CURVE_Q_ONE));
+            s_running_since_us = (int64_t) esp_timer_get_time();
+        }
         motors_control_unlock();
         return;   /* still in flight */
     }
+
+    /* Both axes at rest: the continuous-running window closes. */
+    s_running_since_us = 0;
 
     bool active;
     TrackingMode resume;
@@ -583,7 +776,7 @@ static void coordinator_finalize(void) {
     if (resume != TRACKING_NONE) {
         /* Restore tracking after the operation.  A failure here is a fault,
          * never a silent success. */
-        if (!motors_microsteps_prepare(false) || !tracking_publish(resume)) {
+        if (!tracking_begin(resume) || !tracking_publish(resume)) {
             if (!motors_error_latched()) {
                 motors_enter_hardware_fault("tracking restore failed");
             }

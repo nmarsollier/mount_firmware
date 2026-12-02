@@ -67,6 +67,11 @@ void proto_handle_control(const char *req, uint32_t id, char *out, size_t cap);
 void proto_handle_action(const char *req, uint32_t id, char *out, size_t cap);
 void proto_handle_query(const char *req, uint32_t id, char *out, size_t cap);
 
+#ifdef CONFIG_MSCNT_PROBE
+/* TEMPORARY — MSCNT validation probe handler (see proto_mscnt_probe.c). */
+void proto_mscnt_probe_handle(const char *req, uint32_t id, char *out, size_t cap);
+#endif
+
 /* Builds the STATE response body (the coherent mount snapshot). */
 void proto_state_snapshot(char *out, size_t cap, uint32_t id);
 

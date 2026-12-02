@@ -272,8 +272,7 @@ def celestial_dec_at_dec_axis(dec_axis_deg):
 
 def move_dec_off_pole(proto, degrees=30.0):
     """Home, then move DEC away from the reference/pole position."""
-    proto.action("home")
-    wait_not_moving(proto)
+    home_to_origin(proto)
     proto.action("move", axis="dec", degrees=degrees, speed=4)
     wait_not_moving(proto)
 
@@ -325,14 +324,44 @@ def _safe_stop(proto):
         pass
 
 
-def home_to_origin(proto, timeout=60):
+def _home_timeout(proto, st):
+    """Home duration from the current axis distances, at the effective home speed.
+
+    HOME caps its speed to ``max_manual_dps`` and uses the slew accel/decel; the two
+    axes move simultaneously, so the duration is the longer axis's ramp time.  When
+    an axis distance is not divisible by the coarse-resolution step grid the home
+    refines to the finest microsteps (the canonical 256 / max 128 = 2 steps per
+    pulse) to land exactly on the origin, and that finer resolution caps the speed
+    well below ``max_manual_dps`` — to ~0.4× for the high-reduction mounts.  The
+    0.4 factor bounds that capped speed for every profile, so the timeout covers the
+    slowest legitimate home.
+    """
+    try:
+        caps = proto.capabilities()
+        ramp = {"accel_dps2": caps["slew"]["accel_dps2"],
+                "decel_dps2": caps["slew"]["decel_dps2"]}
+        speed = caps["slew"]["max_manual_dps"] * 0.4
+    except Exception:
+        return 120.0   # conservative BFT-sized fallback
+    ra_dist = abs(st.get("ra_axis_deg", 0.0))
+    dec_dist = abs(st.get("dec_axis_deg", 0.0))
+    try:
+        duration = goto_time(ra_dist, dec_dist, speed, ramp)
+    except Exception:
+        return 120.0
+    return max(duration + 30.0, 60.0)
+
+
+def home_to_origin(proto, timeout=None):
     """Return to the existing origin and guarantee a certain, safe reference.
 
     Uses only ``action home`` (return to the *existing* origin) — never redefines
     HOME.  Any failure to return or confirm rest stops the mount (best-effort) and
     aborts the whole suite with a non-zero exit code; no other movement runs.
     """
-    _ensure_safe(proto, "before homing")
+    st = _ensure_safe(proto, "before homing")
+    if timeout is None:
+        timeout = _home_timeout(proto, st)
 
     try:
         proto.action("home")

@@ -15,8 +15,9 @@ import time
 
 import pytest
 
-from conftest import (axis_position, deg_per_step, require_fine_resolution,
-                      setup_site_time, wait_not_moving, wait_tracking)
+from conftest import (axis_position, deg_per_step, home_to_origin,
+                      require_fine_resolution, setup_site_time, wait_not_moving,
+                      wait_tracking)
 
 SIDEREAL_DPS = 0.004178074
 
@@ -87,8 +88,7 @@ def test_phd_calibration_nominal(proto, caps):
     # every mount.
     proto.action("unpark")
     proto.action("stop")
-    proto.action("home")
-    wait_not_moving(proto)
+    home_to_origin(proto)
     proto.config_set(guide_rate_ra=guide_dps, guide_rate_dec=guide_dps)
 
     bench_dec = min(90.0, proto.state()["limits"]["dec_max"] - 10.0)
@@ -99,6 +99,10 @@ def test_phd_calibration_nominal(proto, caps):
 
     proto.control(tracking="sidereal")
     wait_tracking(proto, "sidereal")
+    # Guide pulses are quantized to the tracking resolution's quantum (canonical
+    # microsteps ÷ active microsteps).  The active resolution depends on the mount's
+    # mechanical scale, so the quantum is read from STATE rather than assumed.
+    quantum = caps["canonical_microsteps"] / proto.state()["microsteps"]
 
     # ── Baseline: RA advances at sidereal, DEC stays still ──
     b0 = axis_position(proto)
@@ -162,7 +166,9 @@ def test_phd_calibration_nominal(proto, caps):
         assert dec_d > 0
         time.sleep(1.0)
     north_total = axis_position(proto)["dec_steps"] - dec_origin
-    assert abs(north_total - 12 * expected_500ms) <= 3, \
+    # The guide displacement is quantized to the tracking resolution's quantum, so
+    # the 12-pulse total can be up to one quantum short.
+    assert abs(north_total - 12 * expected_500ms) <= quantum, \
         f"12 North total {north_total} != ~{12 * expected_500ms:.1f}"
 
     for _ in range(12):
@@ -170,7 +176,7 @@ def test_phd_calibration_nominal(proto, caps):
         assert dec_d < 0, "South must decrease mechanical DEC on the positive-D side"
         time.sleep(1.0)
     dec_final = axis_position(proto)["dec_steps"] - dec_origin
-    assert abs(dec_final) <= 3, f"12 South did not return to DEC origin ({dec_final})"
+    assert abs(dec_final) <= quantum, f"12 South did not return to DEC origin ({dec_final})"
 
     # ── Post-calibration nudges: mixed directions and durations ──
     for direction, ms in [("north", 250), ("east", 750),
@@ -190,8 +196,7 @@ def test_phd_calibration_nominal(proto, caps):
 def test_guide_rate_scale(proto, caps, rate):
     """Guide rate scales the arc linearly at 0.25×/0.5×/1× sidereal."""
     setup_site_time(proto)
-    proto.action("home")
-    wait_not_moving(proto)
+    home_to_origin(proto)
     proto.action("move", axis="dec", degrees=30.0, speed=4)
     wait_not_moving(proto)
     proto.config_set(guide_rate_dec=SIDEREAL_DPS * rate)

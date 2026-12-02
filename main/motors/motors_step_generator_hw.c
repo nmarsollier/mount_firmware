@@ -23,7 +23,6 @@
 static const char *TAG = "MOTORS_GEN";
 
 #define GEN_TIMER_HZ            80000u   /* 12.5 us per ISR                   */
-#define GEN_EMIT_US             25u      /* 25 us per emission opportunity    */
 /* Driver electrical minimums (TMC2209 ~100 ns; 2 us is a conservative margin). */
 #define GEN_MIN_HIGH_US         2u
 #define GEN_MIN_LOW_US          2u
@@ -36,8 +35,12 @@ static const char *TAG = "MOTORS_GEN";
 /* Conservative recovery ceiling: an emission delay beyond this (in ticks of
  * GEN_EMIT_US) is a bounded fault. */
 #define GEN_MAX_RECOVERY_TICKS  200u
-/* Maximum recoverable pending displacement (canonical steps). */
-#define GEN_MAX_PENDING_STEPS   2000
+/* Maximum recoverable pending displacement, in canonical steps (resolution-
+ * independent of the physical microstepping).  The former 2000-step ceiling at
+ * the old 64/128 canonical resolutions represented ≈31 full steps of debt; the
+ * canonical resolution is now AXIS_CANONICAL_MICROSTEPS (256), so the ceiling is
+ * scaled 256/64 = 4× to preserve that angular meaning. */
+#define GEN_MAX_PENDING_STEPS   8000
 #define GEN_MAX_PENDING_Q       ((int64_t) GEN_MAX_PENDING_STEPS * CURVE_Q_ONE)
 
 static gptimer_handle_t s_timer;
@@ -142,7 +145,7 @@ static bool IRAM_ATTR gen_timer_isr(gptimer_handle_t timer,
         const int64_t now = esp_timer_get_time();
         for (int axis = 0; axis < 2; axis++) {
             if (s_axis[axis].pulse_high && now - s_last_rising_us[axis] >= GEN_MIN_HIGH_US) {
-                gpio_set_level((gpio_num_t) mount_profile.hardware.axes[axis].step_gpio, 0);
+                gpio_set_level((gpio_num_t) s_pins.step_gpio[axis], 0);
                 gen_axis_falling(&s_axis[axis]);
                 s_last_falling_us[axis] = now;
             }
@@ -335,6 +338,24 @@ bool gen_hw_fault(void) {
     return fault;
 }
 
+/* Reason of the first latched generator fault. */
+gen_fault_reason_t gen_hw_fault_reason(void) {
+    gen_fault_reason_t r;
+    portENTER_CRITICAL(&s_lock);
+    r = s_fault_capture.reason;
+    portEXIT_CRITICAL(&s_lock);
+    return r;
+}
+
+/* Clear the latched generator fault (host harness reset). */
+void gen_hw_clear_fault(void) {
+    portENTER_CRITICAL(&s_lock);
+    s_fault = false;
+    s_fault_captured = false;
+    s_fault_notified = false;
+    portEXIT_CRITICAL(&s_lock);
+}
+
 /* Emit the first latched generator fault's diagnostic exactly once.  The capture
  * is copied under s_lock (the same lock the ISR uses) so the read is coherent;
  * the log itself runs outside the critical section. */
@@ -491,6 +512,13 @@ static void fill_snapshot(const gen_axis_t *ax, gen_axis_snapshot_t *out) {
     out->guide_active = (ax->guide.d1 != 0)
                         && ((ax->now - ax->guide.start) < ax->guide.duration);
     out->finish = ax->finish;
+    out->seg = ax->seg;
+    out->count = ax->traj.count;
+    out->t = ax->t;
+    out->n_total = ax->traj.n_total;
+    out->quantum = ax->quantum;
+    out->dest_q = ax->dest_q;
+    out->origin_q = ax->origin_q;
 }
 
 /* Snapshot one axis; false on a bad axis or NULL output. */

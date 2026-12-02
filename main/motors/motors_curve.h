@@ -87,6 +87,14 @@ typedef struct {
 bool curve_plan_finite(int64_t distance, double v_max, double a_accel,
                        double a_decel, double h, curve_trajectory_t *traj);
 
+/* Peak velocity (steps/s) a finite move actually reaches: the cruise ceiling for
+ * a trapezoid, or the triangular apex for a short move.  This is the same
+ * trapezoid/triangle decision the planner makes internally, so callers that need
+ * the effective peak (microstep selection) reuse it instead of duplicating the
+ * formula.  Returns 0.0 for a zero distance or invalid input. */
+double curve_peak_velocity(int64_t distance, double v_max, double a_accel,
+                           double a_decel);
+
 /* Raw integral (Q, relative to the start) at tick `t`: the finite-difference
  * sum of the segments, independent of the destination.  For t >= n_total the
  * result is the final integral `disp` (the deceleration is never extrapolated).

@@ -17,9 +17,8 @@ NRM_HA = {
     "build_profile": "nrm_ha",
     "geometry": "german",
     "gear_ratio": 300.0,
-    "full_step_deg": 1.8,
-    "canonical_microsteps": 64,
-    "slew_microsteps": 8,
+    "full_step_deg": 0.9,
+    "canonical_microsteps": 256,
     "slew_speeds_dps": [1.0, 3.0, 4.5, 6.0],
     "move_axis_speeds_dps": [0.005, 0.009, 0.016, 0.029, 0.053, 0.095,
                              0.171, 0.308, 0.555, 1.0],
@@ -43,8 +42,7 @@ BFT = {
     "geometry": "fork",
     "gear_ratio": 500.0,
     "full_step_deg": 1.8,
-    "canonical_microsteps": 64,
-    "slew_microsteps": 8,
+    "canonical_microsteps": 256,
     # max_slew_dps 4 °/s → 4/6, 2, 3, 4 (the firmware prints 4/6 as "0.667").
     "slew_speeds_dps": [0.667, 2.0, 3.0, 4.0],
     "move_axis_speeds_dps": [0.005, 0.009, 0.016, 0.029, 0.053, 0.095,
@@ -70,8 +68,7 @@ MONTURITA = {
     "geometry": "german",
     "gear_ratio": 4.0,
     "full_step_deg": 1.8,
-    "canonical_microsteps": 128,
-    "slew_microsteps": 8,
+    "canonical_microsteps": 256,
     # max_slew_dps 10 °/s → 10/6, 5, 7.5, 10.
     "slew_speeds_dps": [1.667, 5.0, 7.5, 10.0],
     # max_manual_dps 4 °/s.

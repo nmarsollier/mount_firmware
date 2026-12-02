@@ -124,6 +124,29 @@ static void traj_clear(curve_trajectory_t *traj) {
     traj->v_peak_d1 = 0;
 }
 
+/* Peak velocity (steps/s) a finite move actually reaches: the cruise ceiling for
+ * a trapezoid, or the triangular apex for a short move.  Shared with the planner
+ * so the microstep selector reuses the same trapezoid/triangle decision. */
+double curve_peak_velocity(int64_t distance, double v_max, double a_accel,
+                           double a_decel) {
+    if (distance == 0 || !isfinite(v_max) || !isfinite(a_accel) || !isfinite(a_decel)
+        || v_max <= 0.0 || a_accel <= 0.0 || a_decel <= 0.0) {
+        return 0.0;
+    }
+    if (distance == INT64_MIN) {
+        return 0.0;
+    }
+    uint64_t abs_dist = (distance > 0) ? (uint64_t) distance
+                                       : (uint64_t) (-(distance + 1)) + 1;
+    const double D = (double) abs_dist;
+    const double d_a = (v_max * v_max) / (2.0 * a_accel);
+    const double d_d = (v_max * v_max) / (2.0 * a_decel);
+    if (D >= d_a + d_d) {
+        return v_max;   /* trapezoid: cruise reached */
+    }
+    return sqrt(2.0 * D * a_accel * a_decel / (a_accel + a_decel));   /* triangle */
+}
+
 /* Plan a finite trapezoidal/triangular move from rest to rest. */
 bool curve_plan_finite(int64_t distance, double v_max, double a_accel,
                        double a_decel, double h, curve_trajectory_t *traj) {
@@ -155,17 +178,19 @@ bool curve_plan_finite(int64_t distance, double v_max, double a_accel,
 
     /* Continuous trapezoidal profile; a move shorter than the two ramp legs
      * degenerates to a triangle whose apex sits below v_max. */
-    const double d_a = (v_max * v_max) / (2.0 * a_accel);
-    const double d_d = (v_max * v_max) / (2.0 * a_decel);
+    const double v_peak = curve_peak_velocity(distance, v_max, a_accel, a_decel);
     double t_a, t_c, t_d;
-    if (D >= d_a + d_d) {
+    if (v_peak >= v_max) {
+        /* trapezoid: cruise reached */
+        const double d_a = (v_max * v_max) / (2.0 * a_accel);
+        const double d_d = (v_max * v_max) / (2.0 * a_decel);
         t_a = v_max / a_accel;
         t_d = v_max / a_decel;
         t_c = (D - d_a - d_d) / v_max;
     } else {
-        const double v_pk = sqrt(2.0 * D * a_accel * a_decel / (a_accel + a_decel));
-        t_a = v_pk / a_accel;
-        t_d = v_pk / a_decel;
+        /* triangle: apex below v_max */
+        t_a = v_peak / a_accel;
+        t_d = v_peak / a_decel;
         t_c = 0.0;
     }
 

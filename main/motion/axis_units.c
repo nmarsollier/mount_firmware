@@ -15,7 +15,7 @@
  * scale. */
 double axis_deg_per_step(void) {
     return (double) mount_profile.full_step_deg
-           / ((double) mount_profile.canonical_microsteps * (double) mount_profile.gear_ratio);
+           / ((double) AXIS_CANONICAL_MICROSTEPS * (double) mount_profile.gear_ratio);
 }
 
 /* Convert an angle to the nearest canonical microstep count. */

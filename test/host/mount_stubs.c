@@ -10,6 +10,7 @@
  * arrival compensation are deterministic for a fixed instant.
  */
 #include "mount/mount_internal.h"
+#include "axis_units.h"
 #include "mount_profile.h"
 #include <sys/time.h>
 #include <time.h>
@@ -71,7 +72,7 @@ float motors_get_dec_deg(void) { return dec_position; }
 float motors_get_ra_deg(void) { return ra_position; }
 float motors_steps_to_deg(int64_t steps) {
     float deg_per_step = mount_profile.full_step_deg
-                         / ((float) mount_profile.canonical_microsteps * mount_profile.gear_ratio);
+                         / ((float) AXIS_CANONICAL_MICROSTEPS * mount_profile.gear_ratio);
     return (float) steps * deg_per_step;
 }
 float motors_get_slewing_speed(int speed_rate) {

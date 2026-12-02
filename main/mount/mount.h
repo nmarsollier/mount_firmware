@@ -156,7 +156,7 @@ MountResult mount_pulse_guide(GuideDirection direction, uint32_t duration_ms);
  * per-axis "guiding disabled" value: a PulseGuide toward a disabled axis is
  * rejected while the other axis keeps working.
  */
-#define MOUNT_MAX_GUIDE_RATE_DPS 1.0f
+#define MOUNT_MAX_GUIDE_RATE_DPS MOTORS_MAX_GUIDE_RATE_DPS
 
 /* True if `rate_dps` is a valid guide rate (finite, 0 .. 1 deg/s). */
 bool mount_guide_rate_is_valid(float rate_dps);
