@@ -3,6 +3,7 @@ import pytest
 
 from conftest import (
     assert_goto_duration,
+    home_to_origin,
     setup_site_time,
     wait_not_moving,
     wait_slewing,
@@ -53,8 +54,7 @@ def test_goto_stop_cancels_tracking_resume(proto):
     resume is dropped with it — the mount must not silently restart tracking.
     """
     setup_site_time(proto)
-    proto.action("home")
-    wait_not_moving(proto)
+    home_to_origin(proto)
     proto.control(tracking="sidereal")
     wait_tracking(proto, "sidereal")
 

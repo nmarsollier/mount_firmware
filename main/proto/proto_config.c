@@ -8,6 +8,7 @@
  */
 #include "proto_internal.h"
 
+#include <math.h>
 #include <stdio.h>
 #include <string.h>
 #include <time.h>
@@ -41,11 +42,15 @@ void proto_handle_config(const char *req, uint32_t id, char *out, size_t cap) {
     if (proto_json_has_key(req, "lat")) {
         if (!proto_json_get_float(req, "lat", &f)) {
             if (err[0] == '\0') snprintf(err, sizeof(err), "lat must be a number");
+        } else if (!isfinite(f) || f < -90.0f || f > 90.0f) {
+            if (err[0] == '\0') snprintf(err, sizeof(err), "lat must be -90..90");
         } else { settings.lat = f; site_changed = true; }
     }
     if (proto_json_has_key(req, "lon")) {
         if (!proto_json_get_float(req, "lon", &f)) {
             if (err[0] == '\0') snprintf(err, sizeof(err), "lon must be a number");
+        } else if (!isfinite(f) || f < -180.0f || f > 180.0f) {
+            if (err[0] == '\0') snprintf(err, sizeof(err), "lon must be -180..180");
         } else { settings.lon = f; site_changed = true; }
     }
     if (proto_json_has_key(req, "elevation")) {
@@ -99,14 +104,28 @@ void proto_handle_config(const char *req, uint32_t id, char *out, size_t cap) {
         }
     }
 
-    /* Apply only if every present field parsed and validated cleanly. */
+    /* Apply only if every present field parsed and validated cleanly.  The guide
+     * rates are validated and written FIRST, atomically (mount_set_guide_rates
+     * checks the active resolution and writes both axes under the control lock),
+     * so a rejected pair changes neither axis and no other field is applied.
+     * The site range was already validated above, so the site write below cannot
+     * fail on validation (only NVS, which is best-effort). */
+    if (err[0] == '\0' && (guide_ra_set || guide_dec_set)) {
+        MotorsGuideRates current = mount_get_guide_rates();
+        float ra = guide_ra_set ? new_guide_ra : current.ra;
+        float dec = guide_dec_set ? new_guide_dec : current.dec;
+        if (mount_set_guide_rates(ra, dec)) {
+            changed = true;
+        } else {
+            snprintf(err, sizeof(err),
+                     "guide rate too high for the active resolution");
+        }
+    }
     if (err[0] == '\0' && site_changed) {
         MountResult r = mount_settings_update(settings);
         record_error(&r, err, sizeof(err));
         if (r.ok) changed = true;
     }
-    if (err[0] == '\0' && guide_ra_set) { mount_set_guide_rate_ra(new_guide_ra); changed = true; }
-    if (err[0] == '\0' && guide_dec_set) { mount_set_guide_rate_dec(new_guide_dec); changed = true; }
     if (err[0] == '\0' && utc_set) {
         MountResult r = mount_set_system_time(utc);
         record_error(&r, err, sizeof(err));
@@ -128,6 +147,7 @@ void proto_handle_config(const char *req, uint32_t id, char *out, size_t cap) {
     }
 
     MountSettings cur = mount_get_visible_status().settings;
+    MotorsGuideRates rates = mount_get_guide_rates();
     char utc_buf[32];
     format_utc_now(utc_buf, sizeof(utc_buf));
     proto_buf_append(out, cap, &len,
@@ -138,5 +158,5 @@ void proto_handle_config(const char *req, uint32_t id, char *out, size_t cap) {
         (unsigned long) id, (unsigned long) proto_config_rev(),
         utc_buf,
         cur.lat, cur.lon, cur.elevation,
-        mount_get_guide_rate_ra(), mount_get_guide_rate_dec());
+        rates.ra, rates.dec);
 }

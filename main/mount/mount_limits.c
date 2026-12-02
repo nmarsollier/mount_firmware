@@ -1,9 +1,8 @@
 /* Mount - mount_limits.c
  *
- * Purpose: bridge the serial protocol to the motors limits subsystem.
- *
- * Validates mount state (rejects if motors are in ERROR) and maps
- * action strings to the corresponding motors_limits setters.
+ * Define the mechanical axis limits and the home reference from the current
+ * physical position, driven by an operator action string. Refused while the
+ * motors are in ERROR.
  */
 #include "mount.h"
 #include "mount_internal.h"
@@ -12,6 +11,9 @@
 
 #include <string.h>
 
+/* Redefine an axis limit or the home reference from the current position.
+ * "set_home" moves the safety origin, so it is only for explicit operator
+ * requests — never an automatic correction. */
 MountResult mount_limits_set(const char *action) {
     if (mount_is_error()) {
         return mount_result_error_state();

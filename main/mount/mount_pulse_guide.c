@@ -1,14 +1,8 @@
 /* Mount - mount_pulse_guide.c
  *
- * Purpose: validate mount state for PulseGuide, map astronomical
- * directions (North/South/East/West) to signed RA/DEC speed offsets,
- * and delegate to the motors layer.
- *
- * Direction mapping (offset added to base tracking speed):
- *   East  → +RA  (move scope east relative to sky)
- *   West  → -RA  (move scope west relative to sky)
- *   North → +DEC
- *   South → -DEC
+ * PulseGuide: translate astronomical directions (North/South/East/West) into
+ * signed corrections on the physical axes, superimposed on tracking. Also owns
+ * the per-axis guide rates.
  */
 #include "mount.h"
 #include "mount_internal.h"
@@ -22,6 +16,8 @@
 
 static const char *TAG = "MOUNT_PULSE_GUIDE";
 
+/* Nudge the sky position one step in `direction`, for `duration_ms`, without
+ * disturbing tracking. Refused when the axis's guide rate is zero. */
 MountResult mount_pulse_guide(GuideDirection direction, uint32_t duration_ms) {
     if (mount_is_error()) {
         return mount_result_error_state();
@@ -40,8 +36,9 @@ MountResult mount_pulse_guide(GuideDirection direction, uint32_t duration_ms) {
         return mount_result_error("Duration out of range (1-30000 ms)");
     }
 
-    float ra_rate = mount_get_guide_rate_ra();
-    float dec_rate = mount_get_guide_rate_dec();
+    MotorsGuideRates rates = mount_get_guide_rates();
+    float ra_rate = rates.ra;
+    float dec_rate = rates.dec;
 
     MotorResultCode rc;
     switch (direction) {
@@ -119,32 +116,30 @@ MountResult mount_pulse_guide(GuideDirection direction, uint32_t duration_ms) {
     return motors_result_code_error_result(rc);
 }
 
-/* ── Guide rate storage (deg/s) — per axis ── */
+/* ── Guide rate storage (deg/s) — per axis ──
+ *
+ * The physical guide speeds are stored in the motors layer (the resolution
+ * selection needs them); this module owns the public validation and delegates.
+ */
 
-static float s_guide_rate_ra  = TRACKING_SPEED_SIDEREAL_DPS * 0.5f;
-static float s_guide_rate_dec = TRACKING_SPEED_SIDEREAL_DPS * 0.5f;
-
+/* True when `rate_dps` is a finite guide rate within the accepted range. */
 bool mount_guide_rate_is_valid(float rate_dps) {
     return isfinite(rate_dps)
            && rate_dps >= 0.0f
            && rate_dps <= MOUNT_MAX_GUIDE_RATE_DPS;
 }
 
-bool mount_set_guide_rate_ra(float rate_dps) {
-    if (!mount_guide_rate_is_valid(rate_dps)) {
+/* Store both guide rates together; rejects (and keeps both old values) when
+ * either is invalid or the pair is incompatible with the active resolution. */
+bool mount_set_guide_rates(float ra_rate, float dec_rate) {
+    if (!mount_guide_rate_is_valid(ra_rate)
+        || !mount_guide_rate_is_valid(dec_rate)) {
         return false;
     }
-    s_guide_rate_ra = rate_dps;
-    return true;
+    return motors_set_guide_rates(ra_rate, dec_rate);
 }
 
-bool mount_set_guide_rate_dec(float rate_dps) {
-    if (!mount_guide_rate_is_valid(rate_dps)) {
-        return false;
-    }
-    s_guide_rate_dec = rate_dps;
-    return true;
+/* Coherent snapshot of both guide rates. */
+MotorsGuideRates mount_get_guide_rates(void) {
+    return motors_get_guide_rates();
 }
-
-float mount_get_guide_rate_ra(void)           { return s_guide_rate_ra; }
-float mount_get_guide_rate_dec(void)          { return s_guide_rate_dec; }

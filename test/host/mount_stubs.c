@@ -10,6 +10,7 @@
  * arrival compensation are deterministic for a fixed instant.
  */
 #include "mount/mount_internal.h"
+#include "axis_units.h"
 #include "mount_profile.h"
 #include <sys/time.h>
 #include <time.h>
@@ -71,7 +72,7 @@ float motors_get_dec_deg(void) { return dec_position; }
 float motors_get_ra_deg(void) { return ra_position; }
 float motors_steps_to_deg(int64_t steps) {
     float deg_per_step = mount_profile.full_step_deg
-                         / ((float) mount_profile.canonical_microsteps * mount_profile.gear_ratio);
+                         / ((float) AXIS_CANONICAL_MICROSTEPS * mount_profile.gear_ratio);
     return (float) steps * deg_per_step;
 }
 float motors_get_slewing_speed(int speed_rate) {
@@ -82,7 +83,6 @@ float motors_get_slewing_speed(int speed_rate) {
         default: return 4.0f;
     }
 }
-bool motors_status_is_error(MotorsStatus s) { return s == MOTORS_STATUS_ERROR; }
 const char *motors_status_to_string(MotorsStatus s) { (void) s; return "ready"; }
 MountResult mount_result_error(const char *msg) { return (MountResult){false, msg}; }
 MountResult mount_result_ok(void) { return (MountResult){true, "OK"}; }
@@ -99,6 +99,26 @@ MotorResultCode motors_slew_to_angle(float ra_deg, float dec_deg, int speed_rate
 MotorResultCode motors_pulse_guide_start(int axis, float offset, uint32_t duration) {
     guide_axis = axis; guide_offset = offset; guide_duration = duration;
     return MOTOR_OK;
+}
+
+/* Guide rate storage (motors layer) — stubbed for this mount-only build. */
+static float guide_rate_ra  = TRACKING_SPEED_SIDEREAL_DPS * 0.5f;
+static float guide_rate_dec = TRACKING_SPEED_SIDEREAL_DPS * 0.5f;
+
+MotorsGuideRates motors_get_guide_rates(void) {
+    MotorsGuideRates r = { guide_rate_ra, guide_rate_dec };
+    return r;
+}
+
+bool motors_set_guide_rates(float ra_rate, float dec_rate) {
+    guide_rate_ra  = ra_rate;
+    guide_rate_dec = dec_rate;
+    return true;
+}
+
+bool motors_guide_rates_fit(float ra_rate, float dec_rate) {
+    (void) ra_rate; (void) dec_rate;
+    return true;
 }
 
 /* Simplify the ABI used by the Python tests. */

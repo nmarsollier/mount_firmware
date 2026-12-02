@@ -1,17 +1,13 @@
 /* Mount - mount_park.c
  *
- * Purpose: park the mount safely.
+ * Park the mount: settle it into a safe rest position with tracking disabled.
  */
 #include "mount.h"
 #include "mount_internal.h"
 
 #include "motors.h"
 
-/*
- * Business use case: park the mount.
- *
- * Objective: leave the equipment in a safe rest state with tracking disabled.
- */
+/* Park the mount. Idempotent when already PARKED. */
 MountResult mount_park(void) {
     if (mount_is_error()) {
         return mount_result_error_state();

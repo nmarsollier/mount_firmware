@@ -58,9 +58,9 @@ void setup_init(void) {
 
     /* Configure the two TMC2209s (UART + registers) before the motors so
      * motors_init() can detect whether the drivers are alive.  The initial
-     * resolution is the profile's canonical (tracking) microsteps.  Logs its own
+     * resolution is the finest allowed physical resolution.  Logs its own
      * failure. */
-    tmc2209_hw_init(mount_profile.canonical_microsteps);
+    tmc2209_hw_init(MOTORS_MAX_MICROSTEPS);
 
     esp_err_t motors_err = motors_init();
     if (motors_err != ESP_OK) {

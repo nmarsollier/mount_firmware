@@ -7,8 +7,6 @@
 
 #include "geometry/mount_geometry.h"
 
-/* MotorAxis is defined in rest/rest.h */
-
 typedef struct {
     float lat;
     float lon;
@@ -21,10 +19,8 @@ typedef struct {
     const char *message;
 } MountResult;
 
-/*
- * Astronomical guide directions — serial protocol `guide` input.
- * Mapped to physical axis signs inside the mount layer.
- */
+/* Astronomical guide directions as reported by clients. The mount layer maps
+ * each one to a signed correction on the physical axes. */
 typedef enum {
     GUIDE_DIRECTION_NORTH = 0,
     GUIDE_DIRECTION_SOUTH = 1,
@@ -35,27 +31,8 @@ typedef enum {
 /* Coordinate types (EquatorialCoordinates, AxisCoordinates,
  * PierSideRequirement) live in geometry/mount_geometry.h. */
 
-/* Formatted astronomical coordinate types. */
+/* Active site settings snapshot (CONFIG). */
 typedef struct {
-    int hours;
-    int minutes;
-    float seconds;
-} RaHMS;
-
-typedef struct {
-    int sign; /* +1 or -1 */
-    int degrees;
-    int minutes;
-    float seconds;
-} DecDMS;
-
-typedef struct {
-    MotorsStatus status;
-    TrackingMode tracking;
-    RaHMS ra;
-    DecDMS dec;
-    float lst_hours;    /* Local sidereal time (hours) */
-    int pier_side;      /* 0 = pierEast (normal), 1 = pierWest (flipped) */
     MountSettings settings;
 } VisibleStatusData;
 
@@ -66,134 +43,94 @@ bool equatorial_to_axis(EquatorialCoordinates eq, AxisCoordinates current,
 
 EquatorialCoordinates axis_to_equatorial(AxisCoordinates axis);
 
-/* Convert decimal RA hours to HMS and DEC degrees to DMS. */
-RaHMS ra_hours_to_hms(float ra_hours);
-
-DecDMS dec_deg_to_dms(float dec_deg);
-
 /* Public API */
 
 /*
- * mount_init
- * ----------------
- * Initialize mount module state. Prepares internal structures so the mount
- * can accept high-level commands (slew-to-coordinates, tracking, park/unpark). This is a
- * hardware-agnostic initialization point; it does not perform physical moves.
+ * Load the persisted site configuration so go-to, tracking and park/unpark can
+ * be served. Performs no physical motion.
  */
 void mount_init(void);
 
 /*
- * mount_get_visible_status_data
- * -----------------------------
- * Return the current status view that the serial protocol and its clients consume.
- * The structure contains motors-derived status, current tracking mode,
- * RA/DEC coordinates, LST, pier side, and persisted settings.
+ * Return the active site settings snapshot.
  */
 VisibleStatusData mount_get_visible_status(void);
 
 /*
- * mount_set_tracking
- * ------------------
- * Set the mount's tracking mode (sidereal, lunar, solar, manual, none).
- * Parameter: `tracking` - desired TrackingMode. Returns a MountResult that
- * indicates whether the request was accepted and includes a short message.
+ * Select how the mount compensates for the sky's apparent motion (sidereal,
+ * lunar, solar, manual or none). `tracking` is the desired mode; the result
+ * reports acceptance.
  */
 MountResult mount_set_tracking(TrackingMode tracking);
 
 /*
- * mount_slew_to_coordinates
- * -------------------------
- * Start an asynchronous slew to the requested equatorial coordinates.
- * Parameters:
- *  - `ra` (hours): right ascension in hours.
- *  - `dec` (degrees): declination in degrees.
- *  - `speed_rate` (1..4): requested speed profile (higher = faster).
- *  - `required` (PierSideRequirement): AUTO applies the asymmetric meridian
- *    policy (see PierSideRequirement); EAST/WEST force that side and reject if
- *    unreachable.
- * Returns a MountResult describing acceptance or rejection.
+ * Start an asynchronous go-to to the requested equatorial coordinates.
+ *  - `ra` (hours), `dec` (degrees): target position.
+ *  - `speed_rate`: requested speed profile (higher = faster).
+ *  - `required`: AUTO applies the asymmetric meridian policy; EAST/WEST force
+ *    that pier side and reject the target when it is unreachable from there.
+ * The result reports acceptance or the rejection reason.
  */
 MountResult mount_slew_to_coordinates(float ra, float dec, int speed_rate,
                                      PierSideRequirement required);
 
 /*
- * mount_destination_side_of_pier
- * -------------------------------
- * Predict, without moving, which pier side (0 = east, 1 = west) a goto to the
- * given equatorial position would select at this instant.  Uses the same
- * selection as mount_slew_to_coordinates, so the prediction matches what a real
- * goto would do.  Returns a MountResult; on success *side is set, on failure
- * (time not synced, target unreachable) the result carries the reason.
+ * Predict, without moving, which pier side (0 = east, 1 = west) a go-to to the
+ * given equatorial position would select right now. Uses the same selection as
+ * mount_slew_to_coordinates, so the prediction matches a real go-to. On success
+ * *side is set; on failure the result carries the reason.
  */
 MountResult mount_destination_side_of_pier(float ra, float dec, int *side);
 
 /*
- * mount_stop
- * ----------
- * Stop any ongoing motion immediately and leave the mount in the READY
- * state. Returns a MountResult indicating success or reason for failure.
+ * Stop any ongoing motion immediately and return the mount to READY.
  */
 MountResult mount_stop(void);
 
 /*
- * mount_park
- * ----------
- * Move the mount to its defined parking position and mark it as PARKED.
- * This is a high-level operation (may be asynchronous); the result reports
- * whether the request was accepted.
+ * Move the mount to its defined parking position and mark it PARKED. May be
+ * asynchronous; the result reports acceptance.
  */
 MountResult mount_park(void);
 
 /*
- * mount_unpark
- * ------------
- * Take the mount out of the parked state and prepare it for motion. Returns
- * a MountResult describing the outcome.
+ * Take the mount out of the parked state so pointing, tracking and sync are
+ * accepted again.
  */
 MountResult mount_unpark(void);
 
 /*
- * mount_update_settings
- * ---------------------
- * Persist and apply user-provided mount settings (location and elevation).
- * Parameter: `settings` - settings structure with latitude, longitude and
- * elevation. Returns success/failure.
+ * Apply and persist user-provided site settings (latitude, longitude,
+ * elevation).
  */
 MountResult mount_settings_update(MountSettings settings);
 
+/* Set the system clock from an ISO-8601 UTC timestamp. */
 MountResult mount_set_system_time(const char *iso_time);
 
-/* Validate an ISO-8601 UTC timestamp string without applying it. */
+/* Validate an ISO-8601 UTC timestamp without applying it. */
 bool mount_time_string_is_valid(const char *iso_time);
 
 /* True once a valid system time has been set — gates GOTO. */
 bool mount_time_is_valid(void);
 
-/*
- * Move the mount to its home position.
- */
+/* Drive the mount to its home position (the reference origin). */
 MountResult mount_home(void);
 
 /*
- * mount_move_axis
- * ---------------
- * Request a small relative move on a single physical axis. Parameters:
- *  - `axis`: which axis to move (RA or DEC).
- *  - `degrees`: delta in degrees to move (positive/negative allowed).
- *  - `speed`: requested speed profile (module may enforce limits).
- * This is the public single-axis move API and returns acceptance info.
+ * Request a small relative move on a single physical axis.
+ *  - `degrees`: delta to move (positive or negative).
+ *  - `speed_rate`: requested speed profile (limits are still enforced).
+ * Returns acceptance information.
  */
 MountResult mount_move_axis_ra(float degrees, int speed_rate);
 
 MountResult mount_move_axis_dec(float degrees, int speed_rate);
 
 /*
- * mount_move_axis_speed
- * ------------------------
- * Move one or both axes continuously at the given rates in deg/s until
- * a subsequent call with both rates = 0 (or STOP / PARK) halts motion.
- * Positive = forward, negative = reverse.  Used by MoveAxis and manual
- * centering controls.
+ * Drive one or both axes continuously at the given rates in deg/s until a
+ * subsequent call with both rates zero (or STOP / PARK) halts motion.
+ * Positive = forward, negative = reverse. Backs MoveAxis and manual centering.
  */
 MountResult mount_set_move_axis_speed(float ra_speed, float dec_speed);
 
@@ -205,48 +142,45 @@ MountResult mount_set_move_axis_rate(int axis, float rate);
 float mount_get_lst(void);
 
 /*
- * mount_pulse_guide
- * -----------------
- * Execute a guide pulse on the specified astronomical direction for the
- * given duration in milliseconds.  Rejected if the mount is not READY
- * or TRACKING.  Coexists with tracking.
- *
- * Guide rate is read from the per-axis guide rate stored in this module.
+ * Execute a guide pulse toward one astronomical direction for the given
+ * duration. Only accepted while READY or TRACKING, and it coexists with
+ * tracking. The pulse uses the stored per-axis guide rate.
  */
 MountResult mount_pulse_guide(GuideDirection direction, uint32_t duration_ms);
 
 /*
  * Guide rate contract (degrees/second).
  *
- * Rates are positive angles in deg/s; the default is 0.5 × sidereal.  The
- * accepted range is 0 .. MOUNT_MAX_GUIDE_RATE_DPS (the gateway's 0..1 deg/s
- * contract).  Zero is a valid, explicit per-axis "guiding disabled" value:
- * PulseGuide to a disabled axis is rejected before enqueueing, while the other
- * axis keeps working.
+ * Rates are positive angles in deg/s; the default is half sidereal. The
+ * accepted range is 0 .. MOUNT_MAX_GUIDE_RATE_DPS. Zero is a valid, explicit
+ * per-axis "guiding disabled" value: a PulseGuide toward a disabled axis is
+ * rejected while the other axis keeps working.
  */
-#define MOUNT_MAX_GUIDE_RATE_DPS 1.0f
+#define MOUNT_MAX_GUIDE_RATE_DPS MOTORS_MAX_GUIDE_RATE_DPS
 
 /* True if `rate_dps` is a valid guide rate (finite, 0 .. 1 deg/s). */
 bool mount_guide_rate_is_valid(float rate_dps);
 
 /*
- * mount_set_guide_rate / mount_get_guide_rate
- * -------------------------------------------
- * Store or retrieve the guide rate per axis in degrees/second.
- * Kept separate to expose independent RA and DEC guide-rate properties.
+ * Validate and store both guide rates together, in degrees/second.
  *
- * The setters return false and leave the stored rate unchanged when
- * `rate_dps` is not a valid guide rate (negative, above 1 deg/s, or
- * non-finite).  They never coerce an invalid value into a default.
+ * Returns false — leaving BOTH stored rates unchanged — when either rate is
+ * invalid or when the new pair would need a coarser resolution than the one
+ * committed to an active session (tracking or an in-flight correction).  The
+ * validation and the write are atomic: a rejected request changes neither axis.
  */
-bool mount_set_guide_rate_ra(float rate_dps);
-bool mount_set_guide_rate_dec(float rate_dps);
-float mount_get_guide_rate_ra(void);
-float mount_get_guide_rate_dec(void);
+bool mount_set_guide_rates(float ra_rate, float dec_rate);
+
+/* Coherent snapshot of both guide rates (delegates to motors_get_guide_rates). */
+MotorsGuideRates mount_get_guide_rates(void);
 
 /*
- * Set an axis limit or home position from the current physical position.
+ * Redefine an axis limit or the home reference from the current physical
+ * position.
  * action: "set_home" | "set_ra_left" | "set_ra_right" |
- *         "set_dec_left" | "set_dec_right"
+ *         "set_dec_left" | "set_dec_right" | "clear_limits"
+ *
+ * "set_home" redefines the safety reference origin; it must only be invoked on
+ * an operator's explicit request, never as automatic recovery.
  */
 MountResult mount_limits_set(const char *action);

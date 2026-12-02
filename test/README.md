@@ -20,14 +20,26 @@ identity and `CAPABILITIES`; every other expectation is derived from
 
 ```text
 test/host/           host harness (no hardware): compiles the production
-                     mount/motors C (scheduler, queue, motion loop, RMT
-                     encoding) with RTOS/RMT/time mocked
+                     mount/motors/motion/tmc C (motion task, Q28.36 generator,
+                     GPTimer step generation) with RTOS/GPTimer/time mocked
   harness.py         ctypes bindings + STEP observability + polling helpers
-  test_mount_guard.py    redundant manual-zero guard + guide-rate validation
-  test_phd_calibration.py  PHD2-style guide sequence, RMT fault injection
-  test_fork.py       coordinate/guide math (mount_coordinate_tools + GOTO),
-                     compiled with motors/clock mocked against an oracle
-  mount_stubs.c      motors/clock mocks for the test_fork.py compile
+  host_main.c        harness C entry points (mount/motors/generator exposures)
+  host_gptimer.c     GPTimer + GPIO mock (records every STEP transmission)
+  tmc_stubs.c        TMC2209 stub (resolution/chopper state)
+  test_curve_math.py       Q28.36 math + finite-difference/trajectory oracle
+  test_step_generator.py   per-axis generator (finite/velocity/guide)
+  test_home_exact.py       HOME exactness (microstep refinement)
+  test_microsteps_select.py  selector (pulse budget, powers of two)
+  test_peak_selection.py   peak-velocity selection for short/trapezoidal slews
+  test_tracking_resolution.py  tracking/guiding resolution selection
+  test_slew_admission.py   SLEW admission vs tracking/queue
+  test_slew_completion.py  slew destination quantization + completion
+  test_slew_duration.py    ramp duration vs the oracle
+  test_mount_guard.py      redundant manual-zero guard + guide-rate validation
+  test_move_axis_setpoint.py  MoveAxis setpoint semantics
+  test_stop_barrier.py     STOP barrier and rest confirmation
+  test_profile_contract.py profile scale/polarity/speeds/limits contract
+  test_fork*.py            fork coordinate/guide math against an oracle
 
 test/proto/          serial protocol acceptance suite
   client.py          serial client (framing, request/response, error taxonomy)
@@ -99,9 +111,9 @@ python3 -m pytest -k "park"     # by name
 so it reports success only when *all three* mounts ran.  With `NRM_TEST_PROFILE`
 set, the suite aborts if the connected device reports a different `device_id`.
 
-The host harness runs the *production* mount/motors C — the command queue,
-the motion task, `tracking_loop_rmt`, and the RMT encoding — with only RTOS,
-time and the RMT/GPIO peripherals mocked.  It observes the actual STEP
+The host harness runs the *production* mount/motors/motion/tmc C — the motion
+task, the Q28.36 trajectory generator and the GPTimer step generation — with only
+RTOS, time and the GPTimer/GPIO peripherals mocked.  It observes the actual STEP
 transmissions per axis (not a stub that fakes movement), so a suppressed DEC
 output that still ACKs `ok` makes the nominal sequence fail.  It requires only
 `cc` and Python 3 (no ESP-IDF, no board).

@@ -79,6 +79,10 @@ esp_err_t tmc2209_set_chop_mode(TmcChopMode mode)
     } else {
         ESP_LOGE(TAG, "chop mode switch to %s failed — not trusted",
                  spread_cycle ? "SpreadCycle" : "StealthChop");
+        /* A partially-applied switch leaves one driver's GCONF changed and the
+         * other's unchanged.  Invalidate the microstep cache so no motion is
+         * planned against an inconsistent pair. */
+        tmc_microsteps = 0;
     }
 
     tmc_uart_unlock();

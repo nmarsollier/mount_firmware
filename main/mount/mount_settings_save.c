@@ -1,6 +1,6 @@
 /* Mount - mount_settings_save.c
  *
- * Purpose: persist mount settings in NVS.
+ * Persist site settings to NVS so the configuration survives restarts.
  */
 #include "mount_internal.h"
 #include "utils/utils.h"
@@ -14,11 +14,7 @@
 static const char *TAG = "MOUNT_SETTINGS_SAVE";
 static const char *NVS_NAMESPACE = "mount";
 
-/*
- * Business use case: persist the current mount configuration.
- *
- * Objective: keep site settings across restarts without manual reconfiguration.
- */
+/* Write the given site settings to NVS. */
 void mount_settings_save(const MountSettings *settings) {
     if (settings == NULL) {
         ESP_LOGE(TAG, "Invalid settings pointer");

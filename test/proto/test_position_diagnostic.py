@@ -82,19 +82,30 @@ def _move_axis_travel(rate, duration):
     return abs(rate) * duration + abs(rate) * 0.2
 
 
+def _round_to_multiple(v, m):
+    """Redondeo a múltiplo (mitad hacia arriba), idéntico al firmware."""
+    mag = abs(v)
+    q = mag // m
+    if (mag % m) * 2 >= m:
+        q += 1
+    return q * m if v >= 0 else -q * m
+
+
 def _move_axis_and_confirm(proto, caps, axis, delta, speed):
     """Mueve ``axis`` ``delta`` grados y confirma que el desplazamiento alcanzó el
-    valor cuantizado esperado (resolución de CAPABILITIES) antes de continuar."""
+    valor cuantizado esperado (resolución de CAPABILITIES y quantum del slew)."""
     step_key = "ra_steps" if axis == "ra" else "dec_steps"
     start = axis_position(proto)[step_key]
     proto.action("move", axis=axis, degrees=delta, speed=speed)
     wait_not_moving(proto)
     got = axis_position(proto)[step_key] - start
-    # Redondeo idéntico al del firmware (motors_deg_to_steps): truncar(x + s·0.5).
-    expected = int(delta / deg_per_step(caps) + (0.5 if delta >= 0 else -0.5))
-    assert abs(got - expected) <= 1, (
+    # El destino se cuantiza a la retícula de la resolución activa del slew.
+    quantum = caps["canonical_microsteps"] // proto.state()["microsteps"]
+    target = int(delta / deg_per_step(caps) + (0.5 if delta >= 0 else -0.5))
+    expected = _round_to_multiple(target, quantum)
+    assert got == expected, (
         f"move {axis} {delta}°: {got} pasos obtenidos, {expected} esperados "
-        f"(resolución {deg_per_step(caps):.6f}°/paso)")
+        f"(resolución {deg_per_step(caps):.6f}°/paso, quantum {quantum})")
     return got
 
 
@@ -225,34 +236,33 @@ def test_diag_move_axis_continuous(proto, caps):
 # ── D. cambios de microstepping ─────────────────────────────────────────────
 
 def test_diag_microstepping(proto, caps):
-    """D. Alterna slew grueso (resolución de slew) y MoveAxis fino (canónica).
+    """D. Resolución física automática en slew y MoveAxis.
 
-    El slew supera ``gentle_distance_deg`` para forzar el cambio a la resolución
-    de slew (y de vuelta a canónica); el desplazamiento se deriva de los límites
-    efectivos, sin modificar límites.
+    La resolución se selecciona por velocidad (slew rápido → menor resolución,
+    MoveAxis lento → mayor), sin que los contadores canónicos pierdan coherencia.
+    El desplazamiento se deriva de los límites efectivos, sin modificar límites.
     """
     home_to_origin(proto)
     gentle = caps["slew"]["gentle_distance_deg"]
     delta = _round_trip_delta(proto, caps, "dec", gentle + 1.0)
     if delta <= gentle:
-        pytest.skip(f"sin recorrido para un slew grueso (delta={delta} <= gentle={gentle})")
+        pytest.skip(f"sin recorrido para un slew (delta={delta} <= gentle={gentle})")
 
     rec = {
         "scenario": "cambio de microstepping",
         "delta_deg": delta,
         "gentle_distance_deg": gentle,
         "canonical_microsteps": caps["canonical_microsteps"],
-        "slew_microsteps": caps["slew_microsteps"],
         "resolution_deg_per_step": deg_per_step(caps),
         "start": _snapshot(proto),
         "legs": [],
     }
-    # Slew grueso de ida y vuelta.
+    # Slew de ida y vuelta.
     rec["legs"].append(_move_axis_and_confirm(proto, caps, "dec", +delta, 4))
     rec["legs"].append(_move_axis_and_confirm(proto, caps, "dec", -delta, 4))
     _assert_net_zero(proto, caps, rec)
 
-    # MoveAxis fino (resolución canónica) para ejercitar el regreso a fina.
+    # MoveAxis lento (mayor resolución) para ejercitar el regreso a fina.
     v = 0.5 * caps["move_axis_speeds_dps"][-1]
     _require_headroom(proto, "dec", _move_axis_travel(v, 0.5), "MoveAxis fino")
     proto.control(manual_dec_dps=v)

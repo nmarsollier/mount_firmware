@@ -1,12 +1,11 @@
-"""Host tests — the slew-duration estimator mirrors the firmware ramp profile.
+"""Host tests — the slew-duration estimator mirrors the firmware time-based ramp.
 
-motors_slew_duration_seconds() is what mount_slew_to_coordinates.c uses to
-predict a goto's arrival time and compensate for the sky rotation during the
-move.  It must reproduce the ramp profile the motion task actually applies
-(constant MIN_SLEW below the short-slew threshold, a speed cap below the
-gentle-slew threshold, then a trapezoidal/triangular accel-decel) rather than
-assume a constant commanded speed.  Validated against the independent Python
-oracle (test/proto/oracle.py) — the same model the serial goto tests trust.
+slew_ramp_duration() is what mount_slew_to_coordinates.c uses to predict a
+goto's arrival time and compensate for the sky rotation during the move.  It
+must reproduce the trapezoid/triangle the generator actually executes
+(constant acceleration, zero start/end velocity), rather than assume a constant
+commanded speed.  Validated against the independent Python oracle
+(test/proto/oracle.py) — the same model the serial goto tests trust.
 """
 import os
 import sys
@@ -26,12 +25,8 @@ class SlewDurationTests(unittest.TestCase):
         # Build the ramp the oracle needs from the compiled profile, so it
         # matches whichever profile was selected (read from the firmware).
         cls.ramp = {
-            "min_speed_dps": cls.h.lib.host_slew_min_speed_dps(),
-            "short_distance_deg": cls.h.lib.host_slew_short_distance_deg(),
-            "gentle_distance_deg": cls.h.lib.host_slew_gentle_distance_deg(),
-            "gentle_max_dps": cls.h.lib.host_slew_gentle_max_dps(),
-            "accel_distance_deg": cls.h.lib.host_slew_accel_deg(),
-            "decel_distance_deg": cls.h.lib.host_slew_decel_deg(),
+            "accel_dps2": cls.h.lib.host_slew_accel_dps2(),
+            "decel_dps2": cls.h.lib.host_slew_decel_dps2(),
         }
 
     def test_matches_oracle_single_axis(self):

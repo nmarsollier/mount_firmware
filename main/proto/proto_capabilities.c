@@ -10,6 +10,7 @@
  */
 #include "proto_internal.h"
 
+#include "axis_units.h"
 #include "mount_profile.h"
 
 /* Firmware version reported in the CAPABILITIES handshake.  Kept separate from
@@ -31,14 +32,13 @@ void proto_handle_capabilities(const char *req, uint32_t id, char *out, size_t c
         "\"capabilities\":{\"axes\":[\"ra\",\"dec\"],"
         "\"geometry\":\"%s\","
         "\"gear_ratio\":%.4f,\"full_step_deg\":%.4f,"
-        "\"canonical_microsteps\":%u,\"slew_microsteps\":%u,"
+        "\"canonical_microsteps\":%u,"
         "\"slew_speeds_dps\":[",
         (unsigned long) id, (unsigned long) proto_boot_id(),
         mount_profile.id, mount_profile.name, MOUNT_FIRMWARE_VERSION,
         (mount_profile.geometry == GEOMETRY_GERMAN) ? "german" : "fork",
         mount_profile.gear_ratio, mount_profile.full_step_deg,
-        (unsigned) mount_profile.canonical_microsteps,
-        (unsigned) mount_profile.slew_microsteps);
+        (unsigned) AXIS_CANONICAL_MICROSTEPS);
 
     for (int rate = 1; rate <= 4; rate++) {
         proto_buf_append(out, cap, &len, "%s%.3f",
@@ -53,9 +53,8 @@ void proto_handle_capabilities(const char *req, uint32_t id, char *out, size_t c
 
     proto_buf_append(out, cap, &len,
         "],\"tracking_modes\":[\"none\",\"sidereal\",\"lunar\",\"solar\"],"
-        "\"slew\":{\"min_speed_dps\":%.4f,\"short_distance_deg\":%.4f,"
-        "\"gentle_distance_deg\":%.4f,\"gentle_max_dps\":%.4f,"
-        "\"accel_distance_deg\":%.4f,\"decel_distance_deg\":%.4f},"
+        "\"slew\":{\"accel_dps2\":%.4f,\"decel_dps2\":%.4f,"
+        "\"gentle_distance_deg\":%.4f,\"max_manual_dps\":%.4f},"
         "\"mechanical_limits_deg\":{\"ra_min\":%.4f,\"ra_max\":%.4f,"
         "\"dec_min\":%.4f,\"dec_max\":%.4f},"
         "\"default_limits_deg\":{\"ra_min\":%.4f,\"ra_max\":%.4f,"
@@ -64,9 +63,8 @@ void proto_handle_capabilities(const char *req, uint32_t id, char *out, size_t c
         "\"move_axis\":true,\"slew\":true,\"tracking\":true,\"sync\":false,"
         "\"meridian_flip\":%s}"
         "}}",
-        mount_profile.slew.min_speed_dps, mount_profile.slew.short_distance_deg,
-        mount_profile.slew.gentle_distance_deg, mount_profile.slew.gentle_max_dps,
-        mount_profile.slew.accel_distance_deg, mount_profile.slew.decel_distance_deg,
+        mount_profile.slew.accel_dps2, mount_profile.slew.decel_dps2,
+        mount_profile.slew.gentle_distance_deg, mount_profile.max_manual_dps,
         mount_profile.axes[AXIS_RA].hard_min_deg, mount_profile.axes[AXIS_RA].hard_max_deg,
         mount_profile.axes[AXIS_DEC].hard_min_deg, mount_profile.axes[AXIS_DEC].hard_max_deg,
         mount_profile.axes[AXIS_RA].default_min_deg, mount_profile.axes[AXIS_RA].default_max_deg,

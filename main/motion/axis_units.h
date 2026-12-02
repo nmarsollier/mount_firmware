@@ -13,6 +13,11 @@
  * mechanical limits.
  */
 
+/* Canonical internal position unit: 256 subdivisions per motor full step.  It is
+ * a firmware-wide unit, not a per-mount physical characteristic, and is
+ * independent of the physical microstep resolution the drivers run at. */
+#define AXIS_CANONICAL_MICROSTEPS 256
+
 /* Degrees per canonical microstep. */
 double axis_deg_per_step(void);
 

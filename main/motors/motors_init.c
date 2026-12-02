@@ -1,6 +1,7 @@
 /* Motors - motors_init.c
  *
- * Purpose: initialize the motors module — state, hardware, queue, and motion task.
+ * Module startup: initialize state, persisted limits, the step generator, the
+ * coordinator task and the TMC power classification.
  */
 #include "motors.h"
 #include "motors_internal.h"
@@ -24,16 +25,17 @@ MotorsState motors_state = {
 
 /*
  * Spinlock guarding the int64_t position counters (ra_steps / dec_steps)
- * against torn reads from other cores.  On a 32-bit target an int64_t
- * access is two 32-bit accesses, so readers/writers must serialize.
+ * against torn reads from other cores.  On a 32-bit target an int64_t access is
+ * two 32-bit accesses, so readers and writers must serialize.
  */
 portMUX_TYPE motors_state_lock = portMUX_INITIALIZER_UNLOCKED;
 
+/* Initialize the motors subsystem; leaves it in ERROR on any init failure. */
 esp_err_t motors_init(void) {
     esp_err_t err;
 
-    /* The control mutex serialises STOP/PARK/limits — create it once, before
-     * any control operation can run. */
+    /* Create the control serializer first, before any control operation can
+     * run. */
     err = motors_control_init();
     if (err != ESP_OK) {
         ESP_LOGE("MOTORS_INIT", "motors_control_init failed: %s", esp_err_to_name(err));
@@ -43,24 +45,18 @@ esp_err_t motors_init(void) {
     /* Load persisted axis limits (or factory defaults on first boot). */
     motors_limits_load();
 
-    err = motors_hw_init();
+    /* Initialize the GPTimer step generator (STEP/DIR GPIO + timer). */
+    err = gen_hw_init();
     if (err != ESP_OK) {
-        ESP_LOGE("MOTORS_INIT", "motors_hw_init: %s", esp_err_to_name(err));
-        motors_enter_hardware_fault();
-        return err;
-    }
-
-    err = motors_queue_init();
-    if (err != ESP_OK) {
-        ESP_LOGE("MOTORS_INIT", "motors_queue_init failed: %s", esp_err_to_name(err));
-        motors_enter_hardware_fault();
+        ESP_LOGE("MOTORS_INIT", "gen_hw_init: %s", esp_err_to_name(err));
+        motors_enter_hardware_fault("generator init failed");
         return err;
     }
 
     err = motors_motion_task_init();
     if (err != ESP_OK) {
         ESP_LOGE("MOTORS_INIT", "motors_motion_task_init failed: %s", esp_err_to_name(err));
-        motors_enter_hardware_fault();
+        motors_enter_hardware_fault("motion task init failed");
         return err;
     }
 

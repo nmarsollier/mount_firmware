@@ -20,16 +20,11 @@ class ProfileSnapshot(C.Structure):
         ("ra_reference_offset_deg", C.c_float),
         ("full_step_deg", C.c_float),
         ("gear_ratio", C.c_float),
-        ("canonical_microsteps", C.c_int),
-        ("slew_microsteps", C.c_int),
         ("max_slew_dps", C.c_float),
         ("max_manual_dps", C.c_float),
-        ("slew_min_speed_dps", C.c_float),
-        ("slew_short_distance_deg", C.c_float),
+        ("slew_accel_dps2", C.c_float),
+        ("slew_decel_dps2", C.c_float),
         ("slew_gentle_distance_deg", C.c_float),
-        ("slew_gentle_max_dps", C.c_float),
-        ("slew_accel_distance_deg", C.c_float),
-        ("slew_decel_distance_deg", C.c_float),
         ("ra_hard_min_deg", C.c_float),
         ("ra_hard_max_deg", C.c_float),
         ("ra_default_min_deg", C.c_float),
@@ -54,8 +49,6 @@ class ProfileSnapshot(C.Structure):
         ("buzzer_gpio", C.c_int),
     ]
 
-
-TMC2209_MICROSTEPS = (1, 2, 4, 8, 16, 32, 64, 128, 256)
 
 # ESP32-S3 pins that must not be used for STEP/DIR/UART/LED/buzzer (boot/strapping
 # and the UART0 console).
@@ -89,16 +82,6 @@ class ProfileInvariantTests(unittest.TestCase):
         self.assertTrue(math.isfinite(self.p.gear_ratio) and self.p.gear_ratio > 0,
                         "gear_ratio must be positive and finite")
 
-    def test_microsteps_tmc2209(self):
-        self.assertIn(self.p.canonical_microsteps, TMC2209_MICROSTEPS,
-                      "canonical_microsteps is not a TMC2209 MRES value")
-        self.assertIn(self.p.slew_microsteps, TMC2209_MICROSTEPS,
-                      "slew_microsteps is not a TMC2209 MRES value")
-
-    def test_canonical_multiple_of_slew(self):
-        self.assertEqual(self.p.canonical_microsteps % self.p.slew_microsteps, 0,
-                         "canonical_microsteps must be a whole multiple of slew_microsteps")
-
     def test_speeds_positive_finite(self):
         self.assertTrue(math.isfinite(self.p.max_slew_dps) and self.p.max_slew_dps > 0,
                         "max_slew_dps must be positive and finite")
@@ -107,16 +90,15 @@ class ProfileInvariantTests(unittest.TestCase):
 
     def test_slew_ramp_valid(self):
         self.assertTrue(
-            math.isfinite(self.p.slew_min_speed_dps) and self.p.slew_min_speed_dps > 0,
-            "slew.min_speed_dps must be positive and finite")
-        for name in ("slew_short_distance_deg", "slew_gentle_distance_deg",
-                     "slew_accel_distance_deg", "slew_decel_distance_deg"):
-            v = getattr(self.p, name)
-            self.assertTrue(math.isfinite(v) and v >= 0,
-                            f"{name} must be non-negative and finite")
+            math.isfinite(self.p.slew_accel_dps2) and self.p.slew_accel_dps2 > 0,
+            "slew.accel_dps2 must be positive and finite")
         self.assertTrue(
-            math.isfinite(self.p.slew_gentle_max_dps) and self.p.slew_gentle_max_dps > 0,
-            "slew.gentle_max_dps must be positive and finite")
+            math.isfinite(self.p.slew_decel_dps2) and self.p.slew_decel_dps2 > 0,
+            "slew.decel_dps2 must be positive and finite")
+        self.assertTrue(
+            math.isfinite(self.p.slew_gentle_distance_deg)
+            and self.p.slew_gentle_distance_deg >= 0,
+            "slew.gentle_distance_deg must be non-negative and finite")
 
     def test_mechanical_limits_ordered(self):
         self.assertTrue(

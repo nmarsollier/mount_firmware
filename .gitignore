@@ -71,3 +71,4 @@ sdkconfig.old
 # IDE CMake build directories
 cmake-build-*/
 .DS_Store
+.cache

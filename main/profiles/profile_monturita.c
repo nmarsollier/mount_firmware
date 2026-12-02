@@ -1,4 +1,7 @@
-/* Profile — profile_monturita.c — Monturita (German equatorial) data. */
+/* Profile — profile_monturita.c
+ *
+ * Monturita: link-time data for a German equatorial mount.
+ */
 #include "mount_profile.h"
 
 const MountProfile mount_profile = {
@@ -10,14 +13,12 @@ const MountProfile mount_profile = {
 
     .full_step_deg = 1.8f,
     .gear_ratio = 4.0f,
-    .canonical_microsteps = 128,
-    .slew_microsteps = 8,
     .max_slew_dps = 10.0f,
     .max_manual_dps = 4.0f,
 
     .axes = {
         [AXIS_RA] = {
-            .dir_positive_level = true, /* positive rotation -> DIR HIGH */
+            .dir_positive_level = true,
             .hard_min_deg = -180.0f,
             .hard_max_deg =  180.0f,
             .default_min_deg = -100.0f,
@@ -33,12 +34,9 @@ const MountProfile mount_profile = {
     },
 
     .slew = {
-        .min_speed_dps = 0.8f,
-        .short_distance_deg = 2.0f,
         .gentle_distance_deg = 8.0f,
-        .gentle_max_dps = 3.2f,
-        .accel_distance_deg = 5.0f,
-        .decel_distance_deg = 5.0f,
+        .accel_dps2 = 2.0f,
+        .decel_dps2 = 2.0f,
     },
 
     .hardware = {
@@ -59,7 +57,7 @@ const MountProfile mount_profile = {
             },
         },
         .led_gpio = 5,
-        .buzzer_gpio = 4,
+        .buzzer_gpio = 6,
         .irun = 12,
         .ihold = 7,
     },

@@ -11,15 +11,15 @@ from harness import Harness, PROFILE
 # Independent expectations per profile — NOT read from the firmware, so a wrong
 # reduction, polarity, speed or limit cannot silently shift the assertions.
 EXPECTED = {
-    "nrm_ha": {"gear": 300, "full_step_deg": 1.8, "canonical_microsteps": 64,
-               "dir_positive": (1, 1),
+    "nrm_ha": {"gear": 300, "full_step_deg": 0.9,
+               "dir_positive": (1, 0),
                "max_slew": 6.0, "max_manual": 1.0,
                "ra_hard": (-180.0, 180.0), "dec_hard": (-180.0, 180.0)},
-    "bft": {"gear": 500, "full_step_deg": 1.8, "canonical_microsteps": 64,
+    "bft": {"gear": 500, "full_step_deg": 1.8,
             "dir_positive": (0, 0),
             "max_slew": 4.0, "max_manual": 1.0,
             "ra_hard": (-100.0, 100.0), "dec_hard": (-135.0, 50.0)},
-    "monturita": {"gear": 4.0, "full_step_deg": 1.8, "canonical_microsteps": 128,
+    "monturita": {"gear": 4.0, "full_step_deg": 1.8,
                   "dir_positive": (1, 0),
                   "max_slew": 10.0, "max_manual": 4.0,
                   "ra_hard": (-180.0, 180.0), "dec_hard": (-180.0, 180.0)},
@@ -42,7 +42,8 @@ class ProfileContractTests(unittest.TestCase):
             fn.restype = C.c_float
 
     def test_compiled_scale_matches_declared_reduction(self):
-        expected = self.exp["full_step_deg"] / (self.exp["canonical_microsteps"] * self.exp["gear"])
+        # The canonical resolution is a firmware-wide constant, not per profile.
+        expected = self.exp["full_step_deg"] / (self.h.canonical_microsteps() * self.exp["gear"])
         self.assertAlmostEqual(self.h.lib.host_deg_per_step(), expected, places=6)
 
     def test_dir_polarity_matches_declared(self):

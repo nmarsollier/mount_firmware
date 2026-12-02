@@ -90,6 +90,9 @@ def pytest_addoption(parser):
     parser.addoption(
         "--allow-limit-modification", action="store_true", default=False,
         help="run tests that modify operational limits (development mounts only)")
+    parser.addoption(
+        "--nvs-write", action="store_true", default=False,
+        help="run the NVS/FLASH-write validation test (cache-safe GPTimer ISR)")
 
 
 def pytest_configure(config):
@@ -99,23 +102,29 @@ def pytest_configure(config):
         "markers", "geometry(*geoms): run only on the listed declared geometry")
     config.addinivalue_line(
         "markers", "modify_limits: modifies operational limits (excluded by default)")
+    config.addinivalue_line(
+        "markers", "nvs_write: issues repeated NVS/FLASH writes (cache-safe ISR validation)")
 
 
 def pytest_collection_modifyitems(config, items):
-    """Skip limit-modifying tests unless --allow-limit-modification is given.
+    """Skip limit-modifying and NVS-write tests unless their opt-in flag is given.
 
-    The protocol cannot restore arbitrary operational limits (only ``set_*`` at the
-    current position or ``clear_limits`` to factory defaults), so these tests must
-    not run against a user's configured mount.  Development mounts that are
-    prepared to have their limits changed opt in explicitly.
+    The protocol cannot restore arbitrary operational limits (only ``set_*`` at
+    the current position or ``clear_limits`` to factory defaults), so those tests
+    must not run against a user's configured mount.  Development mounts that are
+    prepared to have their limits changed opt in explicitly.  The NVS-write test
+    issues repeated FLASH writes, so it is also opt-in.
     """
-    if config.getoption("--allow-limit-modification"):
-        return
-    skip = pytest.mark.skip(reason="modifies operational limits; run with "
-                                   "--allow-limit-modification on a dev mount")
+    skip_limits = not config.getoption("--allow-limit-modification")
+    skip_nvs = not config.getoption("--nvs-write")
     for item in items:
-        if item.get_closest_marker("modify_limits"):
-            item.add_marker(skip)
+        if skip_limits and item.get_closest_marker("modify_limits"):
+            item.add_marker(pytest.mark.skip(
+                reason="modifies operational limits; run with "
+                       "--allow-limit-modification on a dev mount"))
+        if skip_nvs and item.get_closest_marker("nvs_write"):
+            item.add_marker(pytest.mark.skip(
+                reason="issues repeated NVS/FLASH writes; run with --nvs-write"))
 
 
 def _incompatible_reason(node, caps):
@@ -263,8 +272,7 @@ def celestial_dec_at_dec_axis(dec_axis_deg):
 
 def move_dec_off_pole(proto, degrees=30.0):
     """Home, then move DEC away from the reference/pole position."""
-    proto.action("home")
-    wait_not_moving(proto)
+    home_to_origin(proto)
     proto.action("move", axis="dec", degrees=degrees, speed=4)
     wait_not_moving(proto)
 
@@ -316,14 +324,44 @@ def _safe_stop(proto):
         pass
 
 
-def home_to_origin(proto, timeout=60):
+def _home_timeout(proto, st):
+    """Home duration from the current axis distances, at the effective home speed.
+
+    HOME caps its speed to ``max_manual_dps`` and uses the slew accel/decel; the two
+    axes move simultaneously, so the duration is the longer axis's ramp time.  When
+    an axis distance is not divisible by the coarse-resolution step grid the home
+    refines to the finest microsteps (the canonical 256 / max 128 = 2 steps per
+    pulse) to land exactly on the origin, and that finer resolution caps the speed
+    well below ``max_manual_dps`` — to ~0.4× for the high-reduction mounts.  The
+    0.4 factor bounds that capped speed for every profile, so the timeout covers the
+    slowest legitimate home.
+    """
+    try:
+        caps = proto.capabilities()
+        ramp = {"accel_dps2": caps["slew"]["accel_dps2"],
+                "decel_dps2": caps["slew"]["decel_dps2"]}
+        speed = caps["slew"]["max_manual_dps"] * 0.4
+    except Exception:
+        return 120.0   # conservative BFT-sized fallback
+    ra_dist = abs(st.get("ra_axis_deg", 0.0))
+    dec_dist = abs(st.get("dec_axis_deg", 0.0))
+    try:
+        duration = goto_time(ra_dist, dec_dist, speed, ramp)
+    except Exception:
+        return 120.0
+    return max(duration + 30.0, 60.0)
+
+
+def home_to_origin(proto, timeout=None):
     """Return to the existing origin and guarantee a certain, safe reference.
 
     Uses only ``action home`` (return to the *existing* origin) — never redefines
     HOME.  Any failure to return or confirm rest stops the mount (best-effort) and
     aborts the whole suite with a non-zero exit code; no other movement runs.
     """
-    _ensure_safe(proto, "before homing")
+    st = _ensure_safe(proto, "before homing")
+    if timeout is None:
+        timeout = _home_timeout(proto, st)
 
     try:
         proto.action("home")

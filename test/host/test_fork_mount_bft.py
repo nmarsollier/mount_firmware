@@ -27,6 +27,7 @@ class ForkMountBftTests(unittest.TestCase):
             "-I" + str(ROOT / "test/host/stubs"), "-I" + str(ROOT / "main"),
             "-I" + str(ROOT / "main/motors"), "-I" + str(ROOT / "main/profiles"), "-I" + str(ROOT / "main/motion"),
             str(ROOT / "main/motion/axis_units.c"),
+            str(ROOT / "main/motors/motors_curve.c"),
             str(ROOT / "main/motion/slew_ramp.c"),
             str(ROOT / "main/geometry/geometry_common.c"),
             str(ROOT / "main/geometry/geometry_fork.c"),
@@ -54,8 +55,8 @@ class ForkMountBftTests(unittest.TestCase):
         cls.lib.host_guide.restype = C.c_bool
         cls.lib.host_guide_offset.argtypes = []
         cls.lib.host_guide_offset.restype = C.c_float
-        cls.lib.mount_set_guide_rate_dec.argtypes = [C.c_float]
-        cls.lib.mount_set_guide_rate_dec.restype = C.c_bool
+        cls.lib.mount_set_guide_rates.argtypes = [C.c_float, C.c_float]
+        cls.lib.mount_set_guide_rates.restype = C.c_bool
         cls.lib.host_slew_ra.argtypes = []
         cls.lib.host_slew_ra.restype = C.c_float
         cls.lib.host_slew_dec.argtypes = []
@@ -113,7 +114,7 @@ class ForkMountBftTests(unittest.TestCase):
     def test_pulse_guide_pole_crossing_rejected(self):
         # A large SOUTH pulse starting near the reference pole (D=0) crosses it
         # and must be rejected before any enqueue.
-        self.lib.mount_set_guide_rate_dec(1.0)
+        self.lib.mount_set_guide_rates(0.5, 1.0)   # DEC rate to the ceiling
         self.lib.host_dec(0.1)
         self.assertFalse(self.lib.host_guide(1))         # SOUTH crosses D=0
         self.assertEqual(self.lib.host_guide_axis(), -1)  # no command enqueued

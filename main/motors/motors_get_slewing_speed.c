@@ -1,6 +1,6 @@
 /* Motors - motors_get_slewing_speed.c
  *
- * Purpose: return the slewing angular speed for a speed rate profile.
+ * Slewing speed for a speed rate profile: the cruise rate a go-to ramp reaches.
  */
 #include "motors.h"
 #include "motors_internal.h"

@@ -7,7 +7,7 @@
 CONFIG_ESPTOOLPY_FLASHSIZE_16MB=y
 CONFIG_ESPTOOLPY_FLASHSIZE="16MB"
 
-# CPU: 240 MHz — headroom for the motion task and RMT batch generation
+# CPU: 240 MHz — headroom for the motion task and step generation
 CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_240=y
 
 # Partition table: large single-app (3 MB factory partition)
@@ -34,10 +34,10 @@ CONFIG_TINYUSB_DESC_CDC_STRING="Mount Serial"
 # Compiler: performance optimization (-O2) instead of debug (-Og)
 CONFIG_COMPILER_OPTIMIZATION_PERF=y
 
-# ── FreeRTOS: 1000 Hz tick for fine-grained RMT batch polling ──
-# The decoupled slew loop polls RMT completion at 1 ms granularity.  A
-# 100 Hz tick makes vTaskDelay(1ms) resolve to 0 ticks (a no-op) and the
-# motion task busy-spins, starving IDLE and tripping the task watchdog.
+# ── FreeRTOS: 1000 Hz tick for fine-grained motion polling ──
+# The motion task polls generator rest at 1 ms granularity.  A 100 Hz tick makes
+# vTaskDelay(1ms) resolve to 0 ticks (a no-op) and the motion task busy-spins,
+# starving IDLE and tripping the task watchdog.
 CONFIG_FREERTOS_HZ=1000
 
 # ── CPU affinity: all non-motion tasks pinned to CPU 0 ──
@@ -46,5 +46,9 @@ CONFIG_ESP_MAIN_TASK_AFFINITY_CPU0=y
 CONFIG_ESP_TIMER_TASK_AFFINITY_CPU0=y
 CONFIG_ESP_TIMER_ISR_AFFINITY_CPU0=y
 
-# ── RMT: ISR in IRAM for minimum latency ──
-CONFIG_RMT_ISR_IRAM_SAFE=y
+# ── Generator: fully cache-safe GPTimer ISR ──
+# Motion must keep running during FLASH write/erase (NVS config saves): the ISR
+# and its whole call chain live in IRAM, its data in DRAM, so a disabled cache
+# never stalls the step generator.
+CONFIG_GPTIMER_ISR_CACHE_SAFE=y
+CONFIG_GPIO_CTRL_FUNC_IN_IRAM=y

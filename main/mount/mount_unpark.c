@@ -1,18 +1,13 @@
 /* Mount - mount_unpark.c
  *
- * Purpose: return the mount from parked state to normal operation.
+ * Leave the parked state so pointing, tracking and sync are accepted again.
  */
 #include "mount.h"
 #include "mount_internal.h"
 
 #include "motors.h"
 
-/*
- * Business use case: take the mount out of the parked state.
- *
- * Objective: reopen normal operation so pointing, tracking, and sync
- * commands can be accepted again.
- */
+/* Reopen normal operation after a park. */
 MountResult mount_unpark(void) {
     if (mount_is_error()) {
         return mount_result_error_state();

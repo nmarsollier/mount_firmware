@@ -1,6 +1,7 @@
 /* Motors - motors_get_move_axis_speed.c
  *
- * Purpose: return the manual move-axis angular speed for a speed rate profile.
+ * Manual move-axis speed for a speed rate profile: the rate the hand box or
+ * joystick commands during continuous MoveAxis motion.
  */
 #include "motors.h"
 #include "motors_internal.h"

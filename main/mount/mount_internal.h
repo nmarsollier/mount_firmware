@@ -7,21 +7,25 @@
 
 #include "motors/motors.h"
 
-/* Internal mount state stored by the mount module. */
+/* Active site settings (latitude, longitude, elevation). */
 extern MountSettings mount_internal_state;
 
 /* True once a valid system time has been set — gates GOTO. */
 extern bool mount_time_valid;
 
+/* Build a successful command result. */
 MountResult mount_result_ok(void);
 
+/* Build a failed command result carrying a client-facing message. */
 MountResult mount_result_error(const char *message);
 
-/* NVS helpers used to persist mount settings. */
+/* Load site settings from NVS, falling back to defaults. */
 void mount_settings_load(MountSettings *out_settings);
 
+/* Persist site settings to NVS. */
 void mount_settings_save(const MountSettings *settings);
 
+/* Translate a motor result code into a client-facing mount result. */
 MountResult motors_result_code_error_result(MotorResultCode rc);
 
 /* Fractional unix instant (sub-second precision) for coherent snapshots. */
@@ -36,6 +40,7 @@ static inline bool mount_is_error(void) {
     return motors_status_is_error(motors_current_state().status);
 }
 
+/* Failed result for the unrecoverable ERROR state. */
 static inline MountResult mount_result_error_state(void) {
     return mount_result_error("Mount in error state — reboot required");
 }

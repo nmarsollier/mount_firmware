@@ -14,9 +14,9 @@ sustituye los contratos técnicos de la unificación.
 - `PRD_NRM_HA_Tracking_Avanzado.md`: antecedente de seguimiento avanzado (referenciado por el PRD original; no aportado
   en esta revisión).
 - `ma01.txt`, `ma02.txt`, `ma03.txt`, `ma04_position_drift.txt`: informes de trabajo según las revisiones previas.
-- `REF01_motion_executor_refactor.md` (o `motion_executor_refactor.md` según la ruta efectiva): diseño histórico de REF01.
+- `REF01_motion_executor_refactor.md` (diseño histórico de REF01; consolidado en §6 de este plan).
 - `base01.txt`, `ref01_2.txt`, `ref01_3.txt`, `ref01_4.txt` y eventual `ref01_5.txt`: informes de referencia; verificar su presencia y versión en el repositorio.
-- `REF02_BASE.md`: referencia activa consolidada de REF02; sustituye los tres documentos preliminares de diseño, análisis numérico y evaluación de hardware.
+- `ref02_microstepping_report.md`: referencia activa consolidada de REF02; sustituye los tres documentos preliminares de diseño, análisis numérico y evaluación de hardware.
 
 Los dos documentos de unificación fueron redactados el 25 de noviembre para dos perfiles y no deben leerse como un
 inventario actualizado del código. La inclusión posterior de Monturita y MoveAxis continuo no invalida sus invariantes.
@@ -40,7 +40,7 @@ Estado basado en los informes y resultados comunicados durante las revisiones y 
 | REF01.5 | Cierre documental/comparativo pendiente de confirmación |
 | REF01 | Suspendido: regresión física de suavidad de rampas, sin adopción definitiva |
 | BASE02 | Pendiente de commit/tag por el usuario; checkpoint de REF01, no línea estable |
-| REF02 | Diseño consolidado en REF02_BASE.md; implementación pendiente |
+| REF02 | Diseño consolidado en ref02_microstepping_report.md; implementación pendiente |
 | REF02.1 | Próximo trabajo: análisis del código real de BASE02 y cierre matemático |
 | MA05–MA08 / AST01–AST05 | Pendientes |
 
@@ -76,6 +76,7 @@ Estado basado en los informes y resultados comunicados durante las revisiones y 
 | AST03 | Compensación polar por software | AST02 y control de ambos ejes; medir deriva y límites |
 | AST04 | Seguimiento de cometas | Efemérides, tasas variables, precisión |
 | AST05 | Satélites e ISS | MA08; trayectoria, aceleraciones, velocidades y límites |
+| PROTO01 | Simplificación del protocolo interno USB CDC | Protocolo CSV restringido (§12); migrar firmware, mount_panel y pruebas CDC coordinadamente |
 
 El orden de las etapas astronómicas podrá ajustarse por dependencias reales. No es necesario terminar un modelo multipunto para experimentar con seguimiento externo si se dispone de una referencia suficientemente precisa.
 
@@ -140,7 +141,7 @@ Si REF02 no funciona, recuperar BASE02, investigar y corregir la pérdida de sua
 
 ## 7. REF02 — Generador matemático de movimiento
 
-La referencia técnica activa es `REF02_BASE.md`. Este plan define hitos y dependencias, no duplica el diseño.
+La referencia técnica activa es `ref02_microstepping_report.md`. Este plan define hitos y dependencias, no duplica el diseño.
 
 ### Decisiones acordadas
 
@@ -158,7 +159,7 @@ La referencia técnica activa es `REF02_BASE.md`. Este plan define hitos y depen
 
 ### Etapas
 
-**REF02.1 — Auditoría y cierre matemático.** Leer BASE02 y REF02_BASE.md. Inventariar módulos a conservar, modificar o eliminar; analizar rampas de BASE01 y REF01, representación numérica, cuantización, desbordamientos, recuperación de tiempo, límites, transiciones DIR/MRES, destino representable, publicación coherente y semántica de comandos. Definir experimento mínimo y criterios de medición. No modificar producción todavía.
+**REF02.1 — Auditoría y cierre matemático.** Leer BASE02 y ref02_microstepping_report.md. Inventariar módulos a conservar, modificar o eliminar; analizar rampas de BASE01 y REF01, representación numérica, cuantización, desbordamientos, recuperación de tiempo, límites, transiciones DIR/MRES, destino representable, publicación coherente y semántica de comandos. Definir experimento mínimo y criterios de medición. No modificar producción todavía.
 
 **REF02.2 — Generador experimental.** Núcleo matemático determinista y GPTimer/STEP/DIR mínimo en ESP32-S3. Frecuencia de 40 kHz y margen normal del 50 % son candidatos, no requisitos certificados. Medir costo ISR, jitter, dos ejes, carga concurrente y tiempos eléctricos. No asumir 4 % de CPU ni ausencia de deriva.
 
@@ -215,12 +216,59 @@ siguiente paso. Mantener informes de trabajo en el repositorio. No flashear, mov
 commits por cuenta del agente. No declarar MA04 ni una base estable cerrados sin validación física explícita. El desarrollo experimental de REF02 puede avanzar antes de ese cierre; las pruebas físicas y la adopción definitiva quedan condicionadas a seguridad y resultados.
 
 
-## 11. Acción inmediata
+## 11. Estado actualizado (diciembre de 2026)
+
+REF02 está **implementado y validado en host**: generador matemático GPTimer,
+resolución canónica de 256, selección dinámica de MRES por pico efectivo y HOME
+exacto. La investigación MSCNT se cerró **sin compensación** (no se observó
+desplazamiento mecánico en 10 000 ciclos de B2); la contabilización de posición se
+mantiene por pulsos STEP. La **validación física integral** en las tres monturas
+(NRM-HA, BFT, Monturita) está **pendiente** y es condición para cerrar REF02.
+
+Las tareas MA05–MA08, AST01–AST05 y PROTO01 siguen **pendientes**.
+
+## 12. PROTO01 — Simplificación del protocolo interno USB CDC
+
+Refactor futuro de `mount_panel` y del protocolo interno. **Solo documentado, no
+implementado.**
+
+Decisiones acordadas:
+
+- Reemplazar el JSON interno por un protocolo **CSV restringido**: mensajes
+  posicionales con esquemas por comando, una línea por mensaje, coma como separador
+  de campos y punto como separador decimal (independiente de la configuración
+  regional).
+- Comandos, estados, enumeraciones, booleanos y errores representados
+  **numéricamente**, con identificadores explícitos, estables e independientes de los
+  enums internos.
+- Parsing in-place con funciones estándar de C; preservar campos vacíos durante el
+  parsing para validarlos; rechazar comas iniciales/finales, campos vacíos no
+  permitidos y argumentos sobrantes.
+- Buffers acotados y **cero asignaciones dinámicas propias** en la capa de protocolo;
+  generación directa de respuestas; percent-encoding para texto libre cuando sea
+  necesario.
+- Validación estricta de conversiones, overflow, rangos y valores no finitos.
+- Conservar identificadores de solicitudes/respuestas y las garantías actuales de
+  seguridad y consistencia.
+
+**Handshake obligatorio:**
+
+- Identificación inequívoca del protocolo y versión de protocolo independiente de las
+  versiones de software/firmware; formato estable entre versiones.
+- Validación en **cada** conexión y reconexión; bloqueo de operaciones ante
+  incompatibilidad e información al operador indicando qué componente actualizar.
+- Distinguir incompatibilidad de un fallo de comunicación; no anunciar una conexión
+  Alpaca operativa hasta completar la validación.
+
+Mantener JSON en las interfaces externas que lo requieran. Migrar coordinadamente
+firmware, `mount_panel` y pruebas CDC, sin implementaciones paralelas innecesarias.
+Medir reducción de código, memoria y tiempos de procesamiento.
+
+## 13. Acción inmediata (anterior)
 
 1. Terminar el cierre documental de REF01 y registrar la regresión física de rampas.
 2. El usuario crea el commit/tag BASE02 y conserva BASE01.
 3. Crear una rama experimental REF02 desde BASE02, sin alterar el checkpoint.
-4. Auditar el código real de BASE02 y `REF02_BASE.md` en REF02.1; definir el plan concreto antes de implementar.
+4. Auditar el código real de BASE02 y `ref02_microstepping_report.md` en REF02.1; definir el plan concreto antes de implementar.
 5. Mantener MA04 abierto y no iniciar MA05 ni etapas astronómicas hasta decidir y validar la arquitectura.
 
-No hay implementación de REF02 confirmada todavía. No realizar commits, flasheos, movimientos físicos ni cambios de producción por cuenta del agente durante el análisis.

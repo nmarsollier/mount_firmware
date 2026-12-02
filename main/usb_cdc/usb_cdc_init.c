@@ -50,7 +50,7 @@ esp_err_t usb_cdc_init(void) {
     tinyusb_config_t cfg = TINYUSB_DEFAULT_CONFIG();
     /* Keep the TinyUSB task on core 0: the motion task owns core 1 at priority
      * 23 and would starve it.  Priority 20 sits below the motion task (so
-     * STOP's RMT teardown never races USB) and above the RX task (19). */
+     * STOP never races USB) and above the RX task (19). */
     cfg.task.xCoreID = 0;
     cfg.task.priority = 20;
 

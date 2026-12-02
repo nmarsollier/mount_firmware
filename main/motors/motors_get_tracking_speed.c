@@ -1,10 +1,11 @@
 /* Motors - motors_get_tracking_speed.c
  *
- * Purpose: return the RA axis angular speed (deg/s) for a tracking mode.
- * Speeds are defined in motors.h as TRACKING_SPEED_*_DPS.
+ * RA angular speed for a tracking mode.  Speeds are defined in motors.h as
+ * TRACKING_SPEED_*_DPS.
  */
 #include "motors.h"
 
+/* Angular speed on RA for a tracking mode. */
 float motors_get_tracking_speed(TrackingMode mode) {
     switch (mode) {
         case TRACKING_SIDEREAL: return TRACKING_SPEED_SIDEREAL_DPS;

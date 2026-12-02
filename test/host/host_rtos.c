@@ -1,7 +1,6 @@
 /* Host — pthread-backed FreeRTOS primitives.  The production motion task runs
- * in a real thread; the queue/notification/semaphore semantics match ESP-IDF
- * closely enough to exercise the scheduler, the queue, and the notification
- * wake-up faithfully. */
+ * in a real thread; the notification/semaphore semantics match ESP-IDF closely
+ * enough to exercise the scheduler and the notification wake-up faithfully. */
 #include <pthread.h>
 #include <stdint.h>
 #include <stdbool.h>
@@ -10,7 +9,6 @@
 #include <time.h>
 
 #include "freertos/FreeRTOS.h"
-#include "freertos/queue.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
 
@@ -25,100 +23,6 @@ static void ms_abstime(TickType_t wait_ticks, struct timespec *out) {
                   + (uint64_t) wait_ticks * 1000000ULL;
     out->tv_sec = (time_t) (ns / 1000000000ULL);
     out->tv_nsec = (long) (ns % 1000000000ULL);
-}
-
-/* --------------------------------------------------------------------------
- * Queue
- * -------------------------------------------------------------------------- */
-struct host_queue {
-    pthread_mutex_t mtx;
-    pthread_cond_t cv;
-    size_t item_size;
-    size_t length;
-    size_t head;     /* index of the oldest item */
-    size_t count;
-    unsigned char *data;
-};
-
-QueueHandle_t xQueueCreate(UBaseType_t length, UBaseType_t item_size) {
-    struct host_queue *q = calloc(1, sizeof(*q));
-    if (q == NULL) return NULL;
-    pthread_mutex_init(&q->mtx, NULL);
-    pthread_cond_init(&q->cv, NULL);
-    q->item_size = item_size;
-    q->length = length;
-    q->data = malloc((size_t) length * item_size);
-    if (q->data == NULL) { free(q); return NULL; }
-    return q;
-}
-
-BaseType_t xQueueSendToBack(QueueHandle_t q, const void *item, TickType_t wait) {
-    pthread_mutex_lock(&q->mtx);
-    while (q->count == q->length) {
-        if (wait == 0) { pthread_mutex_unlock(&q->mtx); return pdFALSE; }
-        if (wait == portMAX_DELAY) {
-            pthread_cond_wait(&q->cv, &q->mtx);
-        } else {
-            struct timespec ts; ms_abstime(wait, &ts);
-            if (pthread_cond_timedwait(&q->cv, &q->mtx, &ts) != 0) {
-                pthread_mutex_unlock(&q->mtx); return pdFALSE;
-            }
-        }
-    }
-    size_t tail = (q->head + q->count) % q->length;
-    memcpy(q->data + tail * q->item_size, item, q->item_size);
-    q->count++;
-    pthread_cond_broadcast(&q->cv);
-    pthread_mutex_unlock(&q->mtx);
-    return pdTRUE;
-}
-
-static BaseType_t queue_receive(QueueHandle_t q, void *item, TickType_t wait, bool peek) {
-    pthread_mutex_lock(&q->mtx);
-    while (q->count == 0) {
-        if (wait == 0) { pthread_mutex_unlock(&q->mtx); return pdFALSE; }
-        if (wait == portMAX_DELAY) {
-            pthread_cond_wait(&q->cv, &q->mtx);
-        } else {
-            struct timespec ts; ms_abstime(wait, &ts);
-            if (pthread_cond_timedwait(&q->cv, &q->mtx, &ts) != 0) {
-                pthread_mutex_unlock(&q->mtx); return pdFALSE;
-            }
-        }
-    }
-    memcpy(item, q->data + q->head * q->item_size, q->item_size);
-    if (!peek) {
-        q->head = (q->head + 1) % q->length;
-        q->count--;
-        pthread_cond_broadcast(&q->cv);
-    }
-    pthread_mutex_unlock(&q->mtx);
-    return pdTRUE;
-}
-
-BaseType_t xQueueReceive(QueueHandle_t q, void *item, TickType_t wait) {
-    return queue_receive(q, item, wait, false);
-}
-
-BaseType_t xQueuePeek(QueueHandle_t q, void *item, TickType_t wait) {
-    return queue_receive(q, item, wait, true);
-}
-
-BaseType_t xQueueReset(QueueHandle_t q) {
-    pthread_mutex_lock(&q->mtx);
-    q->head = 0;
-    q->count = 0;
-    pthread_cond_broadcast(&q->cv);
-    pthread_mutex_unlock(&q->mtx);
-    return pdPASS;
-}
-
-void vQueueDelete(QueueHandle_t q) {
-    if (q == NULL) return;
-    pthread_mutex_destroy(&q->mtx);
-    pthread_cond_destroy(&q->cv);
-    free(q->data);
-    free(q);
 }
 
 /* --------------------------------------------------------------------------
@@ -262,6 +166,17 @@ BaseType_t xTaskNotify(TaskHandle_t task, uint32_t value, eNotifyAction action) 
 
 BaseType_t xTaskNotifyGive(TaskHandle_t task) {
     return xTaskNotify(task, 0, eIncrement);
+}
+
+void vTaskNotifyGiveFromISR(TaskHandle_t task, BaseType_t *higher_prio_woken) {
+    if (higher_prio_woken != NULL) {
+        *higher_prio_woken = pdFALSE;
+    }
+    xTaskNotifyGive(task);
+}
+
+TaskHandle_t xTaskGetCurrentTaskHandle(void) {
+    return tls_task;
 }
 
 uint32_t ulTaskNotifyTake(BaseType_t clear_count, TickType_t wait_ticks) {

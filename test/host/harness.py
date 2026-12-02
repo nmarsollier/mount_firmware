@@ -42,11 +42,6 @@ class HostStep(C.Structure):
         ("axis", C.c_int),
         ("t_us", C.c_int64),
         ("dir_gpio", C.c_int),
-        ("num_symbols", C.c_uint32),
-        ("dur0", C.c_uint16),
-        ("dur1", C.c_uint16),
-        ("lvl0", C.c_uint8),
-        ("lvl1", C.c_uint8),
     ]
 
 
@@ -57,6 +52,7 @@ class Harness:
         self._bind("host_reset", None, [])
         self._bind("host_wait_idle", None, [])
         self._bind("host_mount_guide", C.c_int, [C.c_int, C.c_uint32])
+        self._bind("host_motors_guide", C.c_int, [C.c_int, C.c_float, C.c_uint32])
         self._bind("host_mount_tracking", C.c_int, [C.c_int])
         self._bind("host_mount_move_axis_speed", C.c_int, [C.c_float, C.c_float])
         self._bind("host_mount_move_axis_rate", C.c_int, [C.c_int, C.c_float])
@@ -65,8 +61,10 @@ class Harness:
         self._bind("host_mount_unpark", C.c_int, [])
         self._bind("host_set_guide_rate_ra", C.c_int, [C.c_float])
         self._bind("host_set_guide_rate_dec", C.c_int, [C.c_float])
+        self._bind("host_set_guide_rates", C.c_int, [C.c_float, C.c_float])
         self._bind("host_get_guide_rate_ra", C.c_float, [])
         self._bind("host_get_guide_rate_dec", C.c_float, [])
+        self._bind("host_guide_rates_fit", C.c_int, [C.c_float, C.c_float])
         self._bind("host_slew_duration", C.c_float, [C.c_float, C.c_float])
         self._bind("host_status", C.c_int, [])
         self._bind("host_tracking", C.c_int, [])
@@ -74,27 +72,15 @@ class Harness:
         self._bind("host_guide_truncated", C.c_int, [])
         self._bind("host_position_uncertain", C.c_int, [])
         self._bind("host_has_hardware_fault", C.c_int, [])
+        self._bind("host_fault_reason", C.c_int, [])
         self._bind("host_ra_speed", C.c_float, [])
         self._bind("host_dec_speed", C.c_float, [])
         self._bind("host_manual_move", C.c_int, [])
         self._bind("host_saved_tracking", C.c_int, [])
-        self._bind("host_move_axis_ra_dps", C.c_float, [])
-        self._bind("host_move_axis_dec_dps", C.c_float, [])
-        self._bind("host_move_axis_version", C.c_uint32, [])
-        self._bind("host_manual_session", C.c_uint32, [])
-        self._bind("host_finished_manual_session", C.c_uint32, [])
-        self._bind("host_finished_manual_aborted", C.c_int, [])
-        self._bind("host_stop_generation", C.c_uint32, [])
-        self._bind("host_admission_closed", C.c_int, [])
-        self._bind("host_idle_generation", C.c_uint32, [])
-        self._bind("host_idle_aborted", C.c_int, [])
-        self._bind("host_idle_aborted_generation", C.c_uint32, [])
-        self._bind("host_fill_queue_with_slew", C.c_int, [C.c_int])
         self._bind("host_enqueue_slew", C.c_int, [C.c_float, C.c_float, C.c_float])
         self._bind("host_enqueue_slew_rates", C.c_int, [C.c_float, C.c_float, C.c_float, C.c_float])
         self._bind("host_slew_to_angle", C.c_int, [C.c_float, C.c_float, C.c_int])
         self._bind("host_microsteps_active", C.c_int, [])
-        self._bind("host_queue_front_type", C.c_int, [])
         self._bind("host_update_power", None, [C.c_int])
         self._bind("host_enter_hardware_fault", C.c_int, [])
         self._bind("host_tmc_set_reinit_fail", None, [C.c_int])
@@ -104,84 +90,29 @@ class Harness:
         self._bind("host_dec_steps", C.c_int64, [])
         self._bind("host_set_ra_deg", None, [C.c_float])
         self._bind("host_set_dec_deg", None, [C.c_float])
+        self._bind("host_set_ra_steps", None, [C.c_int64])
+        self._bind("host_set_dec_steps", None, [C.c_int64])
+        self._bind("host_home", C.c_int, [])
         self._bind("host_set_ra_max_limit", None, [C.c_float])
-        self._bind("host_rmt_set_tx_error", None, [C.c_int])
-        self._bind("host_rmt_set_absent", None, [C.c_int])
-        self._bind("host_rmt_set_suppress", None, [C.c_int])
-        self._bind("host_rmt_clear_faults", None, [])
         self._bind("host_step_count", C.c_int, [])
         self._bind("host_step_get", None, [C.c_int, C.POINTER(HostStep)])
         self._bind("host_dir_positive_level", C.c_int, [C.c_int])
         self._bind("host_dir_level_read", C.c_int, [C.c_int])
         self._bind("host_dir_level_set", None, [C.c_int, C.c_int])
-        self._bind("host_rmt_set_controlled", C.c_int, [C.c_int, C.c_int])
-        self._bind("host_rmt_emit", None, [C.c_int])
-        self._bind("host_rmt_emit_one", None, [C.c_int])
-        self._bind("host_rmt_emit_partial", None, [C.c_int, C.c_int])
-        self._bind("host_rmt_complete", None, [C.c_int])
-        self._bind("host_rmt_pending_pulses", C.c_int, [C.c_int])
-        self._bind("host_rmt_front_batch_pulses", C.c_int, [C.c_int])
-        self._bind("host_rmt_pending_dir", C.c_int, [C.c_int])
-        self._bind("host_rmt_transmit_raw", C.c_int, [C.c_int, C.c_int])
-        self._bind("host_rmt_set_tx_error_after", None, [C.c_int, C.c_int])
-        self._bind("host_rmt_arm_complete_barrier", None, [C.c_int])
-        self._bind("host_rmt_reached_complete_barrier", C.c_int, [])
-        self._bind("host_rmt_release_complete_barrier", None, [])
-        self._bind("host_rmt_del_channel_entered", C.c_int, [])
-        self._bind("host_rmt_freed_during_publication", C.c_int, [])
-        self._bind("host_slew_accel_deg", C.c_float, [])
-        self._bind("host_slew_decel_deg", C.c_float, [])
+        self._bind("host_slew_accel_dps2", C.c_float, [])
+        self._bind("host_slew_decel_dps2", C.c_float, [])
         self._bind("host_deg_per_step", C.c_float, [])
         self._bind("host_geometry", C.c_int, [])
         self._bind("host_canonical_microsteps", C.c_int, [])
-        self._bind("host_slew_microsteps", C.c_int, [])
-        self._bind("host_slew_min_speed_dps", C.c_float, [])
-        self._bind("host_slew_short_distance_deg", C.c_float, [])
+        self._bind("host_microsteps_select", C.c_int, [C.c_float])
+        self._bind("host_curve_peak_velocity", C.c_double, [C.c_int64, C.c_double, C.c_double, C.c_double])
+        self._bind("host_microsteps_min", C.c_int, [])
+        self._bind("host_microsteps_max", C.c_int, [])
+        self._bind("host_pulse_budget_hz", C.c_int, [])
+        self._bind("host_max_manual_dps", C.c_float, [])
+        self._bind("host_gear_ratio", C.c_float, [])
+        self._bind("host_full_step_deg", C.c_float, [])
         self._bind("host_slew_gentle_distance_deg", C.c_float, [])
-        self._bind("host_slew_gentle_max_dps", C.c_float, [])
-        self._bind("host_set_pause_after_enqueue", None, [C.c_int])
-        self._bind("host_reached_enqueue_hook", C.c_int, [])
-        self._bind("host_clear_enqueue_hook", None, [])
-        self._bind("host_set_pause_before_enqueue", None, [C.c_int])
-        self._bind("host_reached_before_enqueue_hook", C.c_int, [])
-        self._bind("host_clear_before_enqueue_hook", None, [])
-        self._bind("host_set_pause_after_process_command", None, [C.c_int])
-        self._bind("host_reached_process_command_hook", C.c_int, [])
-        self._bind("host_clear_process_command_hook", None, [])
-        self._bind("host_set_pause_after_stop_begin", None, [C.c_int])
-        self._bind("host_reached_stop_begin_hook", C.c_int, [])
-        self._bind("host_clear_stop_begin_hook", None, [])
-        self._bind("host_set_pause_after_move_axis_stop_open", None, [C.c_int])
-        self._bind("host_reached_move_axis_stop_open_hook", C.c_int, [])
-        self._bind("host_clear_move_axis_stop_open_hook", None, [])
-        self._bind("host_set_pause_before_move_axis_tracking_transition", None, [C.c_int])
-        self._bind("host_reached_before_move_axis_tracking_transition_hook", C.c_int, [])
-        self._bind("host_clear_before_move_axis_tracking_transition_hook", None, [])
-        self._bind("host_set_pause_before_move_axis_tracking_restore", None, [C.c_int])
-        self._bind("host_reached_before_move_axis_tracking_restore_hook", C.c_int, [])
-        self._bind("host_clear_before_move_axis_tracking_restore_hook", None, [])
-        self._bind("host_set_pause_before_move_axis_saved_tracking_publish", None, [C.c_int])
-        self._bind("host_reached_before_move_axis_saved_tracking_publish_hook", C.c_int, [])
-        self._bind("host_clear_before_move_axis_saved_tracking_publish_hook", None, [])
-        self._bind("host_set_pause_after_power_reinit", None, [C.c_int])
-        self._bind("host_reached_after_power_reinit", C.c_int, [])
-        self._bind("host_clear_after_power_reinit", None, [])
-        self._bind("host_set_pause_before_idle_publish", None, [C.c_int])
-        self._bind("host_reached_before_idle_publish", C.c_int, [])
-        self._bind("host_clear_before_idle_publish", None, [])
-        self._bind("host_set_pause_after_motion_loop", None, [C.c_int])
-        self._bind("host_reached_after_motion_loop", C.c_int, [])
-        self._bind("host_clear_after_motion_loop", None, [])
-        self._bind("host_set_pause_drain_wait", None, [C.c_int])
-        self._bind("host_reached_drain_wait", C.c_int, [])
-        self._bind("host_clear_drain_wait", None, [])
-        self._bind("host_set_pause_loop_top", None, [C.c_int])
-        self._bind("host_reached_loop_top", C.c_int, [])
-        self._bind("host_clear_loop_top", None, [])
-        self._bind("host_arm_first_producer_gate", None, [C.c_int])
-        self._bind("host_reached_first_producer_gate", C.c_int, [])
-        self._bind("host_clear_first_producer_gate", None, [])
-        self._bind("host_release_first_producer", None, [])
         self.lib.host_init()
 
     def _bind(self, name, restype, argtypes):
@@ -201,16 +132,25 @@ class Harness:
         return self.lib.host_geometry()
 
     def canonical_microsteps(self):
-        """Tracking (finest) microstep resolution from the compiled profile."""
+        """Canonical internal resolution (firmware-wide constant)."""
         return self.lib.host_canonical_microsteps()
 
-    def slew_microsteps(self):
-        """Coarse slew microstep resolution from the compiled profile."""
-        return self.lib.host_slew_microsteps()
+    def microsteps_select(self, max_speed_dps):
+        """Selected physical resolution for a max speed (deg/s), from the firmware."""
+        return self.lib.host_microsteps_select(max_speed_dps)
+
+    def microsteps_min(self):
+        return self.lib.host_microsteps_min()
+
+    def microsteps_max(self):
+        return self.lib.host_microsteps_max()
+
+    def pulse_budget_hz(self):
+        return self.lib.host_pulse_budget_hz()
 
     def steps_per_pulse(self):
-        """Canonical counter steps advanced by one STEP pulse during a coarse slew."""
-        return self.canonical_microsteps() // self.slew_microsteps()
+        """Canonical counter steps advanced by one STEP pulse at the active resolution."""
+        return self.canonical_microsteps() // self.lib.host_microsteps_active()
 
     # ── RMT STEP observability ──
     def step_records(self):

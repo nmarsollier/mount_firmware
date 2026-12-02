@@ -1,6 +1,7 @@
 /* Mount - mount_slew_to_coordinates.c
  *
- * Purpose: move the mount to a requested equatorial position.
+ * Go-to: turn a requested equatorial position into physical axis targets and
+ * start the move, honoring the meridian/pier-side policy.
  */
 #include "mount.h"
 #include "mount_internal.h"
@@ -8,6 +9,8 @@
 #include "motors.h"
 #include "mount_profile.h"
 
+/* Start an asynchronous go-to to `ra`/`dec`. Rejected without a valid clock,
+ * since LST/HA would be wrong and the mount would point at the wrong sky. */
 MountResult mount_slew_to_coordinates(float ra, float dec, int speed_rate,
                                      PierSideRequirement required) {
     if (mount_is_error()) {
@@ -30,8 +33,8 @@ MountResult mount_slew_to_coordinates(float ra, float dec, int speed_rate,
                                 .dec_axis_deg = motors_get_dec_deg() };
     float speed = motors_get_slewing_speed(speed_rate);
 
-    /* A single geometry context: one snapshot of site, limits and instant.  The
-     * geometry derives the arrival instant internally (same site/limits). */
+    /* One consistent snapshot of site, limits and instant; the geometry derives
+     * the arrival instant from it. */
     MotorsState ms = motors_current_state();
     GeometryContext ctx = {
         .lat_deg = mount_internal_state.lat,
@@ -49,9 +52,8 @@ MountResult mount_slew_to_coordinates(float ra, float dec, int speed_rate,
     MotorResultCode rc1 = motors_slew_to_angle(plan.target.ra_axis_deg,
                                                plan.target.dec_axis_deg, speed_rate);
     if (rc1 != MOTOR_OK) {
-        /* Propagate the specific code (queue full, parked, out of range) so a
-         * rejected goto never reads as a generic success and clients get the
-         * same "command queue full — try again" contract as PulseGuide. */
+        /* Keep the specific rejection reason (parked, busy, out of range) so a
+         * rejected go-to never looks like a success. */
         return motors_result_code_error_result(rc1);
     }
 

@@ -1,13 +1,14 @@
-/* Geometry — geometry_common.c — shared time helpers.
+/* Geometry — geometry_common.c
  *
- * The Julian Date / GMST / LST math is shared by every geometry implementation
- * (German and fork).  Pure functions of the fractional unix instant and the
- * site longitude.  The slew-ramp math lives in main/motion/slew_ramp.c.
+ * The time foundation shared by every geometry model: the Julian Date, GMST and
+ * LST that tie a mechanical axis angle to the sky at a given instant and site.
+ * Pure functions of the fractional unix instant and the site longitude.
  */
 #include "mount_geometry.h"
 
 #include <math.h>
 
+/* GMST in hours [0,24) for a fractional unix instant (USNO formula). */
 double geometry_gmst_hours(double unix_seconds) {
     double jd = unix_seconds / 86400.0 + 2440587.5;
     double T = (jd - 2451545.0) / 36525.0;
@@ -18,6 +19,7 @@ double geometry_gmst_hours(double unix_seconds) {
     return gmst_deg / 15.0;
 }
 
+/* Local sidereal time in hours [0,24) at a longitude and fractional instant. */
 float geometry_lst(float lon_deg, double unix_seconds) {
     /* Normalise to [0, 24).  fmod keeps this O(1) and cannot spin forever on a
      * non-finite longitude read from a corrupted settings store. */

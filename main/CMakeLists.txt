@@ -48,6 +48,9 @@ idf_component_register(
         "buzzer/buzzer_update.c"
 
         "motors/motors_current_state.c"
+        "motors/motors_curve.c"
+        "motors/motors_step_generator.c"
+        "motors/motors_step_generator_hw.c"
         "motors/motors_enter_error_state.c"
         "motors/motors_microsteps.c"
         "motors/motors_get_slewing_speed.c"
@@ -64,14 +67,11 @@ idf_component_register(
         "motors/motors_stop.c"
         "motors/motors_tools.c"
 
-        "motors/motors_hw.c"
         "motors/motors_limits.c"
-        "motors/motors_rmt.c"
-        "motors/motors_axis_exec.c"
-        "motors/motors_command_queue.c"
+        "motors/motors_admission.c"
         "motors/motors_motion_task.c"
         "motors/motors_pulse_guide.c"
-        "motors/motors_is_pulse_guiding.c"
+        "motors/motors_guide_rate.c"
         "motors/motors_is_slewing.c"
         "motors/motors_power.c"
 
@@ -130,6 +130,6 @@ idf_component_register(
         nvs_flash
         esp_driver_gpio
         esp_driver_ledc
-        esp_driver_rmt
+        esp_driver_gptimer
         esp_driver_uart
 )
