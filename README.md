@@ -1,105 +1,290 @@
-# mount_firmware — Montura ecuatorial con harmonic drives
+# mount_firmware — Harmonic Drive Equatorial Mount
 
-Montura ecuatorial para astrofotografía controlada por un ESP32-S3 sobre un
-protocolo serial **USB CDC-ACM**. Una app de escritorio (Go) traduce ese protocolo
-a Alpaca/ASCOM para N.I.N.A. y PHD2.
+Equatorial mount with harmonic drives for astrophotography, controlled by an
+ESP32-S3 over a USB CDC-ACM serial protocol. A desktop gateway (Go) translates
+that protocol to Alpaca/ASCOM for N.I.N.A. and PHD2.
 
 ## Hardware
 
-- **Placa**: ESP32-S3 44 pines (16 MB flash, 8 MB PSRAM octal).
-- **Drivers**: 2× TMC2209 por eje, configurados por **UART single-wire**
-  (TX por resistor 1 kΩ, RX directo a PDN_UART), con microstepping **dinámico**.
-- **Motores**: 2× Nema 17 de 1,8°.
-- **Harmonic drives**: reducción 100:1 + poleas GT2 3:1 (20T→60T) = **300:1** en ambos ejes.
-- **Alimentación**: motores a 12 V (VM de los TMC2209); la placa vía LM2596 (12 V→5,5 V).
-- **LED** (GPIO 5, PWM): tenue en reposo, brillante en slew, respiración en error.
-- **Buzzer** activo (GPIO 4): beeps de arranque y de inicio/fin de goto/move-axis.
+- **Board**: ESP32-S3-WROOM-1 N16R8 (16 MB flash, 8 MB PSRAM octal)
+- **Motor drivers**: 2× TMC2209 (one per axis), configured over **single-wire UART**
+  (TX via 1 kΩ resistor to PDN_UART, RX direct to PDN_UART), with **dynamic
+  microstepping** (2..128) selected from the peak velocity of each move/session.
+- **Motors**: 2× NEMA 17 (0.9° per full step on NRM-HA/BFT; 1.8° on the bench profile)
+- **Harmonic Drives**: 100:1 reduction
+- **Belt reduction**: 3:1 (GT2 9mm, 20T → 60T)
+- **Total reduction**: 300:1 on both axes
+- **Power**: 12V supply → motors directly (VM of the TMC2209); the board via
+  LM2596 (12V→5.5V).
+- **Power sense**: the TMC2209 drivers go mute without VM, so `tmc2209_probe()`
+  (reads DRV_STATUS) detects the absence of the 12V rail and the mount enters ERROR.
+- **LED**: PWM indicator (GPIO 5) — dim at idle, bright while slewing, breathing on error.
+- **Buzzer**: active beeper (GPIO 4, HIGH = beep) — beeps on boot and on
+  goto/move-axis start & end.
 
-### Pinout (NRM-HA)
+### Harmonic Drives
 
-| GPIO | Función        | Notas                                   |
-|------|----------------|-----------------------------------------|
-| 10   | STEP-RA        | Pulso STEP eje ascensión recta           |
-| 9    | DIR-RA         | Dirección eje ascensión recta            |
-| 15   | STEP-DEC       | Pulso STEP eje declinación               |
-| 7    | DIR-DEC        | Dirección eje declinación                |
-| 12   | TMC RA TX      | UART1 TX → 1 kΩ → PDN_UART del TMC de RA |
-| 13   | TMC RA RX      | UART1 RX directo a PDN_UART del TMC de RA|
-| 17   | TMC DEC TX     | UART2 TX → 1 kΩ → PDN_UART del TMC de DEC|
-| 18   | TMC DEC RX     | UART2 RX directo a PDN_UART del TMC de DEC|
-| 5    | LED externo    | PWM, indicador de estado                |
-| 4    | BUZZER         | Buzzer activo (HIGH = beep)             |
+- Harmonic Drive 100:1 reduction (https://www.ebay.com/itm/286960016334)
+- Belt reduction 3:1 at harmonic input: GT2 9mm, 20T → 60T
+- Total reduction on both axes: 300:1
+- DEC body threads onto the RA structure through the Harmonic output
+- DEC control cables pass through the Harmonic center
 
-Los STEP/DIR van directos a los TMC2209 (lógica 3,3 V, sin level-shifting). El pin
-ENABLE no se conecta (habilitado por defecto); DIAG/INDEX no se usan en esta revisión.
+### NEMA 17 Motors
 
-## Arquitectura
+- 2× NEMA 17, 0.9° full step (StepperOnline 17HM19-1684S on NRM-HA/BFT); 1.8° on Monturita
+- Driven by TMC2209 in StealthChop / SpreadCycle (selected per motion strategy)
+- Microstepping is **dynamic**: the physical resolution is chosen per move/session
+  from the anticipated peak velocity.
+
+### Pin mapping
+
+| GPIO | Function    | Notes                                              |
+|------|-------------|----------------------------------------------------|
+| 10   | STEP-RA     | Right ascension step pulse (direct to TMC2209)      |
+| 9    | DIR-RA      | Right ascension axis direction (direct to TMC2209)  |
+| 15   | STEP-DEC    | Declination step pulse (direct to TMC2209)          |
+| 7    | DIR-DEC     | Declination axis direction (direct to TMC2209)      |
+| 12   | TMC RA TX   | UART1 TX → 1 kΩ → PDN_UART of the RA TMC2209        |
+| 13   | TMC RA RX   | UART1 RX direct to PDN_UART of the RA TMC2209        |
+| 17   | TMC DEC TX  | UART2 TX → 1 kΩ → PDN_UART of the DEC TMC2209       |
+| 18   | TMC DEC RX  | UART2 RX direct to PDN_UART of the DEC TMC2209       |
+| 5    | LED (PWM)   | External status indicator                            |
+| 4    | Buzzer      | Active beeper (HIGH = beep)                          |
+
+### TMC2209 wiring (single-wire UART, no level shifting)
+
+The TMC2209 accepts 3.3 V logic on STEP/DIR and VCC_IO, so the STEP/DIR GPIOs wire
+directly to the drivers — no level shifting is needed. Each TMC is configured over
+its own single-wire UART: the TX GPIO drives PDN_UART through a 1 kΩ series
+resistor, and the RX GPIO reads PDN_UART directly. The ENABLE pin is left
+unconnected (enabled by default); the DIAG/INDEX diagnostic pins are unused in this
+revision.
+
+**Power connections:**
+
+| Pin  | Purpose                                             |
+|------|-----------------------------------------------------|
+| 12 V | Motor power (VM of the TMC2209)                     |
+| GND  | Common ground — shared by the board and both drivers |
+
+STEP/DIR are driven by the **GPTimer** step generator; the pulse timing margins
+(STEP HIGH/LOW ≥ 2 µs, DIR setup/hold ≥ 2 µs) are enforced in the timer ISR.
+
+## Architecture
 
 ```
-App de escritorio Go (Alpaca/UI) → USB CDC-ACM → Proto → Mount → Motors → STEP/DIR (GPTimer)
+Desktop gateway (Go) — Alpaca + UI
+  └─ USB CDC-ACM serial protocol
+       └─ ESP32-S3: Proto → Mount → Motors → STEP/DIR (GPTimer)
 ```
 
-| Módulo | Responsabilidad |
+- **usb_cdc** (`main/usb_cdc/`) — CDC-ACM transport (TinyUSB): init, RX task, TX.
+- **proto** (`main/proto/`) — the serial protocol: framing, dispatch, one handler per message family, session (`boot_id`, `config_rev`, idempotency).
+- **mount** (`main/mount/`) — orchestration: state, coordinates, settings.
+- **motors** (`main/motors/`) — high-level motion control + hardware execution: DIR GPIO, GPTimer STEP generation, dynamic microstepping, power gating.
+- **tmc** (`main/tmc/`) — TMC2209 driver over single-wire UART: init, probe, reinit, microstep switch with verification.
+- **motion** (`main/motion/`) — unit conversion (degrees ↔ canonical steps) and slew ramp.
+- **geometry** (`main/geometry/`) — mount geometry (German / fork).
+- **profiles** (`main/profiles/`) — mount profiles (mechanical data, pins, ceilings).
+- **led** (`main/led/`) — GPIO 5 PWM: dim / bright / breathing.
+- **buzzer** (`main/buzzer/`) — GPIO 4 active beeper.
+- **runtime** (`main/runtime/`) — init sequence + periodic loop.
+- **utils** (`main/utils/`) — transversal helpers (parser, validation).
+
+## Protocolo CDC-ACM (serial)
+
+The ESP32-S3 speaks a small, deterministic serial protocol over USB CDC-ACM.
+The desktop gateway (Go) is the only client and translates the protocol to
+Alpaca/REST/UI. The ESP is the authority over the mount: it publishes a coherent
+state and executes a small set of operations.
+
+### Message families
+
+| Family | Role |
 |---|---|
-| `usb_cdc` | Transporte CDC-ACM (TinyUSB): init, task RX, TX. |
-| `proto` | Protocolo serial: framing, dispatch, handlers por familia, sesión (`boot_id`, `config_rev`, idempotencia). |
-| `mount` | Orquestación lógica: estado, coordenadas, settings, geometría. |
-| `motors` | Control de movimiento de alto nivel y ejecución: DIR por GPIO, STEP por GPTimer, microstepping dinámico, gating de energía. |
-| `tmc` | Driver TMC2209 por UART single-wire: init, probe, reinit, cambio de microsteps con verificación. |
-| `motion` | Conversión de unidades (grados ↔ pasos canónicos) y rampa de slew. |
-| `geometry` | Geometría de montura (alemana / horquilla). |
-| `profiles` | Perfiles de montura (datos mecánicos, pines, techos). |
-| `runtime` | Secuencia de inicialización y ciclo de vida. |
-| `led` / `buzzer` | Indicadores de estado y eventos. |
-| `utils` | Utilidades transversales (parser, validación). |
+| `capabilities` | identity + static capabilities (read once on connect) |
+| `state` | coherent snapshot of the whole mount (on-demand read) |
+| `config` | read/edit persistent config (site, time, guide rates) |
+| `control` | desired continuous-motion state (tracking + manual rates) |
+| `action` | operation with a start and end: `stop`, `goto`, `guide`, `home`, `park`, `unpark` (and `sync`, deferred) |
 
-El generador de movimiento (GPTimer) y la matemática de trayectorias se describen en
-[`docs/ref02_microstepping_report.md`](docs/ref02_microstepping_report.md). El
-protocolo serial en [`main/proto/README.md`](main/proto/README.md). Las pruebas en
-[`test/README.md`](test/README.md). El roadmap en
-[`docs/satelital_tracking/Plan_Global_Mount_Firmware.md`](docs/satelital_tracking/Plan_Global_Mount_Firmware.md).
+**Framing**: frame = `[u32 little-endian length][JSON UTF-8]` (no app CRC — USB is
+reliable). ~2048 B max per frame, preallocated buffers.
 
-## Perfiles
+The full protocol spec (format, per-family semantics, design decisions) lives in
+[`main/proto/README.md`](main/proto/README.md).
 
-Una única base de código compila **tres perfiles**, seleccionados por la variable
-obligatoria `MOUNT_PROFILE`:
+### Tests
 
-| Perfil | Geometría | Reducción | Uso |
-|---|---|---|---|
-| `nrm_ha` | Alemana (flip de meridiano) | 300:1 | Producción |
-| `bft` | Horquilla (sin flip) | 500:1 | Producción |
-| `monturita` | Alemana (coarse) | 4:1 | Banco de desarrollo |
+Two test suites:
 
-Cada perfil tiene su propio directorio de build (`build/<perfil>`).
+- `test/proto/` — the serial protocol suite (pytest), drives a real mount over
+  CDC-ACM.
+- `test/host/` — the host harness (production C with RTOS/GPTimer mocked), no board.
 
-## Build, flash y pruebas
+The complete build → flash → test workflow for physical boards is documented in
+[Running tests on real mounts](#running-tests-on-real-mounts).
+
+## Profiles
+
+A single codebase builds **three profiles**, selected by the mandatory
+`MOUNT_PROFILE` variable:
+
+| Profile | Geometry | Reduction | Full-step | Use |
+|---|---|---|---|---|
+| `nrm_ha` | German (meridian flip) | 300:1 | 0.9° | Production |
+| `bft` | Fork (no flip) | 500:1 | 1.8° | Production |
+| `monturita` | German (coarse) | 4:1 | 1.8° | Bench development |
+
+Each profile has its own build directory (`build/<profile>`); flashing one profile
+overwrites the other.
+
+## Setup
+
+### Requirements
+
+| Tool    | Version      | Purpose                       |
+|---------|--------------|-------------------------------|
+| ESP-IDF | v6.0.1       | Firmware build system         |
+| Python  | 3.10+ (venv) | Required by ESP-IDF tools     |
+| CMake   | 4.x          | Build system                  |
+| Ninja   | 1.x          | Build executor                |
+
+### macOS install
+
+```sh
+mkdir -p ~/.espressif
+git clone --depth 1 --branch v6.0.1 https://github.com/espressif/esp-idf.git ~/.espressif/v6.0.1/esp-idf
+export IDF_TOOLS_PATH="$HOME/.espressif/tools"
+cd ~/.espressif/v6.0.1/esp-idf && bash install.sh esp32s3
+
+brew install cmake ninja
+```
+
+Add to `~/.zshrc` (adjust paths to match your system):
+
+```sh
+export IDF_PATH="$HOME/.espressif/v6.0.1/esp-idf"
+export IDF_TOOLS_PATH="$HOME/.espressif/tools"
+export IDF_PYTHON_ENV_PATH="$HOME/.espressif/tools/python/v6.0.1/venv"
+export PYTHON="$IDF_PYTHON_ENV_PATH/bin/python"
+alias idf.py="$PYTHON $IDF_PATH/tools/idf.py"
+```
+
+### Build (per profile)
 
 ```sh
 source ~/.espressif/v6.0.1/esp-idf/export.sh
 
-# Build (perfil)
 idf.py -B build/nrm_ha -D MOUNT_PROFILE=nrm_ha build
 idf.py -B build/bft    -D MOUNT_PROFILE=bft    build
 idf.py -B build/monturita -D MOUNT_PROFILE=monturita build
+```
 
-# Flash (reemplaza el perfil anterior)
+`MOUNT_PROFILE` is mandatory: a missing or unknown value fails at configure time.
+
+### Flash (per profile)
+
+```sh
 idf.py -B build/nrm_ha -D MOUNT_PROFILE=nrm_ha -p PORT flash
 ```
 
-El puerto de flash es el USB-Serial-JTAG o el puente CH343; el puerto del protocolo
-CDC-ACM es un `usbmodem` **distinto**. El flash no necesita el riel de 12 V (solo el
-movimiento lo necesita).
+The flash port is the board's USB-Serial-JTAG (a `/dev/cu.usbmodem*` device with an
+Espressif MAC-derived name) or the CH343 bridge (`/dev/cu.usbserial*`). The CDC-ACM
+protocol port is a separate `usbmodem` device and is **not** the flash port.
+Flashing does not need the 12 V rail — only motion does.
 
-Pruebas (ver [`test/README.md`](test/README.md)):
+To watch the boot log (it prints the selected profile at startup):
 
 ```sh
-make -C test test-host    # harness host (sin hardware)
-make -C test test-cdc     # suite serial (mover real, requiere 12 V)
+idf.py -B build/nrm_ha -p PORT monitor   # Ctrl+] to exit
 ```
 
-## Convenciones
+## Running tests on real mounts
 
-- Lenguaje **C** (no C++), `snake_case`; macros en `UPPER_CASE`.
-- Un `.c` por caso de uso por módulo; `modulo.h` (API pública) e `modulo_internal.h` (API interna).
-- Las funciones públicas llevan el prefijo del módulo.
-- El código es la **fuente de verdad**; los informes históricos no prevalecen sobre él.
+The **serial protocol suite** (`test/proto/`, pytest) drives a physical mount over
+USB CDC-ACM. It needs the firmware flashed first, and the **12 V motor rail must be
+on** — a USB-only mount enters ERROR and the motion tests fail.
+
+### 1. Build
+
+```sh
+source ~/.espressif/v6.0.1/esp-idf/export.sh
+idf.py -B build/nrm_ha -D MOUNT_PROFILE=nrm_ha build
+idf.py -B build/bft    -D MOUNT_PROFILE=bft    build
+idf.py -B build/monturita -D MOUNT_PROFILE=monturita build
+```
+
+### 2. Flash
+
+Find the flash port with `ls /dev/cu.*` — the USB-Serial/JTAG or CH343 device
+(see [Flash (per profile)](#flash-per-profile)); it is **not** the CDC-ACM
+`usbmodem` port.
+
+```sh
+# NRM-HA
+idf.py -B build/nrm_ha -D MOUNT_PROFILE=nrm_ha flash
+```
+
+```sh
+# BFT
+idf.py -B build/bft -D MOUNT_PROFILE=bft flash
+```
+
+```sh
+# Monturita
+idf.py -B build/monturita -D MOUNT_PROFILE=monturita flash
+```
+
+### 3. Run the serial protocol suite
+
+```sh
+idf.py -B build/nrm_ha -D MOUNT_PROFILE=nrm_ha flash
+sleep 10 && make -C test test-cdc
+```
+
+```sh
+idf.py -B build/bft -D MOUNT_PROFILE=bft flash
+sleep 10 && make -C test test-cdc
+```
+
+```sh
+idf.py -B build/monturita -D MOUNT_PROFILE=monturita flash
+sleep 10 && make -C test test-cdc
+```
+
+Para monitorear consola :
+
+```sh
+idf.py -B build/bft -D MOUNT_PROFILE=bft flash monitor
+
+idf.py -B build/nrm_ha -D MOUNT_PROFILE=nrm_ha flash monitor
+
+idf.py -B build/monturita -D MOUNT_PROFILE=monturita flash monitor
+```
+En otro terminal
+```sh
+make -C test test-cdc
+```
+
+
+### Host suite (no hardware)
+
+The host harness compiles the production C with RTOS/GPTimer mocked and runs the
+regression suite — no board, no ESP-IDF:
+
+```sh
+make -C test test-host        # NRM-HA
+make -C test/host test-all    # NRM-HA + BFT + Monturita
+```
+
+## Project conventions
+
+- Language: **C** (not C++), `snake_case`; macros `UPPER_CASE`
+- One `.c` file per use case within each module
+- Public API: `module.h` — Internal API: `module_internal.h`
+- Function prefix matches module name (`motors_`, `mount_`, …)
+- Code and documentation are **always written in English**; the code is the source
+  of truth.
+- Dependencies: proto → mount → motors (no reverse deps)

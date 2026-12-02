@@ -16,8 +16,6 @@ consumo o consultar cómo se implementa el lado Alpaca/UI, mirar ahí.
 ## Documentación definitiva
 
 - `README.md` — hardware, arquitectura, perfiles, build/flash y pruebas (punto de entrada).
-- `docs/ref02_microstepping_report.md` — arquitectura de movimiento: resolución canónica,
-  selección dinámica de MRES, generador GPTimer, HOME exacto y decisiones de REF02.
 - `main/proto/README.md` — protocolo serial CDC-ACM (familias de mensajes, framing).
 - `test/README.md` — suites de pruebas (host y CDC) y perfiles.
 - `docs/satelital_tracking/Plan_Global_Mount_Firmware.md` — roadmap (MA05–MA08, AST01–AST05, PROTO01).
@@ -31,7 +29,7 @@ informes históricos (REF01/REF02 intermedios) no prevalecen sobre él.
 - Montura NRM-HA con harmonic drives de reduccion 100:1 y poleas GT2 9mm 3:1 (20T→60T)
 - Reduccion total: 300:1 en ambos ejes
 - Utiliza una placa ESP32-S3 44 pines
-- Utiliza 2 motores Nema 17 controlados por drivers TMC2209 (microstepping dinámico: la resolución se selecciona por la velocidad máxima prevista de cada trayectoria/sesión — ver `docs/ref02_microstepping_report.md`)
+- Utiliza 2 motores Nema 17 controlados por drivers TMC2209 (microstepping dinámico: la resolución se selecciona por la velocidad máxima prevista de cada trayectoria/sesión)
 - Los motores se alimentan directo de fuente 12V (VM de los TMC2209), la placa ESP32-S3 via LM2596 (12V→5.5V)
 - Estructura metalica en hierro 1/8, dos cuerpos (RA y DEC)
 - La montura posee 2 botones fisicos, Stop y Home
@@ -49,7 +47,7 @@ informes históricos (REF01/REF02 intermedios) no prevalecen sobre él.
 
 - Motores Nema 17 de 1.8° controlados por drivers TMC2209 (StealthChop/SpreadCycle)
 - Los drivers se configuran por UART single-wire (TX por resistor 1kΩ, RX directo a PDN_UART)
-- Microsteps dinámicos via CHOPCONF.MRES (la resolución se selecciona por la velocidad máxima prevista — ver `docs/ref02_microstepping_report.md`)
+- Microsteps dinámicos via CHOPCONF.MRES (la resolución se selecciona por la velocidad máxima prevista)
 - Reduccion total 300:1 (3:1 poleas × 100:1 harmonico)
 - Configuracion de referencia del TMC2209: ver `TMC.md` (datasheet rev 1.09)
 - Corrientes IRUN/IHOLD en el perfil de montura (a afinar para el Nema 17 final de 2.0A)
@@ -172,7 +170,7 @@ App de escritorio Go (Alpaca/UI) → USB CDC-ACM → Proto → Mount (orquestaci
 - Las variables de estado de un modulo nunca se acceden directamente desde afuera. Solo a traves de funciones publicas del modulo
 - Respetar principios: DRY - YAGNI - KISS
 - El codigo y sus comentarios dentro de archivos con extension .c y .h se escriben en ingles
-- Archivos markdown .md se escriben en idioma español
+- La documentacion (archivos .md) se escribe **siempre en ingles**
 - Los tags de comentarios deben definirse como constante y su valor es el mismo nombre del archivo en mayuscular y sin la extension .c
 
 ## Reglas de testing — preservacion de HOME (seguridad mecanica)
