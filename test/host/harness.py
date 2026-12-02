@@ -109,7 +109,6 @@ class Harness:
         self._bind("host_microsteps_min", C.c_int, [])
         self._bind("host_microsteps_max", C.c_int, [])
         self._bind("host_pulse_budget_hz", C.c_int, [])
-        self._bind("host_mscnt_signed_delta", C.c_int, [C.c_int, C.c_int])
         self._bind("host_max_manual_dps", C.c_float, [])
         self._bind("host_gear_ratio", C.c_float, [])
         self._bind("host_full_step_deg", C.c_float, [])
@@ -148,9 +147,6 @@ class Harness:
 
     def pulse_budget_hz(self):
         return self.lib.host_pulse_budget_hz()
-
-    def mscnt_signed_delta(self, before, after):
-        return self.lib.host_mscnt_signed_delta(before, after)
 
     def steps_per_pulse(self):
         """Canonical counter steps advanced by one STEP pulse at the active resolution."""

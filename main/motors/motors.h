@@ -351,15 +351,3 @@ bool motors_set_current_as_dec_right_limit(void);
 /* Reset limits to factory defaults and persist. */
 bool motors_limits_reset(void);
 
-#ifdef CONFIG_MSCNT_PROBE
-/*
- * TEMPORARY — MSCNT validation probe (see docs/ref02_mscnt_validation.md).
- * Move one axis exactly one physical STEP pulse in `dir` (+1/-1) using the step
- * generator, then confirm rest.  Removed once the electrical-position
- * conservation strategy is decided.
- */
-MotorResultCode motors_mscnt_probe_step(int axis, int dir);
-
-/* TEMPORARY — apply a microstep resolution through the production path. */
-bool motors_mscnt_probe_set_mres(uint16_t mres);
-#endif

@@ -217,10 +217,6 @@ int host_canonical_microsteps(void) {
     return (int) AXIS_CANONICAL_MICROSTEPS;
 }
 
-/* Pure MSCNT circular signed delta — exposed for unit tests. */
-int host_mscnt_signed_delta(int before, int after) {
-    return (int) motors_mscnt_signed_delta((uint32_t) before, (uint32_t) after);
-}
 
 /* Speed ceilings — read from the compiled profile so the contract test can
  * check the per-mount max speeds against the declared values. */

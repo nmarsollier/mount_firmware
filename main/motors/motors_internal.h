@@ -155,10 +155,6 @@ bool motors_microsteps_apply(uint16_t microsteps);
 /* Apply a chopper mode to both drivers (no-op when already verified). */
 bool motors_chop_apply(TmcChopMode mode);
 
-/* Signed circular delta of a 10-bit (0..1023) electrical counter from `before`
- * to `after`, in [-512, 512].  The half-turn (512) maps to +512.  Pure. */
-int32_t motors_mscnt_signed_delta(uint32_t before, uint32_t after);
-
 /* ── Position ────────────────────────────────────────────────────────────── */
 
 /* Convert degrees to a canonical microstep counter. */

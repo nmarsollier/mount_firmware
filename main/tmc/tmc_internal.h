@@ -23,7 +23,6 @@
 #define TMC_REG_GCONF      0x00
 #define TMC_REG_IFCNT      0x02
 #define TMC_REG_IOIN       0x06
-#define TMC_REG_MSCNT      0x6A
 #define TMC_REG_IHOLD_IRUN 0x10
 #define TMC_REG_CHOPCONF   0x6C
 #define TMC_REG_DRV_STATUS 0x6F

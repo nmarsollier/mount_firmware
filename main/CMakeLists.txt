@@ -17,7 +17,6 @@ if(CONFIG_TINYUSB_CDC_ENABLED)
         "proto/proto_control.c"
         "proto/proto_action.c"
         "proto/proto_query.c"
-        "proto/proto_mscnt_probe.c"
         )
 endif()
 
@@ -35,8 +34,6 @@ idf_component_register(
         "tmc/tmc_reinit.c"
         "tmc/tmc_set_microsteps.c"
         "tmc/tmc_get_microsteps.c"
-        "tmc/tmc_get_mscnt.c"
-        "tmc/tmc_get_intpol.c"
         "tmc/tmc_set_chop_mode.c"
         "tmc/tmc_get_chop_mode.c"
         "tmc/tmc_get_initialized.c"
@@ -56,7 +53,6 @@ idf_component_register(
         "motors/motors_step_generator_hw.c"
         "motors/motors_enter_error_state.c"
         "motors/motors_microsteps.c"
-        "motors/motors_mscnt_probe.c"
         "motors/motors_get_slewing_speed.c"
         "motors/motors_get_move_axis_speed.c"
         "motors/motors_get_tracking_speed.c"

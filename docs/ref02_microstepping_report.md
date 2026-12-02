@@ -1,19 +1,19 @@
-# REF02 — Informe de implementación: microstepping automático y conservación de posición eléctrica
+# REF02 — Informe de implementación: microstepping dinámico
 
-**Fecha:** 1 de diciembre de 2026.
+**Fecha:** 2 de diciembre de 2026.
 **Rama:** ref02 (sin commit — pendiente de aprobación).
-**Estado:** implementación de selección automática completa y verificada en host; la
-conservación de posición eléctrica vía MSCNT queda **preparada pero no cableada**,
-pendiente de validación física (`docs/ref02_mscnt_validation.md`).
+**Estado:** selección automática de MRES completa y verificada en host; la
+investigación sobre compensación de posición eléctrica vía MSCNT quedó **cerrada
+sin compensación** (§10): la contabilización de posición se mantiene basada
+exclusivamente en los pulsos STEP emitidos.
 
 ## 1. Resumen de la implementación
 
 Se reemplaza la política de resoluciones fijas por perfil por una **selección
 automática basada en la velocidad máxima prevista** de cada trayectoria/sesión,
 con una **resolución canónica global de 256** y el **desacoplamiento** de
-microstepping y modo chopper. La conservación de posición eléctrica durante
-cambios de MRES se instrumenta (lectura `MSCNT` + delta circular firmado + prueba
-física) pero **no** se corrige la posición por hipótesis.
+microstepping y modo chopper. La posición se contabiliza **exclusivamente** por los
+pulsos STEP realmente emitidos; no hay compensación de posición eléctrica.
 
 ## 2. Política definitiva de selección de MRES
 
@@ -83,9 +83,6 @@ cualquier velocidad o trayectoria: un rechazo no altera el estado del generador.
   contra la resolución activa (control lock), devuelve false sin tocar nada.
 - `motors_guide_rates_fit(ra, dec)` — predicado de compatibilidad: la nueva pareja
   cabe en la resolución de la sesión activa (tracking o corrección en curso).
-- `motors_mscnt_signed_delta(before, after)` — delta circular firmado (10 bits).
-- `tmc2209_get_mscnt(axis, out)` — lectura de `MSCNT` (0x6A).
-- Instrumentación temporal `probe_mscnt` (gated por `CONFIG_MSCNT_PROBE`).
 
 ## 5. Cambios en MountProfile
 
@@ -96,10 +93,10 @@ cualquier velocidad o trayectoria: un rechazo no altera el estado del generador.
 
 ## 6. Resolución canónica seleccionada y justificación
 
-`AXIS_CANONICAL_MICROSTEPS = 256` (constante de firmware, no por perfil). Motivos:
-1 unidad canónica = 1 subdivisión de la tabla eléctrica del TMC2209 (256 MSCNT por
-paso completo), lo que hace exactas las diferencias enteras de MSCNT. El quantum
-físico es `256/M` ∈ {2..128}, siempre **par**.
+`AXIS_CANONICAL_MICROSTEPS = 256` (constante de firmware, no por perfil). Es una
+decisión arquitectónica independiente de MSCNT: el quantum físico `256/M` ∈ {2..128}
+es siempre **par**, lo que garantiza que toda posición alcanzable es representable
+en la retícula canónica.
 
 ## 7. Auditoría numérica Q28.36 (peores casos)
 
@@ -135,24 +132,36 @@ anterior** sin depender del MRES dinámico: la deuda se expresa en pasos canóni
 (unidad interna, independiente del microstepping físico). No se toca
 `GEN_MAX_RECOVERY_TICKS`. Ver §20.5.
 
-## 10. Comportamiento documentado de MSCNT
+## 10. Investigación MSCNT y decisión de no compensar
 
-`MSCNT` es solo lectura (10 bits, 0..1023); avanza/decrementa `256/MRES` por STEP
-según `DIR`; al cambiar MRES el driver recalcula el paso válido más cercano de la
-nueva retícula. El signo exacto y la inmediatez quedan como hipótesis (ver §11).
+**Problema potencial investigado.** Al cambiar la resolución física (MRES) en el
+TMC2209, el contador eléctrico interno (MSCNT, 10 bits) puede recalcular el paso
+válido más cercano de la nueva retícula. Se evaluó si ese ajuste eléctrico produce un
+desplazamiento mecánico del rotor que convendría compensar en el contador canónico.
 
-## 11. Hipótesis que requieren validación física
+**Metodología experimental.** Sobre Monturita en banco, con instrumentación temporal
+(ya retirada), se ejecutaron: transiciones de MRES **sin pulsos STEP** (observar si el
+rotor se desplaza solo por cambiar resolución) y el **experimento B2** — ciclos
+`128:+2 → 4:+D → 128:−2 → 4:−D` con **desplazamiento canónico neto exactamente cero**
+— para detectar desplazamiento acumulativo. El operador observó el eje directamente
+con una regla y una aguja de referencia.
 
-Signo MSCNT↔canónico por eje; inmediatez del ajuste (al escribir MRES vs. siguiente
-STEP); efecto de MicroPlyer; cruce del cero eléctrico; paridad de los deltas.
-Documentadas en `docs/ref02_mscnt_validation.md`. **No se incorpora compensación**
-hasta resolverlas.
+**Resultado.** Tras **10 000 ciclos** del experimento B2, el operador **no detectó
+desplazamientos, vibraciones ni errores acumulativos observables**.
 
-## 12. Estrategia de conservación de posición eléctrica
+**Limitaciones.** La observación visual tiene resolución finita: no se afirma que el
+error físico sea absolutamente cero, sino que no se encontró **evidencia experimental**
+de desplazamiento que justifique complejidad adicional.
 
-Preparada, no cableada: `tmc2209_get_mscnt` + `motors_mscnt_signed_delta` + prueba
-física. La posición canónica NO se corrige hoy. La política de MRES dinámico queda
-**no terminada/sin declarar segura** hasta la validación.
+**Decisión.** **No** se implementa compensación de posición mediante MSCNT. El
+firmware continúa contabilizando exclusivamente el movimiento comandado por pulsos
+STEP. Se prefiere asumir un posible error físico del driver/motor antes que introducir
+un error especulativo en el modelo matemático; se conserva la simplicidad del modelo
+(posición = pulsos STEP emitidos).
+
+**Limpieza.** Se eliminó toda la instrumentación temporal (probe CDC, lectura MSCNT,
+delta circular, `CONFIG_MSCNT_PROBE`, scripts y tests del experimento) sin alterar el
+comportamiento de producción.
 
 ## 13. Estrategia de HOME exacto
 
@@ -206,12 +215,13 @@ engrosa cuando el operador sube el guiado.
 ## 16. Resultados de compilación y pruebas
 
 - Build firmware OK: `MOUNT_PROFILE=nrm_ha` (0,9°), `bft` y `monturita`
-  (`idf.py -B build/<perfil> -D MOUNT_PROFILE=<perfil> build`), sin flash.
-- Host (compila el C de producción, RTOS/timer mockeado): **190 tests** por perfil
-  (`test/host`). Las **17 pruebas** de selección de resolución de tracking/guiado
-  (`test_tracking_resolution.py`) pasan en los tres perfiles; en `monturita` cuatro
-  casos de rechazo se **omiten** porque ningún guiado admisible (0..1 °/s) supera
-  la resolución 128 (reducción 4:1). El resto queda como en el checkpoint.
+  (`idf.py -B build/<perfil> -D MOUNT_PROFILE=<perfil> build`), sin flash, tras la
+  limpieza de la instrumentación MSCNT.
+- Host (compila el C de producción, RTOS/timer mockeado): **181 tests** por perfil
+  (`test/host`), tras retirar `test_mscnt_delta.py`. Las **17 pruebas** de selección
+  de resolución de tracking/guiado (`test_tracking_resolution.py`) pasan en los tres
+  perfiles; en `monturita` cuatro casos de rechazo se **omiten** porque ningún guiado
+  admisible (0..1 °/s) supera la resolución 128 (reducción 4:1).
 - `test_dir_polarity` de NRM-HA se corrigió: la expectativa pasa a `(1, 0)`
   (polaridad DEC `false` del commit `0763824`, configuración física intencional).
 - Tests de slew **intermitentes** (timeout bajo carga; pasan en aislamiento):
@@ -225,8 +235,9 @@ engrosa cuando el operador sube el guiado.
 - Suite CDC: se añadió `test_cfg.py::test_config_guide_rate_rejection_is_atomic`
   (atomicidad de CONFIG con guiado incompatible + sitio válido); requiere hardware,
   queda pendiente de ejecución.
-- La instrumentación MSCNT (`CONFIG_MSCNT_PROBE`) queda intacta y deshabilitada por
-  defecto; sus comandos no cambian (ver `ref02_mscnt_validation.md` §5).
+- **Limpieza de la investigación MSCNT:** se eliminó toda la instrumentación temporal
+  (probe CDC, lectura MSCNT, delta circular, `CONFIG_MSCNT_PROBE`, scripts y tests).
+  El número de tests host baja al retirar `test_mscnt_delta.py` (ya no compila).
 
 ## 17. Fallos preexistentes y regresiones nuevas
 
@@ -284,14 +295,20 @@ Esta tarea añade además: `main/motors/motors_guide_rate.c`,
 `CMakeLists.txt`, `test/host/Makefile`, `test/host/host_main.c`,
 `test/host/harness.py` y `test/host/mount_stubs.c`.
 
+**Cierre de la investigación MSCNT (limpieza):** se eliminaron
+`main/Kconfig.projbuild`, `main/motors/motors_mscnt_probe.c`,
+`main/proto/proto_mscnt_probe.c`, `main/tmc/tmc_get_mscnt.c`,
+`main/tmc/tmc_get_intpol.c`, `test/host/test_mscnt_delta.py`,
+`test/proto/probe_mscnt.py`, `test/proto/probe_mscnt_unit.py` y
+`docs/ref02_mscnt_validation.md`, y se retiraron las declaraciones/dispatch/CMake de
+`motors_mscnt_signed_delta`, `tmc2209_get_mscnt/intpol`, `probe_mscnt` y
+`CONFIG_MSCNT_PROBE`. En total **≈780 líneas de código experimental** (C/Python/config)
+eliminadas de los archivos versionados, más el script no versionado
+`probe_mscnt_unit.py`. No se alteró el comportamiento de producción.
+
 ## 19. Comandos para las pruebas físicas
 
 ```sh
-# Prueba MSCNT (Monturita, con probe temporal):
-MOUNT_PROFILE=monturita idf.py -B build/monturita build
-idf.py -B build/monturita -p /dev/cu.usbserial-XXXX flash
-cd test/proto && python3 probe_mscnt.py --axis ra && python3 probe_mscnt.py --axis dec
-
 # Suite CDC normal (auto-detecta perfil):
 make -C test test-cdc
 
@@ -313,14 +330,14 @@ firmware, sin duplicar el planificador), más un margen generoso.
 
 ## 20. Problemas pendientes y decisiones que requieren aprobación
 
-1. **Conservación de posición eléctrica:** cablear la compensación de MSCNT solo
-   tras validar físicamente el signo/inmediatez (`ref02_mscnt_validation.md`).
+1. **Conservación de posición eléctrica:** CERRADA — tras la investigación física
+   (§10) **no** se implementa compensación de MSCNT: la posición se contabiliza solo
+   por pulsos STEP emitidos.
 2. **HOME:** resuelta la alcanzabilidad exacta con la selección por pico efectivo:
    HOME parte de `max_manual_dps` y **refina** la resolución hasta que el quantum
-   divide ambos desplazamientos, acotando su velocidad solo si refina. Queda
-   pendiente revisar su robustez tras conocer el comportamiento real de MSCNT (§20.7).
-   En BFT (reducción 500:1) un HOME desde DEC ≈ −60° tarda ≈61 s a 1 °/s: limitación
-   de velocidad preexistente que el timeout dinámico del harness ya contempla.
+   divide ambos desplazamientos, acotando su velocidad solo si refina. En BFT
+   (reducción 500:1) un HOME desde DEC ≈ −60° tarda ≈61 s a 1 °/s: limitación de
+   velocidad preexistente que el timeout dinámico del harness ya contempla.
 3. **Selección por velocidad máxima efectiva:** RESUELTO — el selector usa el pico
    efectivo que cada eje alcanza (`curve_peak_velocity`, compartida con el
    planificador, sin duplicar la ecuación trapezoidal/triangular): un slew triangular
@@ -351,10 +368,17 @@ firmware, sin duplicar el planificador), más un margen generoso.
    persistido bajo canonical 64/128 no se convierte a 256 (no hay migración), y no
    se ha validado cómo se comporta. Decidir migración explícita o re-establecimiento
    por el operador.
-7. **HOME exacto físico:** la política de HOME exacto para posiciones pares no
-   garantiza todavía exactitud física tras cambios MRES **no compensados**.
+7. **HOME exacto físico:** la investigación física no mostró desplazamiento
+   mecánico observable tras cambios de MRES (§10); no se implementa compensación.
+   La exactitud física de HOME queda cubierta por la política de HOME exacto
+   matemático y por la ausencia de evidencia de desplazamiento eléctrico.
 8. **CAPABILITIES:** se eliminó `slew_microsteps` y se conserva
    `canonical_microsteps=256`; `mount_panel`/gateway Go deben adaptarse (repositorio
    externo, no modificado).
+9. **Atomicidad de CONFIG ante fallo de UTC (menor prioridad):** el `CONFIG` es
+   todo-o-nada para el sitio y el guiado (el guiado se valida y escribe primero; el
+   rango del sitio se valida en el parseo). Un eventual fallo **en la aplicación de
+   UTC** (`mount_set_system_time`, poco probable tras la validación del formato) se
+   registra como error, pero el sitio y el guiado ya quedaron aplicados. Queda como
+   cuestión pendiente de menor prioridad.
 
-No resolver todavía estas cuestiones mediante hipótesis sobre MSCNT.

@@ -59,22 +59,6 @@ esp_err_t tmc2209_set_microsteps(uint16_t microsteps);
  */
 uint16_t tmc2209_get_microsteps(void);
 
-/*
- * Read the microstep counter (MSCNT, 0..1023) of one axis.  Read-only; used to
- * observe the electrical position during MRES transitions (see
- * docs/ref02_mscnt_validation.md).  Returns ESP_OK and the masked 10-bit value,
- * or ESP_FAIL / ESP_ERR_INVALID_ARG on a bad axis, NULL output or a UART failure.
- */
-esp_err_t tmc2209_get_mscnt(int axis, uint32_t *out);
-
-/*
- * Read the interpolation-to-256 flag (CHOPCONF.INTPOL, bit 28) of one axis.  Used
- * by the MSCNT probe to record the effective MicroPlyer state.  Returns ESP_OK and
- * the flag, or ESP_FAIL / ESP_ERR_INVALID_ARG on a bad axis, NULL output or a
- * UART failure.
- */
-esp_err_t tmc2209_get_intpol(int axis, bool *out);
-
 /* Chopper mode selected per motion strategy (see motors_microsteps.c). */
 typedef enum {
     TMC_CHOP_STEALTH = 0,   /* silent PWM control — tracking, guiding, gentle slews */

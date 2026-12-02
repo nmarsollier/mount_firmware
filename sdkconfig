@@ -974,13 +974,6 @@ CONFIG_PARTITION_TABLE_MD5=y
 # end of Partition Table
 
 #
-# mount_firmware
-#
-# default:
-# CONFIG_MSCNT_PROBE is not set
-# end of mount_firmware
-
-#
 # Compiler options
 #
 # CONFIG_COMPILER_OPTIMIZATION_DEBUG is not set

@@ -58,14 +58,6 @@ void proto_handle_action(const char *req, uint32_t id, char *out, size_t cap) {
         return;
     }
 
-#ifdef CONFIG_MSCNT_PROBE
-    /* TEMPORARY — MSCNT validation probe (see docs/ref02_mscnt_validation.md). */
-    if (strcmp(action, "probe_mscnt") == 0) {
-        proto_mscnt_probe_handle(req, id, out, cap);
-        return;
-    }
-#endif
-
     MountResult r = proto_error("unknown action");
 
     if (strcmp(action, "stop") == 0) {

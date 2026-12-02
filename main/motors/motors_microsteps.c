@@ -102,14 +102,3 @@ bool motors_chop_apply(TmcChopMode mode) {
     return true;
 }
 
-/*
- * Signed circular delta of the TMC2209 10-bit electrical counter (MSCNT, 0..1023)
- * from `before` to `after`, over the shortest path.  Result in [-512, 512]; the
- * ambiguous half-turn (exactly 512) maps to +512.  This is a pure accounting
- * helper: the sign of MSCNT relative to the canonical direction of each axis is
- * a hypothesis validated physically (see docs/ref02_mscnt_validation.md).
- */
-int32_t motors_mscnt_signed_delta(uint32_t before, uint32_t after) {
-    const uint32_t diff = (after - before) & 0x3FFu;
-    return (diff > 512u) ? (int32_t) diff - 1024 : (int32_t) diff;
-}
