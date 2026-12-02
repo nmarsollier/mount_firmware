@@ -101,6 +101,26 @@ MotorResultCode motors_pulse_guide_start(int axis, float offset, uint32_t durati
     return MOTOR_OK;
 }
 
+/* Guide rate storage (motors layer) — stubbed for this mount-only build. */
+static float guide_rate_ra  = TRACKING_SPEED_SIDEREAL_DPS * 0.5f;
+static float guide_rate_dec = TRACKING_SPEED_SIDEREAL_DPS * 0.5f;
+
+MotorsGuideRates motors_get_guide_rates(void) {
+    MotorsGuideRates r = { guide_rate_ra, guide_rate_dec };
+    return r;
+}
+
+bool motors_set_guide_rates(float ra_rate, float dec_rate) {
+    guide_rate_ra  = ra_rate;
+    guide_rate_dec = dec_rate;
+    return true;
+}
+
+bool motors_guide_rates_fit(float ra_rate, float dec_rate) {
+    (void) ra_rate; (void) dec_rate;
+    return true;
+}
+
 /* Simplify the ABI used by the Python tests. */
 bool host_guide(int direction) { return mount_pulse_guide(direction, 500).ok; }
 bool host_slew(float ra, float dec, int speed) {

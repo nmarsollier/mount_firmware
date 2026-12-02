@@ -36,8 +36,9 @@ MountResult mount_pulse_guide(GuideDirection direction, uint32_t duration_ms) {
         return mount_result_error("Duration out of range (1-30000 ms)");
     }
 
-    float ra_rate = mount_get_guide_rate_ra();
-    float dec_rate = mount_get_guide_rate_dec();
+    MotorsGuideRates rates = mount_get_guide_rates();
+    float ra_rate = rates.ra;
+    float dec_rate = rates.dec;
 
     MotorResultCode rc;
     switch (direction) {
@@ -115,10 +116,11 @@ MountResult mount_pulse_guide(GuideDirection direction, uint32_t duration_ms) {
     return motors_result_code_error_result(rc);
 }
 
-/* ── Guide rate storage (deg/s) — per axis ── */
-
-static float s_guide_rate_ra  = TRACKING_SPEED_SIDEREAL_DPS * 0.5f;
-static float s_guide_rate_dec = TRACKING_SPEED_SIDEREAL_DPS * 0.5f;
+/* ── Guide rate storage (deg/s) — per axis ──
+ *
+ * The physical guide speeds are stored in the motors layer (the resolution
+ * selection needs them); this module owns the public validation and delegates.
+ */
 
 /* True when `rate_dps` is a finite guide rate within the accepted range. */
 bool mount_guide_rate_is_valid(float rate_dps) {
@@ -127,26 +129,17 @@ bool mount_guide_rate_is_valid(float rate_dps) {
            && rate_dps <= MOUNT_MAX_GUIDE_RATE_DPS;
 }
 
-/* Store the RA guide rate; rejects (and keeps the old value) when invalid. */
-bool mount_set_guide_rate_ra(float rate_dps) {
-    if (!mount_guide_rate_is_valid(rate_dps)) {
+/* Store both guide rates together; rejects (and keeps both old values) when
+ * either is invalid or the pair is incompatible with the active resolution. */
+bool mount_set_guide_rates(float ra_rate, float dec_rate) {
+    if (!mount_guide_rate_is_valid(ra_rate)
+        || !mount_guide_rate_is_valid(dec_rate)) {
         return false;
     }
-    s_guide_rate_ra = rate_dps;
-    return true;
+    return motors_set_guide_rates(ra_rate, dec_rate);
 }
 
-/* Store the DEC guide rate; rejects (and keeps the old value) when invalid. */
-bool mount_set_guide_rate_dec(float rate_dps) {
-    if (!mount_guide_rate_is_valid(rate_dps)) {
-        return false;
-    }
-    s_guide_rate_dec = rate_dps;
-    return true;
+/* Coherent snapshot of both guide rates. */
+MotorsGuideRates mount_get_guide_rates(void) {
+    return motors_get_guide_rates();
 }
-
-/* Current RA guide rate, in deg/s. */
-float mount_get_guide_rate_ra(void)           { return s_guide_rate_ra; }
-
-/* Current DEC guide rate, in deg/s. */
-float mount_get_guide_rate_dec(void)          { return s_guide_rate_dec; }

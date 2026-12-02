@@ -12,7 +12,7 @@ from harness import Harness, PROFILE
 # reduction, polarity, speed or limit cannot silently shift the assertions.
 EXPECTED = {
     "nrm_ha": {"gear": 300, "full_step_deg": 0.9,
-               "dir_positive": (1, 1),
+               "dir_positive": (1, 0),
                "max_slew": 6.0, "max_manual": 1.0,
                "ra_hard": (-180.0, 180.0), "dec_hard": (-180.0, 180.0)},
     "bft": {"gear": 500, "full_step_deg": 1.8,

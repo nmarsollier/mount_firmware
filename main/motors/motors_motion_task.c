@@ -149,12 +149,15 @@ static double traj_peak_hz(const curve_trajectory_t *traj, uint32_t quantum) {
     return curve_q_to_double(traj->v_peak_d1) / (gen_hw_tick_period() * (double) quantum);
 }
 
-/* Select and apply the tracking resolution (the tracking rate plus the guide
- * ceiling, so any admissible guide correction fits) with StealthChop.  Returns
- * false on an infeasible resolution or a failed driver switch. */
+/* Select and apply the tracking resolution from the tracking rate plus the
+ * configured per-axis guide rates (the worst speed each axis reaches during a
+ * guide), with StealthChop.  Returns false on an infeasible resolution or a
+ * failed driver switch. */
 static bool tracking_begin(TrackingMode mode) {
     float rate = motors_get_tracking_speed(mode);
-    uint16_t m = motors_microsteps_select(rate + MOTORS_MAX_GUIDE_RATE_DPS);
+    MotorsGuideRates guides = motors_get_guide_rates();
+    float need = fmaxf(rate + guides.ra, guides.dec);
+    uint16_t m = motors_microsteps_select(need);
     if (m == 0) {
         ESP_LOGE(TAG, "tracking resolution infeasible for mode %d", (int) mode);
         return false;
@@ -626,13 +629,52 @@ MotorResultCode motors_motion_guide(int axis, float offset_dps, uint32_t duratio
 
     double h = gen_hw_tick_period();
 
-    /* A guide on an idle axis (no tracking) selects the resolution from the
-     * guide ceiling and starts the axis at zero velocity to carry the pulse. */
+    /* The resolution that will carry this guide: a freshly selected one when both
+     * axes are idle, otherwise the one already active (an in-flight correction on
+     * the other axis is never interrupted by a reconfiguration). */
     gen_axis_snapshot_t snap;
     gen_hw_axis_snapshot(axis, &snap);
+    uint16_t guide_mres;
     if (!snap.running) {
-        uint16_t m = motors_microsteps_select(MOTORS_MAX_GUIDE_RATE_DPS);
-        if (m == 0 || !motors_microsteps_apply(m)
+        gen_axis_snapshot_t other;
+        gen_hw_axis_snapshot(axis ^ 1, &other);
+        if (!other.running) {
+            MotorsGuideRates guides = motors_get_guide_rates();
+            guide_mres = motors_microsteps_select(fmaxf(guides.ra, guides.dec));
+        } else {
+            guide_mres = motors_microsteps_active();
+        }
+    } else {
+        guide_mres = motors_microsteps_active();
+    }
+
+    /* Budget check BEFORE publishing anything: the guide's composed speed must
+     * fit the resolution that will carry it.  The config path already rejects
+     * incompatible rates; this closes any remaining race and never silently
+     * limits the requested speed. */
+    {
+        MotorsStatus status;
+        TrackingMode tracking;
+        portENTER_CRITICAL(&motors_state_lock);
+        status = motors_state.status;
+        tracking = motors_state.tracking;
+        portEXIT_CRITICAL(&motors_state_lock);
+
+        float need = fabsf(offset_dps);
+        if (status == MOTORS_STATUS_TRACKING && axis == AXIS_RA) {
+            need += motors_get_tracking_speed(tracking);
+        }
+        if (guide_mres == 0 || motors_microsteps_select(need) < guide_mres) {
+            motors_control_unlock();
+            return MOTOR_ERR_OUT_OF_RANGE;
+        }
+    }
+
+    /* Publish only after the viability checks pass: select the resolution (a
+     * no-op when already active) and start an idle axis at zero velocity to
+     * carry the pulse.  A rejected guide never touches the generator. */
+    if (!snap.running) {
+        if (!motors_microsteps_apply(guide_mres)
             || !motors_chop_apply(TMC_CHOP_STEALTH)) {
             motors_control_unlock();
             return MOTOR_ERR_HARDWARE_ERROR;

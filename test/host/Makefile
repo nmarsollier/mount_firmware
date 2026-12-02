@@ -27,6 +27,7 @@ MOTOR_SRCS := \
   motors_home.c \
   motors_curve.c motors_step_generator.c motors_step_generator_hw.c \
   motors_admission.c motors_motion_task.c motors_pulse_guide.c \
+  motors_guide_rate.c \
   motors_microsteps.c motors_power.c
 
 MOUNT_SRCS := \

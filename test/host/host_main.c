@@ -98,8 +98,8 @@ void host_reset(void) {
     motors_saved_tracking = TRACKING_NONE;
     portEXIT_CRITICAL(&motors_admission_lock);
 
-    mount_set_guide_rate_ra(TRACKING_SPEED_SIDEREAL_DPS * 0.5f);
-    mount_set_guide_rate_dec(TRACKING_SPEED_SIDEREAL_DPS * 0.5f);
+    mount_set_guide_rates(TRACKING_SPEED_SIDEREAL_DPS * 0.5f,
+                          TRACKING_SPEED_SIDEREAL_DPS * 0.5f);
 
     /* A latched hardware fault is cleared here so each test starts clean;
      * production clears it only on reboot. */
@@ -124,6 +124,13 @@ void host_wait_idle(void) {
 /* Mount commands — return 1 on ok, 0 on rejection. */
 int host_mount_guide(int direction, uint32_t duration_ms) {
     return mount_pulse_guide((GuideDirection) direction, duration_ms).ok ? 1 : 0;
+}
+
+/* Direct motors-layer guide — bypasses the mount rate validation so the final
+ * pulse-budget defense can be exercised with an arbitrary offset.  Returns the
+ * MotorResultCode (0 = ok). */
+int host_motors_guide(int axis, float offset_dps, uint32_t duration_ms) {
+    return (int) motors_motion_guide(axis, offset_dps, duration_ms);
 }
 
 int host_mount_tracking(int mode) {
@@ -151,15 +158,26 @@ int host_mount_unpark(void) {
 }
 
 int host_set_guide_rate_ra(float rate) {
-    return mount_set_guide_rate_ra(rate) ? 1 : 0;
+    MotorsGuideRates r = mount_get_guide_rates();
+    return mount_set_guide_rates(rate, r.dec) ? 1 : 0;
 }
 
 int host_set_guide_rate_dec(float rate) {
-    return mount_set_guide_rate_dec(rate) ? 1 : 0;
+    MotorsGuideRates r = mount_get_guide_rates();
+    return mount_set_guide_rates(r.ra, rate) ? 1 : 0;
 }
 
-float host_get_guide_rate_ra(void) { return mount_get_guide_rate_ra(); }
-float host_get_guide_rate_dec(void) { return mount_get_guide_rate_dec(); }
+int host_set_guide_rates(float ra, float dec) {
+    return mount_set_guide_rates(ra, dec) ? 1 : 0;
+}
+
+float host_get_guide_rate_ra(void) { return mount_get_guide_rates().ra; }
+float host_get_guide_rate_dec(void) { return mount_get_guide_rates().dec; }
+
+/* Guide-rate compatibility against the active tracking resolution. */
+int host_guide_rates_fit(float ra, float dec) {
+    return motors_guide_rates_fit(ra, dec) ? 1 : 0;
+}
 
 /* Pure slew-duration estimator — exposed to validate against the oracle. */
 float host_slew_duration(float distance_deg, float speed_dps) {

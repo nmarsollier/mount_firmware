@@ -23,8 +23,46 @@ mitad mientras supere `GEN_NORMAL_PULSE_HZ` (20000 Hz, derivado de `GEN_EMIT_US`
 Devuelve 0 si ni siquiera el mínimo (2) cabe: el llamador rechaza el movimiento.
 La resolución es **común a ambos ejes** y se elige con la velocidad de sobre del
 eje más exigente; permanece constante durante toda la trayectoria/sesión. **HOME**
-es la excepción: fuerza la resolución más fina (128) y limita su velocidad para
-conservar la alcanzabilidad exacta del origen (§13).
+parte de la resolución que corresponde a `max_manual_dps` y **refina** (duplica) la
+resolución solo cuando el quantum no divide exactamente los desplazamientos, para
+conservar la alcanzabilidad exacta del origen; solo en ese caso limita su velocidad
+(§13).
+
+**Tracking y guiado.** La sesión de tracking reserva el presupuesto de pulsos para
+la **velocidad realmente configurada**, no para el techo `MOTORS_MAX_GUIDE_RATE_DPS`:
+
+- RA compone la velocidad de tracking más su guiado configurado
+  (`tracking_rate + guide_rate_ra`); DEC solo su guiado (`guide_rate_dec`).
+- La resolución común se elige con la mayor de ambas (`fmaxf`), reutilizando
+  `motors_microsteps_select` (sin duplicar la fórmula de frecuencia STEP).
+- La resolución se mantiene durante toda la sesión y se reaplica con el mismo
+  criterio al restaurar tracking tras un slew o una sesión MoveAxis.
+
+**Cambios de configuración.** Un cambio de guiado se admite solo si la nueva pareja
+sigue cabiendo en la resolución activa (`motors_guide_rates_fit`). La comprobación
+cubre **cualquier sesión que fije la resolución** — tracking (velocidad compuesta
+por eje) y corrección independiente en curso (máximo de ambas velocidades) —, no
+solo tracking. La validación y la escritura son **atómicas** (`motors_set_guide_rates`
+bajo el control lock): si la pareja exigiría una resolución más gruesa, el `CONFIG`
+se **rechaza explícitamente** (error) y **ninguno de los dos ejes cambia** — no se
+reconfigurea MRES en movimiento, no se excede el presupuesto y no se limita
+silenciosamente la velocidad pedida. En reposo o en MoveAxis la resolución se
+reelige después, así que cualquier velocidad admitida cabe.
+
+**Atomicidad de CONFIG.** El `CONFIG` es todo-o-nada: el rango del sitio
+(lat −90..90, lon −180..180) se valida en la fase de parseo, y el guiado se valida
+y **escribe primero** (`mount_set_guide_rates` antes de `mount_settings_update`),
+de modo que un rechazo de guiado no deja el sitio (ni ningún otro campo) aplicado,
+y `config_rev` no se incrementa. El sitio se persiste después sin mantener ningún
+spinlock durante la escritura NVS.
+
+**PulseGuide sin tracking.** El primer guiado sobre un eje en reposo selecciona la
+resolución desde `fmax(guide_rate_ra, guide_rate_dec)`; si el otro eje ya está
+corriendo (corrección en curso) **no** se reconfigurea la resolución, de modo que
+las correcciones simultáneas conservan su independencia. Como defensa final,
+cualquier solicitud de guiado cuya velocidad compuesta supere el presupuesto de la
+resolución activa se **rechaza** (`MOTOR_ERR_OUT_OF_RANGE`) **antes de publicar**
+cualquier velocidad o trayectoria: un rechazo no altera el estado del generador.
 
 ## 3. Campos y funciones eliminados
 
@@ -39,6 +77,12 @@ conservar la alcanzabilidad exacta del origen (§13).
 - `motors_microsteps_select(max_speed_dps)` — selector puro, fuera de ISR.
 - `motors_microsteps_apply(m)` / `motors_chop_apply(mode)` — aplicaciones
   independientes, no-op cuando ya están verificadas (sin UART redundante).
+- `motors_get_guide_rates()` — snapshot coherente de las dos velocidades de guiado
+  (leído bajo `motors_state_lock`; la selección de resolución usa solo este).
+- `motors_set_guide_rates(ra, dec)` — valida y escribe la pareja atómicamente
+  contra la resolución activa (control lock), devuelve false sin tocar nada.
+- `motors_guide_rates_fit(ra, dec)` — predicado de compatibilidad: la nueva pareja
+  cabe en la resolución de la sesión activa (tracking o corrección en curso).
 - `motors_mscnt_signed_delta(before, after)` — delta circular firmado (10 bits).
 - `tmc2209_get_mscnt(axis, out)` — lectura de `MSCNT` (0x6A).
 - Instrumentación temporal `probe_mscnt` (gated por `CONFIG_MSCNT_PROBE`).
@@ -144,7 +188,8 @@ usa la **velocidad máxima efectiva** (pico triangular para movimientos cortos).
 
 | Operación | NRM-HA (0,9°) | BFT (1,8°) | Monturita (1,8°) |
 |---|---:|---:|---:|
-| Tracking + guiado (≈1,004 °/s) | 32 | 64 | 128 |
+| Tracking + guiado por defecto (≈0,006 °/s) | 128 | 128 | 128 |
+| Tracking + guiado máx (≈1,004 °/s) | 32 | 64 | 128 |
 | MoveAxis máx (1 / 1 / 4 °/s) | 32 | 64 | 128 |
 | Slew largo máx (6 / 4 / 10 °/s) | 8 | 16 | 128 |
 | Slew corto 0,5° (pico ≈1 °/s) | 32 | 64 | 128 |
@@ -154,14 +199,34 @@ Con 0,9° las resoluciones se vuelven más gruesas (el paso por grado se duplica
 resolución de guiado baja a quantum 8 (NRM-HA). Un slew **corto** (triangular) usa
 una resolución más fina que uno **largo** (trapezoidal) a igual velocidad solicitada.
 
+El tracking ya no reserva el techo de guiado: con las velocidades por defecto
+(0,5× sidereal) las tres monturas rastrean a MRES 128, y la resolución solo se
+engrosa cuando el operador sube el guiado.
+
 ## 16. Resultados de compilación y pruebas
 
-- Build firmware OK: `MOUNT_PROFILE=nrm_ha` (0,9°), `bft` y `monturita` (`idf.py build`).
-- Host (compila el C de producción, RTOS/timer mockeado): **173/173 OK** en los
-  tres perfiles (`test/host`), warm.
+- Build firmware OK: `MOUNT_PROFILE=nrm_ha` (0,9°), `bft` y `monturita`
+  (`idf.py -B build/<perfil> -D MOUNT_PROFILE=<perfil> build`), sin flash.
+- Host (compila el C de producción, RTOS/timer mockeado): **190 tests** por perfil
+  (`test/host`). Las **17 pruebas** de selección de resolución de tracking/guiado
+  (`test_tracking_resolution.py`) pasan en los tres perfiles; en `monturita` cuatro
+  casos de rechazo se **omiten** porque ningún guiado admisible (0..1 °/s) supera
+  la resolución 128 (reducción 4:1). El resto queda como en el checkpoint.
+- `test_dir_polarity` de NRM-HA se corrigió: la expectativa pasa a `(1, 0)`
+  (polaridad DEC `false` del commit `0763824`, configuración física intencional).
+- Tests de slew **intermitentes** (timeout bajo carga; pasan en aislamiento):
+  `test_negative_slew_lands_on_grid_reachable_destination`,
+  `test_slew_mid_flight_limit_change_does_not_replan` y
+  `test_accepted_slew_transitions_from_tracking`. Quedan pendientes de
+  investigación; no se aumentaron tolerancias.
 - Se conserva la ejecución cache-safe del GPTimer: el núcleo matemático/ISR
   (`motors_curve.c`, `motors_step_generator.c`, `motors_step_generator_hw.c`) no se
   modificó; la selección y la UART corren en contexto de tarea, nunca en ISR.
+- Suite CDC: se añadió `test_cfg.py::test_config_guide_rate_rejection_is_atomic`
+  (atomicidad de CONFIG con guiado incompatible + sitio válido); requiere hardware,
+  queda pendiente de ejecución.
+- La instrumentación MSCNT (`CONFIG_MSCNT_PROBE`) queda intacta y deshabilitada por
+  defecto; sus comandos no cambian (ver `ref02_mscnt_validation.md` §5).
 
 ## 17. Fallos preexistentes y regresiones nuevas
 
@@ -195,6 +260,12 @@ una resolución más fina que uno **largo** (trapezoidal) a igual velocidad soli
   SLEWING** tras `home` en hardware (intermitente, no reproducible en host). Se
   añadió instrumentación temporal en `coordinator_finalize` que registra el estado
   del generador cuando un eje lleva >60 s corriendo.
+- **Corregido en esta etapa:** `test_dir_polarity` de NRM-HA — el commit `0763824`
+  cambió la polaridad de DEC del perfil a `false` pero no actualizó la expectativa
+  del contrato; ahora es `(1, 0)` (polaridad física intencional).
+- **Pendiente de investigación:** `test_negative_slew_lands_on_grid_reachable_destination`
+  es intermitente bajo carga (timeout; pasa en aislamiento). No se aumentaron
+  tolerancias.
 
 ## 18. Diff stat
 
@@ -206,6 +277,12 @@ una resolución más fina que uno **largo** (trapezoidal) a igual velocidad soli
 `test/host/test_home_exact.py`, `test/proto/probe_mscnt.py`. `sdkconfig` queda
 regenerado con `CONFIG_MSCNT_PROBE` deshabilitado por defecto (se revierte al
 retirar el probe).
+
+Esta tarea añade además: `main/motors/motors_guide_rate.c`,
+`test/host/test_tracking_resolution.py`, y modifica `motors.h`,
+`motors_motion_task.c`, `mount_pulse_guide.c`, `proto_config.c`,
+`CMakeLists.txt`, `test/host/Makefile`, `test/host/host_main.c`,
+`test/host/harness.py` y `test/host/mount_stubs.c`.
 
 ## 19. Comandos para las pruebas físicas
 
@@ -255,14 +332,17 @@ firmware, sin duplicar el planificador), más un margen generoso.
    un HOME viable. La imposibilidad matemática (destino no representable o
    planificación inviable) es un **rechazo de la solicitud** (`MOTOR_ERR_OUT_OF_RANGE`
    con restauración del estado), no un fallo de hardware.
-4. **Techo de guiado:** auditado. Reservar `MOTORS_MAX_GUIDE_RATE_DPS` (1°/s) fuerza
-   MRES 32 en NRM-HA 0,9° (quantum 8), pese a que las velocidades de guiado
-   configuradas (por defecto ~0,002 °/s) permitirían MRES 128 (quantum 2). La
-   alternativa (seleccionar desde las velocidades configuradas) exige modificar la
-   semántica de configuración durante tracking (rechazar/acotar cambios de guiado que
-   superen la capacidad reservada). **No implementado** por ahora: se mantiene la
-   reserva del techo, que es la solución más sencilla que preserva la garantía de no
-   reconfigurar MRES en sesión activa. Decisión pendiente con el operador.
+4. **Techo de guiado:** RESUELTO — el tracking ya **no** reserva
+   `MOTORS_MAX_GUIDE_RATE_DPS` (1°/s). La sesión selecciona la resolución desde la
+   velocidad realmente configurada por eje (`tracking_rate + guide_rate_ra` para RA,
+   `guide_rate_dec` para DEC, común por `fmaxf`), así que el guiado por defecto
+   (~0,002 °/s) permite MRES 128 en las tres monturas. Un cambio de guiado que
+   exceda la resolución activa se **rechaza explícitamente** y **atómicamente**
+   (`motors_set_guide_rates` bajo el control lock), cubriendo tracking y corrección
+   independiente en curso; sin sesión activa, la resolución se elige por guiado y
+   todo cambio admitido cabe. La selección lee un **snapshot coherente** de ambas
+   velocidades (`motors_get_guide_rates`). Decisión cerrada: rechazo explícito, sin
+   reconfigurar MRES en sesión activa (§2).
 5. **`GEN_MAX_PENDING_STEPS`:** resuelto el escalado de unidades: pasa a 8000
    (2000 × 256/64) para conservar el significado de seguridad (≈31 pasos completos de
    deuda) independiente del MRES. Análisis dimensional y relación con

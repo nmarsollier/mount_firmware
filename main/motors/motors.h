@@ -58,11 +58,11 @@ typedef enum TrackingMode {
 #define TRACKING_SPEED_LUNAR_DPS     0.004025576f
 
 /*
- * PulseGuide correction speed ceiling (deg/s).  The tracking microstep selection
- * reserves the worst-case sum of the tracking rate plus this ceiling, so any
- * admissible guide correction fits without reconfiguring the drivers mid-session.
- * This is the single source of truth for the guide-rate contract; the mount layer
- * validates configured guide rates against it.
+ * PulseGuide correction speed ceiling (deg/s).  This is the single source of
+ * truth for the guide-rate contract: the mount layer validates configured guide
+ * rates against it.  The tracking/guide resolution selection reserves the pulse
+ * budget for the tracking rate plus the *configured* guide rate of each axis
+ * (see motors_guide_rates_fit), not for this whole ceiling.
  */
 #define MOTORS_MAX_GUIDE_RATE_DPS 1.0f
 
@@ -293,6 +293,40 @@ MotorResultCode motors_slew_axis_dec(float degrees, int speed_rate);
  * Returns MOTOR_ERR_HARDWARE_ERROR if motors are in ERROR state.
  */
 MotorResultCode motors_pulse_guide_start(int axis, float offset_dps, uint32_t duration_ms);
+
+/* ── Guide rates (deg/s) — per axis ──
+ *
+ * The tracking/guide resolution selection reserves the pulse budget for the
+ * tracking rate plus the configured guide rate of each axis, so the physical
+ * guide speeds live in the motors layer.  The mount layer validates the public
+ * 0..ceiling range and delegates the storage here.
+ */
+
+/* Coherent pair of per-axis guide rates (read under one critical section). */
+typedef struct { float ra; float dec; } MotorsGuideRates;
+
+/* Coherent snapshot of both guide rates — every reader uses this, so RA and DEC
+ * are always observed together. */
+MotorsGuideRates motors_get_guide_rates(void);
+
+/*
+ * Atomically validate and set both guide rates against the active resolution.
+ * Returns false — leaving BOTH rates unchanged — when the new pair would need a
+ * coarser driver resolution than the one committed to an active session.  The
+ * check and the write are done under the control lock, so a concurrent tracking
+ * restore cannot slip between them.  A config change must call this once for
+ * both axes, never the two halves separately.
+ */
+bool motors_set_guide_rates(float ra_rate, float dec_rate);
+
+/*
+ * True when the given per-axis guide rates fit the resolution currently in use,
+ * i.e. selecting a new resolution would not need a coarser driver setting.  The
+ * active resolution is committed while TRACKING or while an independent
+ * PulseGuide correction is running; while idle or in a MoveAxis session the
+ * resolution is re-selected later, so every admissible rate fits.
+ */
+bool motors_guide_rates_fit(float ra_rate, float dec_rate);
 
 /* ── Axis limits (NVS-persisted, configurable at runtime) ── */
 

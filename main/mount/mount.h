@@ -162,17 +162,17 @@ MountResult mount_pulse_guide(GuideDirection direction, uint32_t duration_ms);
 bool mount_guide_rate_is_valid(float rate_dps);
 
 /*
- * Store or retrieve the guide rate per axis, in degrees/second. RA and DEC are
- * independent properties.
+ * Validate and store both guide rates together, in degrees/second.
  *
- * The setters return false and leave the stored rate unchanged when `rate_dps`
- * is not a valid guide rate (negative, above the maximum, or non-finite); they
- * never coerce an invalid value into a default.
+ * Returns false — leaving BOTH stored rates unchanged — when either rate is
+ * invalid or when the new pair would need a coarser resolution than the one
+ * committed to an active session (tracking or an in-flight correction).  The
+ * validation and the write are atomic: a rejected request changes neither axis.
  */
-bool mount_set_guide_rate_ra(float rate_dps);
-bool mount_set_guide_rate_dec(float rate_dps);
-float mount_get_guide_rate_ra(void);
-float mount_get_guide_rate_dec(void);
+bool mount_set_guide_rates(float ra_rate, float dec_rate);
+
+/* Coherent snapshot of both guide rates (delegates to motors_get_guide_rates). */
+MotorsGuideRates mount_get_guide_rates(void);
 
 /*
  * Redefine an axis limit or the home reference from the current physical

@@ -75,6 +75,7 @@ idf_component_register(
         "motors/motors_admission.c"
         "motors/motors_motion_task.c"
         "motors/motors_pulse_guide.c"
+        "motors/motors_guide_rate.c"
         "motors/motors_is_slewing.c"
         "motors/motors_power.c"
 
