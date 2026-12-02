@@ -13,13 +13,25 @@ Alpaca/UI. Su código vive en **otro repo local**:
 Cuando se necesite buscar referencias de código del gateway, leer su protocolo de
 consumo o consultar cómo se implementa el lado Alpaca/UI, mirar ahí.
 
+## Documentación definitiva
+
+- `README.md` — hardware, arquitectura, perfiles, build/flash y pruebas (punto de entrada).
+- `docs/ref02_microstepping_report.md` — arquitectura de movimiento: resolución canónica,
+  selección dinámica de MRES, generador GPTimer, HOME exacto y decisiones de REF02.
+- `main/proto/README.md` — protocolo serial CDC-ACM (familias de mensajes, framing).
+- `test/README.md` — suites de pruebas (host y CDC) y perfiles.
+- `docs/satelital_tracking/Plan_Global_Mount_Firmware.md` — roadmap (MA05–MA08, AST01–AST05, PROTO01).
+
+El código actual es la fuente de verdad sobre el comportamiento implementado; los
+informes históricos (REF01/REF02 intermedios) no prevalecen sobre él.
+
 ## Definicion del proyecto
 
 - Logica para manejar montura ecuatorial con harmonic drives para astrofotografia
 - Montura NRM-HA con harmonic drives de reduccion 100:1 y poleas GT2 9mm 3:1 (20T→60T)
 - Reduccion total: 300:1 en ambos ejes
 - Utiliza una placa ESP32-S3 44 pines
-- Utiliza 2 motores Nema 17 controlados por drivers TMC2209 (microsteps variables: 64 en tracking, 8 en slew)
+- Utiliza 2 motores Nema 17 controlados por drivers TMC2209 (microstepping dinámico: la resolución se selecciona por la velocidad máxima prevista de cada trayectoria/sesión — ver `docs/ref02_microstepping_report.md`)
 - Los motores se alimentan directo de fuente 12V (VM de los TMC2209), la placa ESP32-S3 via LM2596 (12V→5.5V)
 - Estructura metalica en hierro 1/8, dos cuerpos (RA y DEC)
 - La montura posee 2 botones fisicos, Stop y Home
@@ -37,10 +49,10 @@ consumo o consultar cómo se implementa el lado Alpaca/UI, mirar ahí.
 
 - Motores Nema 17 de 1.8° controlados por drivers TMC2209 (StealthChop/SpreadCycle)
 - Los drivers se configuran por UART single-wire (TX por resistor 1kΩ, RX directo a PDN_UART)
-- Microsteps variables via CHOPCONF.MRES: 64 en tracking/guiding, 8 en slews grandes
+- Microsteps dinámicos via CHOPCONF.MRES (la resolución se selecciona por la velocidad máxima prevista — ver `docs/ref02_microstepping_report.md`)
 - Reduccion total 300:1 (3:1 poleas × 100:1 harmonico)
-- Configuracion de referencia del TMC2209: ver `TMC.md` del repo bft_firmware (datasheet rev 1.09)
-- Corrientes IRUN/IHOLD provisionales en `config.h` (a afinar para el Nema 17 final de 2.0A)
+- Configuracion de referencia del TMC2209: ver `TMC.md` (datasheet rev 1.09)
+- Corrientes IRUN/IHOLD en el perfil de montura (a afinar para el Nema 17 final de 2.0A)
 
 ### Drivers TMC2209
 
@@ -135,8 +147,11 @@ App de escritorio Go (Alpaca/UI) → USB CDC-ACM → Proto → Mount (orquestaci
 - **proto** (`main/proto/`) — Protocolo serial: framing, dispatch, handlers por familia, sesion.
 - **Mount** (`main/mount/`) — Orquestacion logica del montaje: estado, coordenadas, sincronizacion.
 - **Runtime** (`main/runtime/`) — Inicializacion y ciclo de vida del sistema.
-- **Motors** (`main/motors/`) — Control de motores de alto nivel y ejecucion hardware: GPIO DIR, RMT para STEP, microsteps variables y gating de energia.
+- **Motors** (`main/motors/`) — Control de motores de alto nivel y ejecucion hardware: GPIO DIR, GPTimer para STEP, microstepping dinamico y gating de energia.
 - **TMC** (`main/tmc/`) — Driver TMC2209 por UART single-wire: init, probe, reinit y cambio de microsteps con verificacion.
+- **Motion** (`main/motion/`) — Conversión de unidades (grados ↔ pasos canónicos) y rampa de slew.
+- **Geometry** (`main/geometry/`) — Geometría de montura (alemana / horquilla).
+- **Profiles** (`main/profiles/`) — Perfiles de montura (datos mecánicos, pines, techos).
 - **LED** (`main/led/`) — Control PWM del LED externo en GPIO 5. Estados: tenue (normal), brillante (slewing), respiracion (error).
 - **Buzzer** (`main/buzzer/`) — Buzzer activo de eventos en GPIO 4 (directo a GPIO, HIGH=beep). Beeps de arranque, inicio y fin de goto/move axis.
 - **Utils** (`main/utils/`) — Utilidades transversales (parser, validacion).
@@ -223,5 +238,5 @@ Las violaciones de esta politica se tratan como defectos en la revision de codig
 
 - usb_cdc depende de TinyUSB (componente gestionado `espressif/esp_tinyusb`)
 - proto depende de usb_cdc (transporte) y de mount/motors (estado y comandos)
-- Motors depende de tmc (microsteps y probe de energia) y controla GPIOs DIR y RMT para STEP
+- Motors depende de tmc (microsteps y probe de energia) y controla GPIOs DIR y GPTimer para STEP
 - tmc depende de config (pines/registros) y del driver UART de ESP-IDF
