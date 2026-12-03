@@ -515,6 +515,56 @@ class ForkTests(unittest.TestCase):
         self.assertAlmostEqual(got.ra_hours, target_ra, delta=1.0)
         self.assertAlmostEqual(got.dec_deg, target_dec, delta=1.0)
 
+    # ── CDC regression: the four reproduced geometry failures ─────────
+    # Hour angles and expected WEST mechanical RA of the failing
+    # `goto (6.0, -30.0)` targets (dec_base = 60°, west dec = -60°), computed
+    # independently from the three sites at the fixed instant.
+    def _goto_across_sites_cases(self):
+        return ((-121.96, -31.96), (-99.76, -9.76), (-127.14, -37.14))
+
+    def test_regression_goto_across_sites_reachable_with_default_limits(self):
+        # With the profile defaults (RA ±100, DEC ±150) every site resolves to
+        # the WEST solution (dec=-60°, pierWest) at the expected mechanical RA.
+        # RA is arrival-compensated, so allow a small sidereal drift.
+        self.lib.host_limits(-100, 100, -150, 150)
+        for ha, want_ra in self._goto_across_sites_cases():
+            ok, called, ra, dec = self._slew(self.ha_ra(ha), -30.0)
+            self.assertTrue(ok, f"HA={ha}° must be reachable with default limits")
+            self.assertEqual(called, 1)
+            self.assertAlmostEqual(dec, -60.0, delta=1e-2)
+            self.assertLess(dec, 0.0, "must land pierWest (dec_axis < 0)")
+            self.assertAlmostEqual(ra, want_ra, delta=0.5)
+
+    def test_regression_goto_across_sites_unreachable_with_narrow_dec(self):
+        # A DEC envelope narrower than ±60° excludes BOTH candidates (east
+        # dec=+60 and west dec=-60), so the goto is rejected — exactly the
+        # "Target unreachable" the CDC suite observes.
+        self.lib.host_limits(-100, 100, -50, 50)
+        for ha, _ in self._goto_across_sites_cases():
+            ok, called, _, _ = self._slew(self.ha_ra(ha), -30.0)
+            self.assertFalse(ok, f"HA={ha}° must be unreachable with DEC ±50")
+            self.assertEqual(called, 0)
+
+    def test_regression_flip_ha_minus_15_flips_with_default_limits(self):
+        # From EAST at HA=-15° the east candidate (ra=-105°) is outside the
+        # ±100 RA limit, so AUTO falls back to WEST — the flip the test expects.
+        self.lib.host_limits(-100, 100, -150, 150)
+        ok, out = self.reverse(self.ha_ra(-15.0), -60.0, Axis(-75.0, 30.0, 0))
+        self.assertTrue(ok)
+        self.assertEqual(out.pier_side, 1, "HA=-15° from EAST must flip to WEST")
+        self.assertAlmostEqual(out.ra_axis_deg, 75.0, delta=1e-2)
+        self.assertAlmostEqual(out.dec_axis_deg, -30.0, delta=1e-2)
+
+    def test_regression_flip_ha_minus_15_stays_east_with_wide_ra(self):
+        # A wider RA envelope (ra_min <= -105°) makes the east candidate
+        # reachable, so AUTO keeps EAST — reproducing the CDC "stays pierEast".
+        self.lib.host_limits(-140, 140, -150, 150)
+        ok, out = self.reverse(self.ha_ra(-15.0), -60.0, Axis(-75.0, 30.0, 0))
+        self.assertTrue(ok)
+        self.assertEqual(out.pier_side, 0, "HA=-15° with RA ±140 keeps EAST")
+        self.assertAlmostEqual(out.ra_axis_deg, -105.0, delta=1e-2)
+        self.assertAlmostEqual(out.dec_axis_deg, 30.0, delta=1e-2)
+
 
 if __name__ == "__main__":
     unittest.main()

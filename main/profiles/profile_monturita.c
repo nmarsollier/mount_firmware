@@ -57,8 +57,8 @@ const MountProfile mount_profile = {
             },
         },
         .led_gpio = 5,
-        .buzzer_gpio = 6,
-        .irun = 12,
-        .ihold = 7,
+        .buzzer_gpio = 4,
+        .irun = 15,
+        .ihold = 10,
     },
 };

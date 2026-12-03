@@ -1,7 +1,10 @@
 """SESSION — a long mixed session stays coherent (tracking + guide + goto + park)."""
 import pytest
 
-from conftest import move_dec_off_pole, setup_site_time, wait_not_moving, wait_tracking
+from conftest import (move_dec_off_pole, setup_site_time, wait_not_moving,
+                     wait_tracking, _home_timeout)
+
+SIDEREAL_DPS = 0.004178074   # sidereal tracking rate (deg/s)
 
 
 def test_prolonged_mixed_session(proto):
@@ -12,7 +15,10 @@ def test_prolonged_mixed_session(proto):
     proto.control(tracking="sidereal")
     wait_tracking(proto, "sidereal")
 
-    proto.config_set(guide_rate_dec=0.5)
+    # A realistic guide rate (0.5 x sidereal) stays within the tracking
+    # resolution's pulse budget; a rate that would need a coarser resolution is
+    # rejected by the microstepping contract, so it must be set before tracking.
+    proto.config_set(guide_rate_dec=SIDEREAL_DPS * 0.5)
     proto.action("guide", direction="north", duration_ms=300)
 
     proto.action("goto", ra=6.0, dec=-60.0, speed=4)
@@ -25,8 +31,9 @@ def test_prolonged_mixed_session(proto):
     proto.action("unpark")
     assert proto.state()["at_park"] is False
 
+    st = proto.state()
     proto.action("home")
-    wait_not_moving(proto)
+    wait_not_moving(proto, timeout=_home_timeout(proto, st))
 
 
 @pytest.mark.modify_limits

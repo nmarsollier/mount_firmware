@@ -15,7 +15,10 @@ consumo o consultar cómo se implementa el lado Alpaca/UI, mirar ahí.
 
 ## Documentación definitiva
 
-- `README.md` — hardware, arquitectura, perfiles, build/flash y pruebas (punto de entrada).
+- `README.md` — Informacion general del proyecto, Configuración del entorno, compilación y ejecución.
+- `docs/PRODUCT_AND_ARCHITECTURE.md` — documento maestro de producto, dominio y arquitectura (normativo y obligatorio; consultar antes de modificar funcionalidades).
+- `docs/TMC.md` — Documentacion de hardware TMC2209.
+- `docs/MOTOR_17HM19-1684S.md` - Detalles tecnicos motor paso a paso de 0.9 grados por pase.
 - `main/proto/README.md` — protocolo serial CDC-ACM (familias de mensajes, framing).
 - `test/README.md` — suites de pruebas (host y CDC) y perfiles.
 - `docs/satelital_tracking/Plan_Global_Mount_Firmware.md` — roadmap (MA05–MA08, AST01–AST05, PROTO01).
@@ -26,38 +29,32 @@ informes históricos (REF01/REF02 intermedios) no prevalecen sobre él.
 ## Definicion del proyecto
 
 - Logica para manejar montura ecuatorial con harmonic drives para astrofotografia
-- Montura NRM-HA con harmonic drives de reduccion 100:1 y poleas GT2 9mm 3:1 (20T→60T)
-- Reduccion total: 300:1 en ambos ejes
+- Monturas NRM-HA con harmonic drives de reduccion 100:1 y poleas GT2 9mm 3:1 (20T→60T) reduccion 300:1 en ambos ejes
+- Montura BFT con harmonic de reduccion 100:1 y poleas GT2 9mm 5:1 (20T-100T), reduccion 500:1 en ambos ejes
+- Montura Monturita con poleas GT2 reduccion total 4:1
 - Utiliza una placa ESP32-S3 44 pines
 - Utiliza 2 motores Nema 17 controlados por drivers TMC2209 (microstepping dinámico: la resolución se selecciona por la velocidad máxima prevista de cada trayectoria/sesión)
 - Los motores se alimentan directo de fuente 12V (VM de los TMC2209), la placa ESP32-S3 via LM2596 (12V→5.5V)
-- Estructura metalica en hierro 1/8, dos cuerpos (RA y DEC)
-- La montura posee 2 botones fisicos, Stop y Home
-- Posee una pantalla minimalista OLED de 0.98 inch, se muestra verticalmente
 
 ### Harmonic Drives
 
+En las monturas que lo poseen : 
 - Harmonic Drive de reduccion 100:1 (https://www.ebay.com/itm/286960016334)
-- Reduccion de poleas 3:1 en la entrada del harmonico: GT2 9mm 20T → 60T
-- Reduccion Total en ambos Ejes: 300:1
-- El cuerpo DEC se enrosca a la estructura RA a traves de la salida del Harmonic
-- Los cables que controlan el eje DEC se pasan por dentro del Harmonic
 
 ### Motores Nema 17 con TMC2209
 
-- Motores Nema 17 de 1.8° controlados por drivers TMC2209 (StealthChop/SpreadCycle)
+- Motores Nema 17 de 1.8° o 0.9° dependiendo de la montura, controlados por drivers TMC2209 (StealthChop/SpreadCycle)
 - Los drivers se configuran por UART single-wire (TX por resistor 1kΩ, RX directo a PDN_UART)
 - Microsteps dinámicos via CHOPCONF.MRES (la resolución se selecciona por la velocidad máxima prevista)
-- Reduccion total 300:1 (3:1 poleas × 100:1 harmonico)
-- Configuracion de referencia del TMC2209: ver `TMC.md` (datasheet rev 1.09)
-- Corrientes IRUN/IHOLD en el perfil de montura (a afinar para el Nema 17 final de 2.0A)
+- Reduccion total 300:1, 500:1 y 4:1
+- Documentacion de referencia del TMC2209: ver `TMC.md` (datasheet rev 1.09)
+- Corrientes IRUN/IHOLD en el perfil de las monturas 
 
 ### Drivers TMC2209
 
 - Driver inteligente por eje, alimentado por VM (12V), logica VCC_IO 3.3V (sin level shifting)
 - STEP/DIR directos desde GPIO (3.3V CMOS, flanco ascendente en STEP)
 - Sin pin ENABLE (habilitado por defecto) ni ALARM conectados
-- UART single-wire por eje: TX (GPIO) → 1kΩ → PDN_UART; RX (GPIO) directo a PDN_UART
 - Deteccion de energia: los drivers quedan mudos sin VM → `tmc2209_probe()` (lee DRV_STATUS)
 
 ## Placa ESP32-S3
@@ -85,6 +82,8 @@ informes históricos (REF01/REF02 intermedios) no prevalecen sobre él.
 - **USB**: USB OTG 1.1 (nativo, sin chip externo)
 
 ### Pinout definitivo NRM-HA
+
+Se definen en los perfiles, como base se toma:
 
 | GPIO | Funcion           | Notas                                              |
 |------|-------------------|----------------------------------------------------|
@@ -157,10 +156,12 @@ App de escritorio Go (Alpaca/UI) → USB CDC-ACM → Proto → Mount (orquestaci
 ## Reglas generales
 
 - Nunca hacer commit o push a github sin autorizacion explicita
-- Commits solo cuando la feature completa este verificada y compilando
-- Siempre basarse en codigo desde el disco como unica fuente de verdad. El codigo fuente es la unica referencia valida para entender detalles de implementacion
+- Siempre basarse en codigo desde el disco como unica fuente de verdad. 
+- El codigo fuente es la unica referencia valida para entender detalles de implementacion
+- La documentacion en /doc es la referencia sobre arquitectura, capacidades y diseño
+- Cualquier ambiguedad entre documentacion y codigo, se debe consultar, nunca asumir una de las dos como valida
 - Antes de cualquier cambio leer el estado actual del archivo a modificar
-- Proyecto programado en C, siguiendo estilo funcional cuando sea posible
+- Proyecto programado en C funcional
 - Modulos separados por dominio, cada dominio en una carpeta dentro de `main/`
 - Cada dominio expone:
     - `dominio.h` — API publica (funciones que otros modulos pueden llamar)
@@ -169,10 +170,92 @@ App de escritorio Go (Alpaca/UI) → USB CDC-ACM → Proto → Mount (orquestaci
 - Las funciones publicas comienzan con el nombre del modulo, seguido de `_`
 - Las variables de estado de un modulo nunca se acceden directamente desde afuera. Solo a traves de funciones publicas del modulo
 - Respetar principios: DRY - YAGNI - KISS
-- El codigo y sus comentarios dentro de archivos con extension .c y .h se escriben en ingles
+- El codigo y sus comentarios dentro de archivos con extension .c y .h se escriben en **siempre en ingles**
 - La documentacion (archivos .md) se escribe **siempre en ingles**
 - Los tags de comentarios deben definirse como constante y su valor es el mismo nombre del archivo en mayuscular y sin la extension .c
 
+## Gobernanza de cambios — jerarquía de autoridad y contratos
+
+Los tests verifican el producto definido; no redefinen el producto para que pasen.
+Ante un test fallido nunca se modifica una decisión funcional o arquitectónica ya
+aprobada sin autorización explícita del propietario.
+
+### Jerarquía de autoridad
+
+1. Decisiones explícitas y autorizaciones del propietario del proyecto.
+2. Contratos funcionales y arquitectónicos aprobados (ver `docs/PRODUCT_AND_ARCHITECTURE.md`).
+3. Implementación de producción.
+4. Tests.
+
+El código fuente es la fuente de verdad sobre el comportamiento actualmente
+implementado, pero no sobre el comportamiento que debería implementar el producto.
+Los tests pueden contener errores, expectativas obsoletas o supuestos incorrectos.
+Un test fallido no autoriza cambiar un requisito funcional o arquitectónico.
+
+### Reglas obligatorias (prohibiciones)
+
+- No modificar decisiones de producto para solucionar tests fallidos.
+- No cambiar contratos arquitectónicos sin autorización explícita.
+- No modificar parámetros físicos, velocidades, aceleraciones, límites o políticas de seguridad para conseguir que una prueba pase.
+- No eliminar tests que protegen contratos aprobados para ocultar regresiones.
+- No relajar tolerancias sin una justificación matemática o física verificable.
+- No aumentar timeouts indiscriminadamente.
+- No introducir recuperaciones automáticas que oculten errores.
+- No modificar artificialmente posiciones o referencias mecánicas.
+- No modificar el documento de contratos para justificar retrospectivamente un cambio de implementación.
+
+Estas restricciones no impiden refactorizar código, mejorar algoritmos, eliminar
+duplicaciones o corregir defectos, siempre que se preserven los contratos.
+
+### Procedimiento ante tests fallidos
+
+Antes de modificar código o tests:
+
+1. Identificar qué pretende verificar la prueba.
+2. Identificar los contratos relacionados.
+3. Analizar el comportamiento esperado y observado.
+4. Determinar la causa del fallo.
+5. Clasificar el problema:
+   - A. Defecto de implementación → corregir la implementación preservando los contratos.
+   - B. Defecto del test → corregir el test y justificar por qué su expectativa anterior era incorrecta.
+   - C. Problema del entorno o hardware → documentar y corregir el entorno sin modificar el producto innecesariamente.
+   - D. Contradicción o insuficiencia de la especificación → detener solo el cambio conflictivo y solicitar una decisión del propietario.
+
+Si no hay evidencia suficiente para determinar la causa, agregar diagnóstico
+acotado. No realizar modificaciones especulativas.
+
+### Propuestas de cambios arquitectónicos
+
+Para modificar un contrato, presentar primero una propuesta al propietario con:
+contrato afectado, comportamiento actual, problema detectado, evidencia disponible,
+cambio propuesto, alternativas y consecuencias funcionales, técnicas y de seguridad.
+No implementar la propuesta hasta recibir autorización explícita. Una instrucción
+genérica (corregir los tests, revisar el firmware, solucionar errores, optimizar el
+código) no autoriza modificar contratos.
+
+### Verificación antes de entregar cambios
+
+- Revisar el diff completo e identificar los contratos afectados.
+- Confirmar que los contratos existentes se preservan.
+- Informar cualquier cambio de comportamiento observable.
+- Informar cualquier test eliminado, modificado o con tolerancia cambiada, indicando la justificación.
+- Distinguir correcciones de implementación de modificaciones funcionales.
+- Informar los fallos que permanecen pendientes.
+
+Si existe una modificación no autorizada de un contrato, corregirla antes de
+entregar el resultado. Es preferible entregar tests fallidos correctamente
+diagnosticados que todos los tests aprobados con requisitos de producto alterados.
+
+### Mantenimiento del documento maestro
+
+- Consultar `docs/PRODUCT_AND_ARCHITECTURE.md` antes de modificar funcionalidades.
+- Toda nueva decisión de producto o arquitectura aprobada debe incorporarse al capítulo correspondiente del documento maestro.
+- Los informes temporales no sustituyen al documento maestro.
+- Al consolidar y eliminar informes temporales, preservar previamente las decisiones permanentes.
+- No modificar contratos para justificar cambios de código.
+- No cambiar decisiones normativas sin autorización explícita.
+- No moficar /docs/TMC.md ni MOTOR*.md ya que son especificaciones tecnicas de hardware.
+ 
 ## Reglas de testing — preservacion de HOME (seguridad mecanica)
 
 La referencia HOME es una condicion de seguridad mecanica del sistema. La suite
@@ -227,6 +310,7 @@ Antes de entregar cualquier modificacion de codigo:
 - Verificar que los valores configurables se referencien por simbolo y no se dupliquen numericamente.
 - Verificar que los comentarios sigan siendo validos si cambian los parametros del perfil.
 - Asegurar que la documentacion describa el contrato actual y no el historial de implementacion.
+- Revisar la documentacion de README.md y de docs/PRODUCT_AND_ARCHITECTURE.md, asegurar consistencia de la documentacion con los cambios.
 
 Estas reglas aplican a codigo de produccion, tests, headers, scripts, archivos de build y documentacion tecnica.
 

@@ -1,14 +1,18 @@
 /* Motors - motors_limits.c
  *
  * Operational axis limits: load, persist and update.  Limits are stored in NVS
- * under the "mount" namespace alongside site settings and default to the profile
- * values on first boot.  The UI can override them at runtime; changes are
+ * under a per-profile namespace (one namespace per mount profile) and default to
+ * the profile values on first boot.  A per-profile namespace keeps a profile
+ * from recovering limits persisted by a different profile flashed on the same
+ * board (a German mount with a narrower DEC envelope would otherwise reuse, say,
+ * a fork profile's limits).  The UI can override them at runtime; changes are
  * committed immediately and survive reboot.
  */
 #include "motors.h"
 #include "motors_internal.h"
 
 #include <math.h>
+#include <stdio.h>
 
 #include "nvs.h"
 #include "utils/utils.h"
@@ -16,7 +20,14 @@
 #include "esp_log.h"
 
 static const char *TAG = "MOTORS_LIMITS";
-static const char *NVS_NS = "mount";
+
+/* Per-profile NVS namespace (NVS namespaces are ≤ 15 chars).  "lim_" + profile
+ * id: "lim_nrm-ha" (10), "lim_bft" (7), "lim_monturita" (13). */
+static const char *limits_namespace(void) {
+    static char ns[16];
+    snprintf(ns, sizeof(ns), "lim_%s", mount_profile.id);
+    return ns;
+}
 
 /*
  * Factory defaults and the mechanical envelope come from the selected mount
@@ -89,9 +100,27 @@ void motors_limits_load(void) {
     limits_load_defaults();
 
     nvs_handle_t h;
-    esp_err_t err = nvs_open(NVS_NS, NVS_READONLY, &h);
+    esp_err_t err = nvs_open(limits_namespace(), NVS_READONLY, &h);
     if (err == ESP_ERR_NVS_NOT_FOUND) {
-        ESP_LOGI(TAG, "NVS not found, using factory limits");
+        /* Distinguish a first install from an upgrade that still has limits in
+         * the legacy shared "mount" namespace.  The legacy values are of
+         * unknown provenance (they may belong to a different profile), so they
+         * are NOT adopted automatically; but neither are they discarded
+         * silently — an operator can deliberately re-establish them or authorize
+         * the factory defaults with `limits clear_limits`. */
+        nvs_handle_t legacy;
+        uint32_t v;
+        bool has_legacy_limits = false;
+        if (nvs_open("mount", NVS_READONLY, &legacy) == ESP_OK) {
+            has_legacy_limits = (nvs_get_u32(legacy, "ra_min", &v) == ESP_OK);
+            nvs_close(legacy);
+        }
+        if (has_legacy_limits) {
+            ESP_LOGW(TAG, "legacy 'mount' limits present but not applied — using "
+                          "this profile's factory defaults");
+        } else {
+            ESP_LOGI(TAG, "NVS not found, using factory limits");
+        }
         return;
     }
     if (err != ESP_OK) {
@@ -121,7 +150,7 @@ void motors_limits_load(void) {
 /* Persist the current limits. */
 void motors_limits_save(void) {
     nvs_handle_t h;
-    esp_err_t err = nvs_open(NVS_NS, NVS_READWRITE, &h);
+    esp_err_t err = nvs_open(limits_namespace(), NVS_READWRITE, &h);
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "NVS open for write failed: %s", esp_err_to_name(err));
         return;

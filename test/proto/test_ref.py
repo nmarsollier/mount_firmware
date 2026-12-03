@@ -1,7 +1,8 @@
 """REF — Reference, home and position recovery (ACTION home)."""
 import pytest
 
-from conftest import axis_position, setup_site_time, wait_not_moving, wait_slewing, wait_tracking
+from conftest import (axis_position, setup_site_time, wait_not_moving,
+                     wait_slewing, wait_tracking, _home_timeout)
 
 MODES = {0: "sidereal", 1: "lunar", 2: "solar"}
 
@@ -10,6 +11,15 @@ MODES = {0: "sidereal", 1: "lunar", 2: "solar"}
 def _unpark(proto):
     yield
     proto.action("unpark")
+
+
+def _wait_home(proto):
+    """Return home and wait for rest, with a timeout derived from the current
+    position: a far or grid-misaligned home can legitimately take longer than
+    the fixed wait_not_moving default."""
+    st = proto.state()
+    proto.action("home")
+    wait_not_moving(proto, timeout=_home_timeout(proto, st))
 
 
 def test_home_park_celestial_distinct(proto):
@@ -25,15 +35,13 @@ def test_find_home_from_position(proto):
     proto.action("goto", ra=6.0, dec=-60.0, speed=4)
     wait_not_moving(proto)
 
-    proto.action("home")
-    wait_not_moving(proto)
+    _wait_home(proto)
     assert proto.state()["at_home"] is True
 
 
 def test_find_home_when_already_home(proto):
     """ACTION home when already home causes no excursion."""
-    proto.action("home")
-    wait_not_moving(proto)
+    _wait_home(proto)
     assert proto.state()["at_home"] is True
 
 
@@ -44,8 +52,7 @@ def test_find_home_from_various_positions(proto, ra, dec):
     proto.action("goto", ra=ra, dec=dec, speed=4)
     wait_not_moving(proto)
 
-    proto.action("home")
-    wait_not_moving(proto)
+    _wait_home(proto)
     pos = axis_position(proto)
     assert abs(pos["ra_deg"]) < 1.0 and abs(pos["dec_deg"]) < 1.0, \
         f"home no es (0,0): ra={pos['ra_deg']} dec={pos['dec_deg']}"
@@ -58,8 +65,7 @@ def test_find_home_in_tracking(proto, rate):
     proto.control(tracking=MODES[rate])
     wait_tracking(proto, MODES[rate])
 
-    proto.action("home")
-    wait_not_moving(proto)
+    _wait_home(proto)
     pos = axis_position(proto)
     assert abs(pos["ra_deg"]) < 1.0 and abs(pos["dec_deg"]) < 1.0
     assert proto.state()["tracking"] == "none", "home should not resume tracking"
@@ -71,8 +77,7 @@ def test_find_home_mid_goto(proto):
     proto.action("goto", ra=6.0, dec=-60.0, speed=4)
     wait_slewing(proto)
 
-    proto.action("home")   # mid-goto
-    wait_not_moving(proto)
+    _wait_home(proto)   # mid-goto
     pos = axis_position(proto)
     assert abs(pos["ra_deg"]) < 1.0 and abs(pos["dec_deg"]) < 1.0, \
         f"home mid-goto no volvió a (0,0): ra={pos['ra_deg']} dec={pos['dec_deg']}"
