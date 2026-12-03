@@ -40,8 +40,8 @@ Estado basado en los informes y resultados comunicados durante las revisiones y 
 | REF01.5 | Cierre documental/comparativo pendiente de confirmación |
 | REF01 | Suspendido: regresión física de suavidad de rampas, sin adopción definitiva |
 | BASE02 | Pendiente de commit/tag por el usuario; checkpoint de REF01, no línea estable |
-| REF02 | Diseño consolidado en ref02_microstepping_report.md; implementación pendiente |
-| REF02.1 | Próximo trabajo: análisis del código real de BASE02 y cierre matemático |
+| REF02 | Implementado (generador matemático GPTimer + microstepping dinámico); validación funcional CDC completada; validación física bajo carga pendiente |
+| REF02.1–REF02.3 | Auditoría, generador experimental e integración cerrados |
 | MA05–MA08 / AST01–AST05 | Pendientes |
 
 ### Evidencia y limitaciones
@@ -50,7 +50,7 @@ Estado basado en los informes y resultados comunicados durante las revisiones y 
 - BASE01: suites host y tres builds reportados correctos; 219 tests CDC recolectados. Referencia histórica, no aceptación física.
 - REF01.4: último informe comunicado: NRM-HA 251 OK (1 omitido), BFT 251 OK (2 omitidos), Monturita 233 OK (2 omitidos); tres builds correctos. Conservar la distinción entre cifras reportadas y ejecución independiente.
 - REF01: el usuario observó saltos y pérdida de suavidad al comenzar y finalizar slew. La transición de períodos variables por pulso a períodos uniformes por batch es una hipótesis causal, no un diagnóstico confirmado.
-- REF02: documento consolidado disponible; no hay todavía implementación ni mediciones del nuevo generador.
+- REF02: el propietario informa que las suites CDC completas de NRM-HA, BFT y Monturita pasan correctamente tras aplicar E113 (aislamiento de límites por perfil). Se considera completada la validación funcional CDC del generador y del microstepping dinámico. Quedan pendientes la validación de persistencia entre perfiles y la validación mecánica bajo carga real.
 
 **Decisión vigente:** conservar REF01 como punto de recuperación BASE02, sin invertir ahora en corregir sus rampas. Avanzar con REF02 en una rama separada tras consolidar BASE02. Si REF02 no satisface los criterios, volver a BASE02, corregir la regresión de suavidad y completar su validación. MA04 sigue siendo una condición de aceptación física, no un impedimento para análisis y desarrollo de escritorio de REF02.
 

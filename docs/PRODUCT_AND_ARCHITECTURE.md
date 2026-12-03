@@ -482,17 +482,17 @@ behaviour on a failure while applying UTC or persistence remains open (see the
 pending items).
 
 **CFG-002 — Persistence.** Do not repeatedly write NVS for motion orders, polling or
-transient changes. Keep configuration identity and revision. Do not interpret
-another profile's data as one's own. Migrations must preserve legitimate custom
-limits and must not silently substitute them with more permissive defaults. Never
-widen operational limits silently.
+transient changes. Keep configuration identity and revision. Operational limits are
+persisted under a **per-profile NVS namespace** (`lim_<profile_id>`: `lim_nrm-ha`,
+`lim_bft`, `lim_monturita`) so a profile cannot recover limits persisted by a
+different profile flashed on the same board. Legacy limits from the pre-isolation
+`"mount"` namespace are not applied automatically: their provenance is unknown, so
+an upgraded mount must have its custom operational limits reviewed and re-established
+before use. Never widen operational limits silently.
 
 Concrete pending items: migration of positions/origins from older canonical scales;
-per-profile limit identification and treatment of legacy records without
-identification; full atomicity if applying UTC fails after other fields were
-validated/applied. Do not present these as resolved. The geometric failures of the
-latest CDC suite require evidence of the effective limits before attributing them to
-NVS.
+full atomicity if applying UTC fails after other fields were validated/applied. Do
+not present these as resolved.
 
 ## 13. Internal communication
 
@@ -594,11 +594,11 @@ indicator, not an isolated firmware test. Compare periodic error, stability,
 calibration, response to corrections and physical return to reference under known
 conditions. Do not attribute every periodic error to software without evidence.
 
-**QA-004 — Validation status.** REF02 remains open for full validation. The NRM-HA log
-after cleanup showed six failures (meridian flip/site cases, HOME and mixed session);
-do not assume the later fixes are approved. The geometric cause remains to be
-confirmed; the expectation of configuring 0.5°/s of guiding during tracking may
-contradict MRES-003. The tests must preserve the contract. The MSCNT investigation
+**QA-004 — Validation status.** The functional CDC validation of the mathematical
+generator and the dynamic microstepping is completed: the owner reports that the
+full CDC suites of NRM-HA, BFT and Monturita pass after the per-profile limits
+isolation (E113). Still pending: the persistence isolation round-trip across
+profiles and the mechanical validation under real load. The MSCNT investigation
 is closed by owner decision, not by proof of exactly-zero mechanical error.
 
 ## 16. Astronomical evolution
@@ -647,7 +647,7 @@ with a validated one.
 | Stage | Objective | Reference status |
 |---|---|---|
 | Unification / MA01–MA04 | Common firmware and continuous MoveAxis | Implemented, subject to full validation |
-| REF02 | Mathematical generator, cache-safe, dynamic microstepping | Implemented; validation and fixes pending |
+| REF02 | Mathematical generator, cache-safe, dynamic microstepping | Implemented; CDC functional validation completed, mechanical validation pending |
 | MA05 | MoveAxis acceleration ramps | Planned |
 | MA06 | Telemetry of requested/executed signed speeds | Planned; check current fields |
 | PROTO01 | Restricted CSV and handshake | Planned |

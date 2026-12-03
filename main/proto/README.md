@@ -277,9 +277,9 @@ Respuesta (alcanzable):
 - **Idempotencia**: un anillo con los últimos 8 `id` de `action` evita ejecutar dos
   veces una operación reintentada.
 - **`config_rev`** persistido en NVS: la app detecta cambios de configuración.
-- **Prioridad de STOP**: `stop` invalida los comandos de movimiento encolados
-  (mecanismo `motors_stop_generation` ya existente).
-- **Consultas no ocupan la cola de motores**: `state` lee el snapshot directo.
+- **Prioridad de STOP**: `stop` es una barrera — cierra la admisión, aborta el
+  movimiento en curso y espera el reposo confirmado del generador antes de publicar READY.
+- **Consultas sin efectos de movimiento**: `state` lee el snapshot directo del generador.
 
 ---
 
