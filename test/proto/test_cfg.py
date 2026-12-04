@@ -70,8 +70,8 @@ def test_change_site_during_motion(proto):
 
 
 def test_config_guide_rate_rejection_is_atomic(proto):
-    """A rejected guide rate (incompatible with the active tracking resolution)
-    changes neither the site, nor either guide rate, nor the config revision."""
+    """A rejected guide-rate pair (incompatible with the active tracking
+    resolution) changes neither guide rate nor the config revision."""
     from conftest import setup_site_time, wait_tracking
     from client import DeviceError
     import pytest
@@ -88,19 +88,15 @@ def test_config_guide_rate_rejection_is_atomic(proto):
     # carry it (high-reduction mounts); on a low-reduction mount it is accepted,
     # and this test has nothing to assert there.
     try:
-        proto.config_set(lat=-23.55, guide_rate_ra=1.0, guide_rate_dec=1.0)
+        proto.config_set(guide_rate_ra=1.0, guide_rate_dec=1.0)
     except DeviceError:
         after = proto.config_get()
         assert after["config_rev"] == rev_before
-        assert abs(after["config"]["lat"] - cfg_before["lat"]) < 0.01
-        assert abs(after["config"]["lon"] - cfg_before["lon"]) < 0.01
         assert abs(after["config"]["guide_rate_ra"] - cfg_before["guide_rate_ra"]) < 1e-6
         assert abs(after["config"]["guide_rate_dec"] - cfg_before["guide_rate_dec"]) < 1e-6
     else:
         # Low-reduction mount: the rates fit; restore the previous values.
-        proto.config_set(
-            lat=cfg_before["lat"], lon=cfg_before["lon"],
-            guide_rate_ra=cfg_before["guide_rate_ra"],
-            guide_rate_dec=cfg_before["guide_rate_dec"])
+        proto.config_set(guide_rate_ra=cfg_before["guide_rate_ra"],
+                         guide_rate_dec=cfg_before["guide_rate_dec"])
 
     proto.control(tracking="none")

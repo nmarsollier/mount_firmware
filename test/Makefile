@@ -6,6 +6,7 @@
 #   make test-cdc-move-axis  continuous MoveAxis group only (all mounts)
 #   make test-cdc-all  run the common + NRM-HA + BFT + Monturita suites (all mounts)
 #   make test-host     host harness (production C, RTOS/RMT mocked)
+#   make test-proto    PROTO01 protocol unit tests (pure CSV, no hardware)
 
 # PORT auto-detects the board's USB-Serial/JTAG endpoint unless overridden
 # (e.g. `make -C test flash PORT=/dev/cu.usbserial-XXXX`).
@@ -23,7 +24,7 @@ SERIAL_MONTURITA ?=
 # Active mount profile (nrm_ha|bft|monturita).  Empty = auto-detect from CAPABILITIES.
 NRM_TEST_PROFILE ?=
 
-.PHONY: flash test-cdc test-cdc-move-axis test-cdc-all test-host
+.PHONY: flash test-cdc test-cdc-move-axis test-cdc-all test-host test-proto
 
 # Flash the firmware.
 flash:
@@ -59,3 +60,11 @@ test-cdc-all:
 test-host:
 	@echo "== Host harness (production C, mocked RTOS/RMT) =="
 	@$(MAKE) -C host test
+
+# PROTO01 protocol unit tests: pure CSV framing/parsing/serialization, plus the
+# hardware-independent Python client checks.
+test-proto:
+	@echo "== PROTO01 protocol unit tests =="
+	@$(MAKE) -C proto_unit test
+	@echo "== PROTO01 Python client checks =="
+	@cd proto && python3 client_checks.py

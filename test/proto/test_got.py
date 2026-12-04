@@ -1,7 +1,7 @@
 """GOT — Pointing at real objects (ACTION goto)."""
 import pytest
 
-from client import DeviceError
+from client import DeviceError, RESULT_BUSY
 from conftest import (
     assert_angular_close,
     assert_goto_duration,
@@ -43,7 +43,7 @@ def test_goto_during_goto(proto):
 
     with pytest.raises(DeviceError) as exc:
         proto.action("goto", ra=8.0, dec=-45.0, speed=4)
-    assert exc.value.message == "Mount busy — try again"
+    assert exc.value.code == RESULT_BUSY
 
     # The first goto is still in flight, then lands on its own target.
     assert proto.state()["state"] == "slewing"

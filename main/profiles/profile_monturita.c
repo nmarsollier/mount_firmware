@@ -17,14 +17,14 @@ const MountProfile mount_profile = {
 
     .axes = {
         [AXIS_RA] = {
-            .dir_positive_level = true,
+            .dir_positive_level = false,
             .hard_min_deg = -180.0f,
             .hard_max_deg =  180.0f,
             .default_min_deg = -100.0f,
             .default_max_deg =  100.0f,
         },
         [AXIS_DEC] = {
-            .dir_positive_level = false,
+            .dir_positive_level = true,
             .hard_min_deg = -180.0f,
             .hard_max_deg =  180.0f,
             .default_min_deg = -150.0f,

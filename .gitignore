@@ -72,3 +72,7 @@ sdkconfig.old
 cmake-build-*/
 .DS_Store
 .cache
+
+# PROTO01 protocol unit test binaries
+test/proto_unit/test_proto
+test/proto_unit/test_dispatch

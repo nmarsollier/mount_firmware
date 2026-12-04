@@ -7,70 +7,137 @@
 #include "mount.h"
 #include "motors.h"
 
-/* Maximum JSON body length of a single frame (plus the 4-byte length prefix). */
-#define PROTO_MAX_FRAME      2048
-#define PROTO_MAX_TYPE_LEN   16
+#include "proto_csv.h"
+#include "proto_line.h"
 
-/* ── Session / identity (proto_session.c) ─────────────────────── */
+/* Firmware build version reported by the handshake. */
+#define MOUNT_FIRMWARE_VERSION "0.1.0"
 
-void     proto_session_init(void);
+/* Response buffer: a full line plus the terminating NUL (LF is appended on
+ * send, CR is never emitted). */
+#define PROTO_RESPONSE_BUF_SIZE (PROTO_MAX_LINE + 1)
+
+/* ── Explicit wire-identifier mappings (§6) ────────────────────────
+ *
+ * The internal enums happen to share the wire values today, but the wire
+ * catalog is fixed.  These mappings keep a future internal enum change from
+ * moving the wire value. */
+
+static inline int proto_state_wire(MotorsStatus s) {
+    switch (s) {
+    case MOTORS_STATUS_READY:    return 0;
+    case MOTORS_STATUS_SLEWING:  return 1;
+    case MOTORS_STATUS_TRACKING: return 2;
+    case MOTORS_STATUS_PARKED:   return 3;
+    case MOTORS_STATUS_ERROR:    return 4;
+    default:                     return 4;
+    }
+}
+
+static inline int proto_tracking_wire(TrackingMode t) {
+    switch (t) {
+    case TRACKING_NONE:     return 0;
+    case TRACKING_SIDEREAL: return 1;
+    case TRACKING_LUNAR:    return 2;
+    case TRACKING_SOLAR:    return 3;
+    default:                return 0;
+    }
+}
+
+static inline int proto_geometry_wire(GeometryKind g) {
+    return (g == GEOMETRY_GERMAN) ? 0 : 1;
+}
+
+static inline TrackingMode proto_tracking_from_wire(uint32_t v) {
+    switch (v) {
+    case 0: return TRACKING_NONE;
+    case 1: return TRACKING_SIDEREAL;
+    case 2: return TRACKING_LUNAR;
+    case 3: return TRACKING_SOLAR;
+    default: return TRACKING_NONE;
+    }
+}
+
+static inline GuideDirection proto_guide_dir_from_wire(uint32_t v) {
+    switch (v) {
+    case 0: return GUIDE_DIRECTION_NORTH;
+    case 1: return GUIDE_DIRECTION_SOUTH;
+    case 2: return GUIDE_DIRECTION_EAST;
+    case 3: return GUIDE_DIRECTION_WEST;
+    default: return GUIDE_DIRECTION_NORTH;
+    }
+}
+
+/* ── Session / identity (proto_session.c) ───────────────────────── */
+
+void proto_session_init(void);
 uint32_t proto_boot_id(void);
 uint32_t proto_config_rev(void);
-void     proto_config_rev_bump(void);
-
-/* Idempotency: record an ACTION outcome so a retried id replays the same
- * result instead of re-executing.  Cleared when the client reconnects. */
-typedef struct {
-    uint32_t id;
-    bool ok;
-    const char *error;  /* NULL when ok */
-} proto_seen_entry_t;
-
-bool proto_action_lookup(uint32_t id, proto_seen_entry_t *out);
-void proto_action_record(uint32_t id, bool ok, const char *error);
+void proto_config_rev_bump(void);
+bool proto_session_handshake_done(void);
+void proto_session_mark_handshake(void);
+/* Revoke protocol authorization (a failed/incompatible handshake) without
+ * touching the idempotency cache. */
+void proto_session_invalidate(void);
+/* Full session teardown: revoke authorization and clear the idempotency cache. */
 void proto_session_reset(void);
 
-/* ── JSON helpers (proto_json.c) ──────────────────────────────── */
+/* ── Idempotency (proto_session.c) ──────────────────────────────── */
 
-/* True if `json` is a single well-formed JSON object with no duplicate
- * top-level keys and no trailing bytes. */
-bool proto_json_validate(const char *json);
-bool proto_json_has_key(const char *json, const char *key);
-bool proto_json_get_string(const char *json, const char *key, char *out, size_t cap);
-bool proto_json_get_float(const char *json, const char *key, float *out);
-bool proto_json_get_int(const char *json, const char *key, int *out);
-bool proto_json_get_u32(const char *json, const char *key, uint32_t *out);
+typedef enum {
+    PROTO_IDEM_MISS = 0,   /* not seen — execute */
+    PROTO_IDEM_REPLAY,     /* seen with same cmd+args — replay recorded result */
+    PROTO_IDEM_COLLISION,  /* seen with different cmd+args — reject */
+} proto_idem_result_t;
 
-/* Append a formatted chunk to a growing buffer; false on truncation. */
-bool proto_buf_append(char *buf, size_t cap, size_t *len, const char *fmt, ...)
-    __attribute__((format(printf, 4, 5)));
+proto_idem_result_t proto_action_lookup(uint32_t id, uint8_t cmd,
+                                        const double *args, uint8_t nargs,
+                                        uint8_t *result_out);
+void proto_action_record(uint32_t id, uint8_t cmd,
+                         const double *args, uint8_t nargs, uint8_t result);
+/* True when `id` is cached under a different command — a collision that must be
+ * rejected regardless of which command carries it. */
+bool proto_id_collides(uint32_t id, uint8_t cmd);
 
-/* ── Framing (proto_frame.c) ──────────────────────────────────── */
+/* ── Framing (proto_frame.c) ────────────────────────────────────── */
 
-/* Feed received bytes into the frame parser. */
 void proto_feed(const uint8_t *data, size_t len);
-/* Drop any half-received frame (host reconnect). */
 void proto_frame_reset(void);
-/* Frame and send a null-terminated JSON body. */
-void proto_send_body(const char *body);
+void proto_send_line(const char *line);
 
-/* ── Dispatch (proto_dispatch.c) ──────────────────────────────── */
+/* Emit a response carrying only the result code: "<cmd>,<id>,<result>". */
+void proto_send_result(uint32_t cmd, uint32_t id, uint8_t result);
 
-void proto_dispatch(const char *body);
+/* Finalize a response writer: send its line, or log an over-long refusal. */
+void proto_send_writer(proto_csv_writer_t *w);
 
-/* ── Handlers (one per family) — each writes a full response body ── */
+/* ── Dispatch (proto_dispatch.c) ────────────────────────────────── */
 
-void proto_handle_capabilities(const char *req, uint32_t id, char *out, size_t cap);
-void proto_handle_state(const char *req, uint32_t id, char *out, size_t cap);
-void proto_handle_config(const char *req, uint32_t id, char *out, size_t cap);
-void proto_handle_control(const char *req, uint32_t id, char *out, size_t cap);
-void proto_handle_action(const char *req, uint32_t id, char *out, size_t cap);
-void proto_handle_query(const char *req, uint32_t id, char *out, size_t cap);
+void proto_dispatch_line(const char *line);
+/* A line that failed framing: recover cmd/id for correlation, or answer the
+ * uncorrelated sentinel.  Never routes to a handler. */
+void proto_dispatch_malformed(const char *line);
+void proto_handle_handshake(uint32_t id, const proto_csv_field_t *fields, int n);
 
-/* Builds the STATE response body (the coherent mount snapshot). */
-void proto_state_snapshot(char *out, size_t cap, uint32_t id);
+/* ── Handlers ───────────────────────────────────────────────────── */
 
-/* Small MountResult helper for rejections without a mount call. */
-static inline MountResult proto_error(const char *message) {
-    return (MountResult){ .ok = false, .message = message };
-}
+void proto_handle_capabilities(uint32_t id, const proto_csv_field_t *fields, int n);
+void proto_handle_state(uint32_t id, const proto_csv_field_t *fields, int n);
+void proto_handle_config_get(uint32_t id, const proto_csv_field_t *fields, int n);
+void proto_handle_config_site(uint32_t id, const proto_csv_field_t *fields, int n);
+void proto_handle_config_guide(uint32_t id, const proto_csv_field_t *fields, int n);
+void proto_handle_config_utc(uint32_t id, const proto_csv_field_t *fields, int n);
+void proto_handle_tracking(uint32_t id, const proto_csv_field_t *fields, int n);
+void proto_handle_move_axis(uint32_t id, const proto_csv_field_t *fields, int n);
+void proto_handle_move_axis_both(uint32_t id, const proto_csv_field_t *fields, int n);
+void proto_handle_stop(uint32_t id, const proto_csv_field_t *fields, int n);
+void proto_handle_goto(uint32_t id, const proto_csv_field_t *fields, int n);
+void proto_handle_guide(uint32_t id, const proto_csv_field_t *fields, int n);
+void proto_handle_home(uint32_t id, const proto_csv_field_t *fields, int n);
+void proto_handle_park(uint32_t id, const proto_csv_field_t *fields, int n);
+void proto_handle_unpark(uint32_t id, const proto_csv_field_t *fields, int n);
+void proto_handle_sync(uint32_t id, const proto_csv_field_t *fields, int n);
+void proto_handle_reset(uint32_t id, const proto_csv_field_t *fields, int n);
+void proto_handle_move(uint32_t id, const proto_csv_field_t *fields, int n);
+void proto_handle_limits(uint32_t id, const proto_csv_field_t *fields, int n);
+void proto_handle_query_side(uint32_t id, const proto_csv_field_t *fields, int n);

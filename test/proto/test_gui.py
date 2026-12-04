@@ -81,26 +81,21 @@ def test_guide_rate_zero_disables_axis_but_not_other(proto):
 
 
 def test_config_atomicity_on_invalid_guide_rate(proto):
-    """A config with a valid site and an invalid guide rate changes neither."""
+    """An invalid guide-rate pair changes neither axis (the pair is atomic)."""
     cfg = proto.config_get()["config"]
     with pytest.raises(DeviceError):
-        proto.config_set(lat=-33.0, guide_rate_ra=-0.5)
+        proto.config_set(guide_rate_ra=-0.5, guide_rate_dec=0.5)
     after = proto.config_get()["config"]
-    assert after["lat"] == cfg["lat"], "invalid guide_rate must not apply lat"
-    assert after["guide_rate_ra"] == cfg["guide_rate_ra"]
+    assert after["guide_rate_ra"] == cfg["guide_rate_ra"], "invalid pair must not apply ra"
+    assert after["guide_rate_dec"] == cfg["guide_rate_dec"], "invalid pair must not apply dec"
 
 
 def test_config_atomicity_on_invalid_utc(proto):
-    """A config with a valid guide rate and an invalid UTC changes neither,
-    nor does it bump the revision — the whole request is validated first."""
+    """An invalid UTC is rejected and does not bump the config revision."""
     before = proto.config_get()
     with pytest.raises(DeviceError):
-        proto.config_set(guide_rate_dec=0.0, utc="invalid")
+        proto.config_set(utc="invalid")
     after = proto.config_get()
-    assert after["config"]["guide_rate_dec"] == before["config"]["guide_rate_dec"], \
-        "invalid UTC must not apply guide_rate_dec (which would disable DEC)"
-    assert after["config"]["lat"] == before["config"]["lat"], \
-        "invalid UTC must not apply the site"
     assert after["config_rev"] == before["config_rev"], \
         "invalid UTC must not bump the config revision"
 

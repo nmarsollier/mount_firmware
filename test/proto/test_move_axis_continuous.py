@@ -46,7 +46,7 @@ from conftest import (
     wait_tracking,
     wait_until,
 )
-from client import DeviceError
+from client import DeviceError, RESULT_BUSY
 
 # ── modelo de tolerancia (segundos de movimiento equivalente + pasos enteros) ──
 
@@ -523,7 +523,7 @@ def test_goto_rejected_during_move_axis(proto, caps):
 
     with pytest.raises(DeviceError) as exc:
         proto.action("goto", ra=6.0, dec=-60.0, speed=4)
-    assert exc.value.message == "Mount busy — try again"
+    assert exc.value.code == RESULT_BUSY
 
     # La sesión manual sigue activa y el GOTO rechazado no se difiere.
     assert proto.state()["state"] == "slewing"

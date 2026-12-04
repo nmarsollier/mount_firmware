@@ -1,72 +1,87 @@
-/* Proto — proto_control.c — CONTROL: desired continuous motion.
+/* Proto — proto_control.c — TRACKING, MOVE_AXIS and MOVE_AXIS_BOTH.
  *
- * Semantics: an omitted field keeps its current value; a manual rate of zero
- * stops that axis.  The whole request is validated before anything is applied,
- * so an invalid field cannot leave a partial side effect — an invalid rate
- * cannot silently stop an axis, and tracking is not applied before a later
- * field fails.
+ * Continuous-motion setters.  A rejected request is never clamped and never
+ * memorised to run later; MOVE_AXIS_BOTH is the single atomic both-axis update
+ * the gateway relies on.
  */
 #include "proto_internal.h"
 
-#include <stdio.h>
-#include <string.h>
+void proto_handle_tracking(uint32_t id, const proto_csv_field_t *fields, int n) {
+    if (n != 3) {
+        proto_send_result(PROTO_CMD_TRACKING, id, PROTO_RESULT_INVALID_REQUEST);
+        return;
+    }
 
-void proto_handle_control(const char *req, uint32_t id, char *out, size_t cap) {
-    char err[128] = {0};
+    uint32_t mode = 0;
+    if (!proto_csv_field_u32(&fields[2], &mode) || mode > 3) {
+        proto_send_result(PROTO_CMD_TRACKING, id, PROTO_RESULT_INVALID_REQUEST);
+        return;
+    }
 
-    /* ── Parse and validate everything first ── */
-    bool has_tracking = proto_json_has_key(req, "tracking");
-    bool has_ra = proto_json_has_key(req, "manual_ra_dps");
-    bool has_dec = proto_json_has_key(req, "manual_dec_dps");
+    MountResult r = mount_set_tracking(proto_tracking_from_wire(mode));
+    if (!r.ok) {
+        proto_send_result(PROTO_CMD_TRACKING, id, proto_mount_result_code(r.message));
+        return;
+    }
+    proto_send_result(PROTO_CMD_TRACKING, id, PROTO_RESULT_OK);
+}
 
-    TrackingMode mode = TRACKING_NONE;
-    if (has_tracking) {
-        char value[16];
-        if (!proto_json_get_string(req, "tracking", value, sizeof(value))) {
-            snprintf(err, sizeof(err), "invalid tracking");
-        } else {
-            mode = motors_tracking_from_string(value);
-            if (strcmp(value, motors_tracking_to_string(mode)) != 0) {
-                snprintf(err, sizeof(err), "invalid tracking");
-            }
-        }
+void proto_handle_move_axis(uint32_t id, const proto_csv_field_t *fields, int n) {
+    if (n != 4) {
+        proto_send_result(PROTO_CMD_MOVE_AXIS, id, PROTO_RESULT_INVALID_REQUEST);
+        return;
+    }
+
+    uint32_t axis = 0;
+    float dps = 0.0f;
+    if (!proto_csv_field_u32(&fields[2], &axis)) {
+        proto_send_result(PROTO_CMD_MOVE_AXIS, id, PROTO_RESULT_INVALID_REQUEST);
+        return;
+    }
+    if (axis > 1) {
+        proto_send_result(PROTO_CMD_MOVE_AXIS, id, PROTO_RESULT_INVALID_AXIS);
+        return;
+    }
+    if (!proto_csv_field_f32(&fields[3], &dps)) {
+        proto_send_result(PROTO_CMD_MOVE_AXIS, id, PROTO_RESULT_INVALID_REQUEST);
+        return;
+    }
+    if (dps > MOTORS_MOVE_AXIS_MAX_DPS || dps < -MOTORS_MOVE_AXIS_MAX_DPS) {
+        proto_send_result(PROTO_CMD_MOVE_AXIS, id, PROTO_RESULT_OUT_OF_RANGE);
+        return;
+    }
+
+    MountResult r = mount_set_move_axis_rate((int) axis, dps);
+    if (!r.ok) {
+        proto_send_result(PROTO_CMD_MOVE_AXIS, id, proto_mount_result_code(r.message));
+        return;
+    }
+    proto_send_result(PROTO_CMD_MOVE_AXIS, id, PROTO_RESULT_OK);
+}
+
+void proto_handle_move_axis_both(uint32_t id, const proto_csv_field_t *fields, int n) {
+    if (n != 4) {
+        proto_send_result(PROTO_CMD_MOVE_AXIS_BOTH, id, PROTO_RESULT_INVALID_REQUEST);
+        return;
     }
 
     float ra = 0.0f;
     float dec = 0.0f;
-    if (has_ra && !proto_json_get_float(req, "manual_ra_dps", &ra)) {
-        if (err[0] == '\0') snprintf(err, sizeof(err), "invalid manual_ra_dps");
+    if (!proto_csv_field_f32(&fields[2], &ra)
+        || !proto_csv_field_f32(&fields[3], &dec)) {
+        proto_send_result(PROTO_CMD_MOVE_AXIS_BOTH, id, PROTO_RESULT_INVALID_REQUEST);
+        return;
     }
-    if (has_dec && !proto_json_get_float(req, "manual_dec_dps", &dec)) {
-        if (err[0] == '\0') snprintf(err, sizeof(err), "invalid manual_dec_dps");
-    }
-
-    /* ── Apply only if every present field parsed cleanly ── */
-    if (err[0] == '\0' && has_tracking) {
-        MountResult r = mount_set_tracking(mode);
-        if (!r.ok) snprintf(err, sizeof(err), "%s", r.message);
+    if (ra > MOTORS_MOVE_AXIS_MAX_DPS || ra < -MOTORS_MOVE_AXIS_MAX_DPS
+        || dec > MOTORS_MOVE_AXIS_MAX_DPS || dec < -MOTORS_MOVE_AXIS_MAX_DPS) {
+        proto_send_result(PROTO_CMD_MOVE_AXIS_BOTH, id, PROTO_RESULT_OUT_OF_RANGE);
+        return;
     }
 
-    if (err[0] == '\0' && (has_ra || has_dec)) {
-        MountResult r;
-        if (has_ra && has_dec) {
-            r = mount_set_move_axis_speed(ra, dec);
-        } else if (has_ra) {
-            r = mount_set_move_axis_rate(0, ra);
-        } else {
-            r = mount_set_move_axis_rate(1, dec);
-        }
-        if (!r.ok) snprintf(err, sizeof(err), "%s", r.message);
+    MountResult r = mount_set_move_axis_speed(ra, dec);
+    if (!r.ok) {
+        proto_send_result(PROTO_CMD_MOVE_AXIS_BOTH, id, proto_mount_result_code(r.message));
+        return;
     }
-
-    size_t len = 0;
-    out[0] = '\0';
-    if (err[0] != '\0') {
-        proto_buf_append(out, cap, &len,
-            "{\"type\":\"control\",\"id\":%lu,\"ok\":false,\"error\":\"%s\"}",
-            (unsigned long) id, err);
-    } else {
-        proto_buf_append(out, cap, &len,
-            "{\"type\":\"control\",\"id\":%lu,\"ok\":true}", (unsigned long) id);
-    }
+    proto_send_result(PROTO_CMD_MOVE_AXIS_BOTH, id, PROTO_RESULT_OK);
 }
