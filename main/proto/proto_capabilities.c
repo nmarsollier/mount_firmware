@@ -46,15 +46,16 @@ void proto_handle_capabilities(const char *req, uint32_t id, char *out, size_t c
     }
 
     proto_buf_append(out, cap, &len, "],\"move_axis_speeds_dps\":[");
-    for (int rate = 1; rate <= 10; rate++) {
-        proto_buf_append(out, cap, &len, "%s%.3f",
+    for (int rate = 1; rate <= MOTORS_MOVE_AXIS_SPEED_COUNT; rate++) {
+        proto_buf_append(out, cap, &len, "%s%.6f",
                          rate > 1 ? "," : "", motors_get_move_axis_speed(rate));
     }
 
     proto_buf_append(out, cap, &len,
-        "],\"tracking_modes\":[\"none\",\"sidereal\",\"lunar\",\"solar\"],"
+        "],\"move_axis_max_dps\":%.6f,"
+        "\"tracking_modes\":[\"none\",\"sidereal\",\"lunar\",\"solar\"],"
         "\"slew\":{\"accel_dps2\":%.4f,\"decel_dps2\":%.4f,"
-        "\"gentle_distance_deg\":%.4f,\"max_manual_dps\":%.4f},"
+        "\"gentle_distance_deg\":%.4f},"
         "\"mechanical_limits_deg\":{\"ra_min\":%.4f,\"ra_max\":%.4f,"
         "\"dec_min\":%.4f,\"dec_max\":%.4f},"
         "\"default_limits_deg\":{\"ra_min\":%.4f,\"ra_max\":%.4f,"
@@ -63,8 +64,9 @@ void proto_handle_capabilities(const char *req, uint32_t id, char *out, size_t c
         "\"move_axis\":true,\"slew\":true,\"tracking\":true,\"sync\":false,"
         "\"meridian_flip\":%s}"
         "}}",
+        MOTORS_MOVE_AXIS_MAX_DPS,
         mount_profile.slew.accel_dps2, mount_profile.slew.decel_dps2,
-        mount_profile.slew.gentle_distance_deg, mount_profile.max_manual_dps,
+        mount_profile.slew.gentle_distance_deg,
         mount_profile.axes[AXIS_RA].hard_min_deg, mount_profile.axes[AXIS_RA].hard_max_deg,
         mount_profile.axes[AXIS_DEC].hard_min_deg, mount_profile.axes[AXIS_DEC].hard_max_deg,
         mount_profile.axes[AXIS_RA].default_min_deg, mount_profile.axes[AXIS_RA].default_max_deg,

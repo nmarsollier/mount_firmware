@@ -14,7 +14,6 @@ const MountProfile mount_profile = {
     .full_step_deg = 0.9f,
     .gear_ratio = 300.0f,
     .max_slew_dps = 6.0f,
-    .max_manual_dps = 1.0f,
 
     .axes = {
         [AXIS_RA] = {

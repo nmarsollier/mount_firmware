@@ -32,11 +32,11 @@ MotorResultCode motors_set_move_axis_speed(float ra_speed, float dec_speed) {
         return MOTOR_ERR_PARKED;
     }
 
-    float max_dps = mount_profile.max_manual_dps;
-    if (ra_speed > max_dps) ra_speed = max_dps;
-    if (ra_speed < -max_dps) ra_speed = -max_dps;
-    if (dec_speed > max_dps) dec_speed = max_dps;
-    if (dec_speed < -max_dps) dec_speed = -max_dps;
+    /* Reject any setpoint outside the global MoveAxis limit; never clamp it. */
+    if (ra_speed > MOTORS_MOVE_AXIS_MAX_DPS || ra_speed < -MOTORS_MOVE_AXIS_MAX_DPS
+        || dec_speed > MOTORS_MOVE_AXIS_MAX_DPS || dec_speed < -MOTORS_MOVE_AXIS_MAX_DPS) {
+        return MOTOR_ERR_OUT_OF_RANGE;
+    }
 
     return motors_motion_move_axis(ra_speed, dec_speed);
 }
@@ -85,9 +85,10 @@ MotorResultCode motors_set_move_axis_rate(int axis, float rate) {
         return MOTOR_ERR_PARKED;
     }
 
-    float max_dps = mount_profile.max_manual_dps;
-    if (rate > max_dps) rate = max_dps;
-    if (rate < -max_dps) rate = -max_dps;
+    /* Reject a rate outside the global MoveAxis limit; never clamp it. */
+    if (rate > MOTORS_MOVE_AXIS_MAX_DPS || rate < -MOTORS_MOVE_AXIS_MAX_DPS) {
+        return MOTOR_ERR_OUT_OF_RANGE;
+    }
 
     /* Zero and non-zero rates are unified into one atomic decision: finalize,
      * stop one axis, or open/update the session. */

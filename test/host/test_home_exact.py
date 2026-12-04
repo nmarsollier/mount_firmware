@@ -1,8 +1,8 @@
 """Host tests — HOME lands exactly on the origin from any reachable position.
 
-HOME caps its speed to ``max_manual_dps`` and then refines the resolution until the
-quantum divides both axis displacements.  A position that is a multiple of 2 but not
-of the nominal HOME quantum (e.g. 2, 6, 10) forces a refinement; an odd position is
+HOME requests the slew ceiling and then refines the resolution until the quantum
+divides both axis displacements.  A position that is a multiple of 2 but not of
+the nominal HOME quantum (e.g. 2, 6, 10) forces a refinement; an odd position is
 not representable even at MRES 128 and must be rejected, not silently quantized.
 """
 import unittest
@@ -67,6 +67,36 @@ class HomeExactTests(unittest.TestCase):
         self.assertEqual(h.lib.host_home(), 0, "an odd position must be rejected")
         self.assertEqual(h.lib.host_ra_steps(), 1, "no partial trajectory may be published")
         self.assertEqual(h.lib.host_status(), STATUS_READY, "mount must return to READY after rejection")
+
+    def test_home_large_distance_uses_slew_chopper_and_lands_exact(self):
+        # A HOME whose displacement exceeds gentle_distance_deg shares the Slew
+        # chopper policy, so it runs in SpreadCycle (1), and still lands exactly
+        # on the origin.  The position is quantized to the even canonical grid so
+        # every profile can represent it.
+        h = self.h
+        steps = round(12.0 / h.deg_per_step())
+        if steps % 2 != 0:
+            steps += 1
+        h.lib.host_set_ra_steps(steps)
+        self.assertEqual(h.lib.host_home(), 1)
+        self.assertEqual(h.lib.host_chop_mode(), 1, "large HOME must use SpreadCycle")
+        h.wait_status(STATUS_READY, timeout=60.0)
+        h.lib.host_wait_idle()
+        self.assertEqual(h.lib.host_ra_steps(), 0, "RA must return exactly to HOME")
+        self.assertEqual(h.lib.host_dec_steps(), 0, "DEC must return exactly to HOME")
+        self.assertEqual(h.lib.host_position_uncertain(), 0)
+
+    def test_home_short_distance_uses_stealth_and_lands_exact(self):
+        # A short HOME (below gentle_distance_deg) keeps StealthChop (0).
+        h = self.h
+        h.lib.host_set_ra_steps(2)   # a couple of canonical steps
+        self.assertEqual(h.lib.host_home(), 1)
+        self.assertEqual(h.lib.host_chop_mode(), 0, "short HOME must keep StealthChop")
+        h.wait_status(STATUS_READY, timeout=30.0)
+        h.lib.host_wait_idle()
+        self.assertEqual(h.lib.host_ra_steps(), 0)
+        self.assertEqual(h.lib.host_dec_steps(), 0)
+        self.assertEqual(h.lib.host_position_uncertain(), 0)
 
 
 if __name__ == "__main__":

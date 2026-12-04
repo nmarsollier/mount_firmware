@@ -291,18 +291,18 @@ MotorResultCode motors_motion_slew(float ra_target_deg, float dec_target_deg,
     int64_t dec_abs = (dec_dist_raw < 0) ? -dec_dist_raw : dec_dist_raw;
 
     /* Chopper mode follows the mechanical policy (SpreadCycle for large slews,
-     * StealthChop otherwise), independently of the resolution. */
-    bool spread = !home
-                  && (fmaxf(motors_steps_to_deg(ra_abs),
-                            motors_steps_to_deg(dec_abs))
-                      > mount_profile.slew.gentle_distance_deg);
+     * StealthChop otherwise), independently of the resolution.  HOME shares this
+     * policy with every other Slew move. */
+    bool spread = (fmaxf(motors_steps_to_deg(ra_abs),
+                         motors_steps_to_deg(dec_abs))
+                   > mount_profile.slew.gentle_distance_deg);
 
     /* The resolution is selected from the peak velocity each axis actually
      * reaches, common to both axes: a short triangular move peaks below the
      * cruise ceiling, so it can use a finer resolution.  HOME must reach (0,0)
      * exactly, so it refines the resolution until the quantum divides both
      * displacements, capping its speed when a finer resolution is needed. */
-    float speed_cap = home ? mount_profile.max_manual_dps : mount_profile.max_slew_dps;
+    float speed_cap = mount_profile.max_slew_dps;
     float ra_v = fminf(ra_speed, speed_cap);
     float dec_v = fminf(dec_speed, speed_cap);
 
@@ -500,9 +500,10 @@ static MotorResultCode move_axis_apply(float ra_speed, float dec_speed, bool new
             motors_enter_hardware_fault("move axis rest timeout");
             return MOTOR_ERR_HARDWARE_ERROR;
         }
-        /* The manual session's resolution is selected from the manual ceiling so
-         * later setpoints (up to max_manual_dps) never need a reconfiguration. */
-        uint16_t m = motors_microsteps_select(mount_profile.max_manual_dps);
+        /* The manual session's resolution is selected from the MoveAxis MRES-sizing
+         * speed (3 deg/s, experimental), so any admissible setpoint (up to the
+         * 2 deg/s functional limit) never needs a mid-session reconfiguration. */
+        uint16_t m = motors_microsteps_select(MOTORS_MOVE_AXIS_MRES_DPS);
         if (m == 0 || !motors_microsteps_apply(m)
             || !motors_chop_apply(TMC_CHOP_STEALTH)) {
             return MOTOR_ERR_HARDWARE_ERROR;

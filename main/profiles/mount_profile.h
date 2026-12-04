@@ -75,9 +75,8 @@ typedef struct {
     float full_step_deg;           /* motor full-step angle                     */
     float gear_ratio;              /* total reduction, motor shaft : axis      */
 
-    /* Speed ceilings — shared by both axes of a mount. */
-    float max_slew_dps;            /* slew speed ceiling                       */
-    float max_manual_dps;          /* MoveAxis speed ceiling                   */
+    /* Speed ceiling — shared by both axes of a mount. */
+    float max_slew_dps;            /* slew and HOME speed ceiling              */
 
     AxisProfile axes[2];           /* per-axis mechanics, indexed by AxisId    */
     SlewProfile slew;              /* acceleration / deceleration profile      */

@@ -21,7 +21,6 @@ class ProfileSnapshot(C.Structure):
         ("full_step_deg", C.c_float),
         ("gear_ratio", C.c_float),
         ("max_slew_dps", C.c_float),
-        ("max_manual_dps", C.c_float),
         ("slew_accel_dps2", C.c_float),
         ("slew_decel_dps2", C.c_float),
         ("slew_gentle_distance_deg", C.c_float),
@@ -85,8 +84,6 @@ class ProfileInvariantTests(unittest.TestCase):
     def test_speeds_positive_finite(self):
         self.assertTrue(math.isfinite(self.p.max_slew_dps) and self.p.max_slew_dps > 0,
                         "max_slew_dps must be positive and finite")
-        self.assertTrue(math.isfinite(self.p.max_manual_dps) and self.p.max_manual_dps > 0,
-                        "max_manual_dps must be positive and finite")
 
     def test_slew_ramp_valid(self):
         self.assertTrue(

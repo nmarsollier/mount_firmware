@@ -208,9 +208,13 @@ zeros as a substitute.
 
 **REF-001 — HOME.** It is a mechanical reference, distinct from the celestial pole.
 HOME returns to the zero canonical position on both axes without falsifying the
-counters. Establishing a new reference (`set_home` or equivalent) is an explicit
-operator act, not an automatic recovery mechanism. Physical HOME-sensor search is
-not assumed if the hardware does not have it.
+counters. It belongs to the Slew family: it requests the profile's slew ceiling
+(`max_slew_dps`), uses the slew acceleration/deceleration, the GoTo chopper policy
+(SpreadCycle for large moves, StealthChop otherwise) and the finite-curve planner,
+and refines MRES until the quantum divides both displacements, reducing the speed
+when needed to respect the pulse budget. Establishing a new reference (`set_home`
+or equivalent) is an explicit operator act, not an automatic recovery mechanism.
+Physical HOME-sensor search is not assumed if the hardware does not have it.
 
 **REF-002 — PARK.** It is a parked operational state; do not confuse it with HOME or
 with Sync. Keep the current parking contract, operation blocking and UNPARK. A PARK
@@ -281,12 +285,22 @@ confuse fractions of sidereal with deg/s: 0.5× sidereal is approximately
 the last admitted setpoint per axis. An update replaces the setpoint; it does not
 queue displacements. Zero releases that axis; it does not stop the other
 unnecessarily. A both-axes update must be applicable coherently. A rejected request
-is not memorized to run later.
+is not memorized to run later. The speed is bounded by the global
+`MOTORS_MOVE_AXIS_MAX_DPS` (2 deg/s) in both directions: any signed rate within
+that range is accepted, and a setpoint outside it is rejected explicitly, never
+silently clamped. No acceleration/deceleration ramp is applied.
+
+CAPABILITIES exposes the predefined manual speeds (2x, 8x, 32x, 128x and 256x
+sidereal) as `move_axis_speeds_dps`, and the functional limit separately as
+`move_axis_max_dps` — the largest predefined speed is below the limit, so the
+limit is never inferred from the table.
 
 During a manual session the tracking intent is preserved and restored when the axes
 are released. The exact composition of tracking and manual speed must respect the
 current semantics and not introduce an inversion by adding or subtracting twice.
-MA05 will add smooth ramps; it is not declared implemented in advance.
+The manual session's MRES is selected once — sized for the experimental
+`MOTORS_MOVE_AXIS_MRES_DPS` (3 deg/s) — and, together with StealthChop, stays fixed
+for the whole session.
 
 ### 7.5 STOP and finalization
 
@@ -621,11 +635,29 @@ tracking. Do not promise perfect physical alignment by software nor eliminate fi
 rotation. Preserve coexistence with guiding and limits; demonstrate real benefit
 under comparable conditions.
 
-**MA08 — External tracking.** Admit variable signed per-axis speeds from an external
-controller, with a session bound and explicit behaviour on communication loss.
-Reuse the generator; define expiry, admission, priority and limits before
-implementing. Do not assume manual MoveAxis alone satisfies orbital tracking
-requirements.
+**MA08 — External tracking.** External Tracking is an explicit continuous-tracking
+mode that shares the internal continuous-motion implementation with MoveAxis — no
+separate motion subsystem. It differs from MoveAxis only in the session policies
+and the mathematical construction of the curves:
+
+- maximum speed equal to the profile's slew maximum (`max_slew_dps`);
+- acceleration and deceleration per the profile;
+- SpreadCycle chopper, initially approved for experimental validation;
+- MRES selected before the session starts and sized for the maximum slew;
+- chopper and MRES fixed for the whole session, even when an axis momentarily
+  passes through zero speed;
+- mathematical continuity of position and velocity;
+- controlled deceleration on normal completion, on loss of setpoints (when safety
+  allows), and anticipatory braking at the operational limits;
+- explicit rejection of incompatible setpoints;
+- no automatic meridian flip during the session;
+- the global STOP contract is preserved.
+
+The curves must represent the required trajectory, without arbitrary smoothing
+that distorts the tracking, and the mathematical generator stays agnostic of the
+astronomical meaning of the motion. Do not assume manual MoveAxis alone satisfies
+orbital tracking requirements. These are documented decisions for MA08, not
+implemented during MA05.
 
 **AST04 — Comets.** Track objects with variable apparent speeds using ephemerides and
 the current coordinate model. Define source, time, precision and update. Do not
@@ -648,7 +680,7 @@ with a validated one.
 |---|---|---|
 | Unification / MA01–MA04 | Common firmware and continuous MoveAxis | Implemented, subject to full validation |
 | REF02 | Mathematical generator, cache-safe, dynamic microstepping | Implemented; CDC functional validation completed, mechanical validation pending |
-| MA05 | MoveAxis acceleration ramps | Planned |
+| MA05 | MoveAxis speed normalization, HOME unified with Slew | Implemented; CDC functional validation completed, mechanical validation pending |
 | MA06 | Telemetry of requested/executed signed speeds | Planned; check current fields |
 | PROTO01 | Restricted CSV and handshake | Planned |
 | MA07 | Mount Panel and Alpaca | Planned |

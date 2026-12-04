@@ -221,7 +221,6 @@ int host_canonical_microsteps(void) {
 /* Speed ceilings — read from the compiled profile so the contract test can
  * check the per-mount max speeds against the declared values. */
 float host_max_slew_dps(void) { return mount_profile.max_slew_dps; }
-float host_max_manual_dps(void) { return mount_profile.max_manual_dps; }
 
 /* Mechanical scale floats — for tests that must reproduce the selector's STEP
  * rate exactly (float precision matters at the pulse-budget boundary). */
@@ -262,7 +261,6 @@ typedef struct {
     float full_step_deg;
     float gear_ratio;
     float max_slew_dps;
-    float max_manual_dps;
     float slew_accel_dps2;
     float slew_decel_dps2;
     float slew_gentle_distance_deg;
@@ -286,7 +284,6 @@ const ProfileSnapshot *host_profile_snapshot(void) {
     s.full_step_deg = p->full_step_deg;
     s.gear_ratio = p->gear_ratio;
     s.max_slew_dps = p->max_slew_dps;
-    s.max_manual_dps = p->max_manual_dps;
     s.slew_accel_dps2 = p->slew.accel_dps2;
     s.slew_decel_dps2 = p->slew.decel_dps2;
     s.slew_gentle_distance_deg = p->slew.gentle_distance_deg;
@@ -364,6 +361,9 @@ int host_slew_to_angle(float ra_deg, float dec_deg, int speed_rate) {
 
 /* Active microstep resolution (via the motors/TMC layer). */
 int host_microsteps_active(void) { return (int) motors_microsteps_active(); }
+
+/* Active chopper mode (0 = StealthChop, 1 = SpreadCycle). */
+int host_chop_mode(void) { return (int) tmc2209_get_chop_mode(); }
 
 void host_update_power(int power_ok) { motors_update_power(power_ok ? true : false); }
 

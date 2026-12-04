@@ -25,22 +25,23 @@ def test_changed_dec_limit_respected(proto):
     proto.action("home")
     wait_not_moving(proto)
 
-    # move to ~+6° and set it as the new DEC right limit
-    proto.control(manual_dec_dps=6.0)
-    time.sleep(1.0)
+    # move to ~+6° and set it as the new DEC right limit (2 deg/s is the MoveAxis
+    # ceiling, so ~3 s covers the travel)
+    proto.control(manual_dec_dps=2.0)
+    time.sleep(3.0)
     proto.control(manual_dec_dps=0.0)
     wait_not_moving(proto)
     proto.action("limits", param="set_dec_right")
     limit = axis_position(proto)["dec_deg"]
 
     # move back toward 0
-    proto.control(manual_dec_dps=-6.0)
-    time.sleep(1.0)
+    proto.control(manual_dec_dps=-2.0)
+    time.sleep(3.0)
     proto.control(manual_dec_dps=0.0)
     wait_not_moving(proto)
 
     # move positive must stop at the new limit, not pass it
-    proto.control(manual_dec_dps=6.0)
+    proto.control(manual_dec_dps=2.0)
     wait_not_moving(proto, timeout=10)
     pos = axis_position(proto)["dec_deg"]
     assert pos <= limit + 0.5, f"DEC passed the changed limit: {pos} > {limit}"

@@ -42,7 +42,8 @@ Estado basado en los informes y resultados comunicados durante las revisiones y 
 | BASE02 | Pendiente de commit/tag por el usuario; checkpoint de REF01, no línea estable |
 | REF02 | Implementado (generador matemático GPTimer + microstepping dinámico); validación funcional CDC completada; validación física bajo carga pendiente |
 | REF02.1–REF02.3 | Auditoría, generador experimental e integración cerrados |
-| MA05–MA08 / AST01–AST05 | Pendientes |
+| MA05 | Normalización de velocidades MoveAxis y unificación de HOME con Slew: aprobado funcionalmente; validación mecánica bajo carga pendiente |
+| MA06–MA08 / AST01–AST05 | Pendientes |
 
 ### Evidencia y limitaciones
 
@@ -67,10 +68,10 @@ Estado basado en los informes y resultados comunicados durante las revisiones y 
 | REF02.3 | Integración y sustitución de RMT | REF02.2 viable; preservar contratos e invariantes |
 | REF02.4 | Validación comparativa | Host, CDC, mediciones eléctricas y físicas; cerrar deriva y verificar suavidad |
 | REF02.5 | Decisión de adopción | Adoptar REF02 o regresar a BASE02 y terminar REF01 |
-| MA05 | Aceleración/desaceleración MoveAxis | Arquitectura adoptada y validada; revisar qué queda por implementar |
+| MA05 | Normalización de velocidades MoveAxis y unificación de HOME con Slew | Aprobado funcionalmente (CDC); validación mecánica bajo carga pendiente |
 | MA06 | Telemetría y contrato de velocidades | MA05; signo, solicitado/aplicado, capacidades, evaluar lease/watchdog |
 | MA07 | Integración mount_panel / Alpaca | MA06; N.I.N.A. y PHD2 sin regresiones |
-| MA08 | Seguimiento externo de velocidades | MA07; consignas temporizadas, pérdida de enlace y vencimiento seguros |
+| MA08 | Seguimiento externo de velocidades | MA07; consignas temporizadas, pérdida de enlace y vencimiento seguros; decisiones aprobadas documentadas, sin implementar |
 | AST01 | Sync y referencia astronómica | Contratos de geometría; sin redefinir HOME ni límites |
 | AST02 | Modelo de alineación multipunto | AST01; calibración y validación independiente |
 | AST03 | Compensación polar por software | AST02 y control de ambos ejes; medir deriva y límites |
@@ -175,9 +176,11 @@ Priorizar seguridad, tracking sideral y PulseGuide, suavidad y repetibilidad, co
 
 ## 8. MA05–MA08 — Control continuo e integración
 
-MA05: incorporar aceleración/desaceleración en movimientos que la requieran; separar consigna y velocidad aplicada,
-inversión pasando por cero cuando corresponda, límites proyectados y parada segura. No alterar la integral de
-PulseGuide. Reevaluar el alcance según la arquitectura finalmente adoptada; no duplicar rampas o mecanismos ya implementados por REF02.
+MA05 (aprobada funcionalmente): normalizar MoveAxis — límite funcional global de 2°/s por eje con rechazo explícito
+(nunca recortar), sin rampas de aceleración/desaceleración. La implementación de rampas queda descartada. Velocidades
+manuales de interfaz (2x..256x sideral) como opciones del panel, no como lista de protocolo. MRES dimensionado
+experimentalmente a 3°/s. HOME se unificó con la familia Slew (mismo techo de velocidad y política de chopper),
+preservando su exactitud; PARK y GoTo no se alteraron.
 
 MA06: publicar velocidades firmadas, semántica de solicitado/aplicado y estado coherente; capacidades derivadas del
 perfil. Diseñar caducidad de consignas externas y comportamiento ante pérdida de comunicación. Preservar compatibilidad
@@ -186,9 +189,13 @@ de protocolo y tamaños de mensajes; comprobar clientes antes de ampliar.
 MA07: integrar con mount_panel y Alpaca; verificar MoveAxis, tasas admitidas, cero por eje, STOP, tracking, guide y
 restauración; validar con N.I.N.A. y PHD2. No afirmar compatibilidad solo por un ACK.
 
-MA08: ejecutar velocidades externas de ambos ejes con actualización frecuente, reloj monotónico para plazos locales y
-política segura de timeout. Medir latencia, jitter y capacidad bajo carga. El firmware mantiene autoridad sobre límites
-y ejecución; no confiar seguridad mecánica a Go.
+MA08: External Tracking como modalidad explícita de seguimiento continuo que comparte la implementación de movimiento
+continuo con MoveAxis (sin otro subsistema). Diferencias: velocidad máxima = máximo slew del perfil, aceleración/
+desaceleración del perfil, SpreadCycle, MRES seleccionado antes de la sesión y dimensionado al máximo slew, chopper y
+MRES fijos durante toda la sesión, continuidad matemática, desaceleración controlada en finalización/pérdida de
+consignas/frenado ante límites, rechazo explícito de consignas incompatibles, sin meridian flip automático y STOP
+global preservado. Documentado en MA05, no implementado. La simulación orbital de la ISS continúa como investigación
+independiente y no bloquea MA05.
 
 ## 9. Evolución astronómica
 
@@ -225,7 +232,8 @@ desplazamiento mecánico en 10 000 ciclos de B2); la contabilización de posici�
 mantiene por pulsos STEP. La **validación física integral** en las tres monturas
 (NRM-HA, BFT, Monturita) está **pendiente** y es condición para cerrar REF02.
 
-Las tareas MA05–MA08, AST01–AST05 y PROTO01 siguen **pendientes**.
+Las tareas MA06–MA08, AST01–AST05 y PROTO01 siguen **pendientes**. MA05 quedó
+aprobada funcionalmente (CDC); su validación mecánica bajo carga está pendiente.
 
 ## 12. PROTO01 — Simplificación del protocolo interno USB CDC
 

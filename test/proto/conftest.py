@@ -324,25 +324,37 @@ def _safe_stop(proto):
         pass
 
 
-def _home_timeout(proto, st):
-    """Home duration from the current axis distances, at the effective home speed.
+# Firmware-wide constants the HOME timeout mirrors (motors.h and
+# motors_step_generator_hw.h): the normal pulse budget and the finest physical
+# microstep resolution, plus the ~10 % headroom margin applied by the HOME
+# planner when it refines MRES to land exactly on the origin.
+_HOME_PULSE_BUDGET_HZ = 20000
+_HOME_MAX_MICROSTEPS = 128
+_HOME_SPEED_HEADROOM = 0.9
 
-    HOME caps its speed to ``max_manual_dps`` and uses the slew accel/decel; the two
-    axes move simultaneously, so the duration is the longer axis's ramp time.  When
-    an axis distance is not divisible by the coarse-resolution step grid the home
-    refines to the finest microsteps (the canonical 256 / max 128 = 2 steps per
-    pulse) to land exactly on the origin, and that finer resolution caps the speed
-    well below ``max_manual_dps`` — to ~0.4× for the high-reduction mounts.  The
-    0.4 factor bounds that capped speed for every profile, so the timeout covers the
-    slowest legitimate home.
+
+def _home_timeout(proto, st):
+    """Home duration from the current axis distances, at the slowest home speed.
+
+    HOME requests the slew ceiling, but when an axis distance is not divisible by
+    the coarse step grid it refines MRES up to the finest resolution (128) to land
+    exactly on the origin, and that finer resolution caps the speed to
+    ``headroom × pulse_budget × full_step / (gear × mres)`` (the 0.9 headroom is
+    the same margin the HOME planner applies).  The worst-case speed is the
+    minimum of that capped speed and the slew ceiling — which only matters for
+    the low-reduction profile, where the budget allows more than max_slew_dps.
     """
     try:
         caps = proto.capabilities()
         ramp = {"accel_dps2": caps["slew"]["accel_dps2"],
                 "decel_dps2": caps["slew"]["decel_dps2"]}
-        speed = caps["slew"]["max_manual_dps"] * 0.4
+        max_slew = caps["slew_speeds_dps"][-1]
+        budget_speed = (_HOME_SPEED_HEADROOM * _HOME_PULSE_BUDGET_HZ
+                        * caps["full_step_deg"]
+                        / (caps["gear_ratio"] * _HOME_MAX_MICROSTEPS))
+        speed = min(max_slew, budget_speed)
     except Exception:
-        return 120.0   # conservative BFT-sized fallback
+        return 120.0   # conservative fallback
     ra_dist = abs(st.get("ra_axis_deg", 0.0))
     dec_dist = abs(st.get("dec_axis_deg", 0.0))
     try:

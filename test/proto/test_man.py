@@ -86,9 +86,9 @@ def test_release_axis_repeatedly(proto):
 
 def test_change_rate_without_release(proto):
     """Change the speed without releasing the control."""
-    proto.control(manual_ra_dps=1.0)
+    proto.control(manual_ra_dps=0.5)
     wait_slewing(proto)
-    proto.control(manual_ra_dps=3.0)
+    proto.control(manual_ra_dps=1.5)
     time.sleep(0.3)
     assert proto.state()["state"] == "slewing"
     proto.control(manual_ra_dps=0.0)

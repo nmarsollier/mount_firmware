@@ -67,6 +67,30 @@ typedef enum TrackingMode {
 #define MOTORS_MAX_GUIDE_RATE_DPS 1.0f
 
 /*
+ * MoveAxis (continuous manual motion) functional speed limit (deg/s), global
+ * and identical for every profile.  A setpoint whose magnitude exceeds this is
+ * rejected — never silently clamped.  This is the single source of truth for
+ * the MoveAxis contract; it is independent of the predefined manual speeds.
+ */
+#define MOTORS_MOVE_AXIS_MAX_DPS 2.0f
+
+/*
+ * Experimental MoveAxis MRES-sizing speed (deg/s).  The manual session reserves
+ * the pulse budget for this speed so a setpoint up to MOTORS_MOVE_AXIS_MAX_DPS
+ * never needs a mid-session resolution change.  It is a sizing value, not a
+ * functional limit, and may be revised after the physical tests.
+ */
+#define MOTORS_MOVE_AXIS_MRES_DPS 3.0f
+
+/*
+ * Number of predefined manual speeds announced through CAPABILITIES
+ * `move_axis_speeds_dps` (2x, 8x, 32x, 128x, 256x sidereal).  These are
+ * interface options for the panel, not a discrete restriction on MoveAxis — the
+ * continuous range is bounded by MOTORS_MOVE_AXIS_MAX_DPS.
+ */
+#define MOTORS_MOVE_AXIS_SPEED_COUNT 5
+
+/*
  * Allowed physical microstep range on the TMC2209 drivers.  The canonical
  * internal position unit (AXIS_CANONICAL_MICROSTEPS) is independent of this:
  * each emitted pulse moves AXIS_CANONICAL_MICROSTEPS / active_microsteps
@@ -248,11 +272,10 @@ MotorResultCode motors_move_axis_stop(void);
 float motors_get_slewing_speed(int speed_rate);
 
 /*
- * Return the manual move-axis angular speed (deg/s) for a given speed_rate
- * profile (1..10, higher = faster).  Continuous MoveAxis / joystick motion
- * runs at constant velocity (no acceleration ramp), so this geometric scale
- * is gentle: rate 1 sits near the sidereal rate for fine centering, rate 10
- * is the manual ceiling (mount_profile.max_manual_dps).
+ * Return the predefined manual move-axis speed (deg/s) for a given speed_rate
+ * profile (1..MOTORS_MOVE_AXIS_SPEED_COUNT, the sidereal multiples 2x..256x).
+ * These are interface options, not a discrete restriction: the continuous
+ * MoveAxis range is bounded by MOTORS_MOVE_AXIS_MAX_DPS.
  */
 float motors_get_move_axis_speed(int speed_rate);
 

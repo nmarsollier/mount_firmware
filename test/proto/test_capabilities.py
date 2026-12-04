@@ -50,11 +50,21 @@ def test_capabilities_slew_speeds(expected_profile, caps):
 
 
 def test_capabilities_move_axis_speeds(expected_profile, caps):
-    """CAPABILITIES reports the ten MoveAxis speed profiles in deg/s."""
+    """CAPABILITIES reports the predefined MoveAxis speeds (sidereal multiples)
+    with six-decimal precision."""
     speeds = caps["move_axis_speeds_dps"]
-    assert len(speeds) == 10
+    assert len(speeds) == 5
     for got, want in zip(speeds, expected_profile["move_axis_speeds_dps"]):
-        assert abs(got - want) < 1e-3, f"move-axis speed {got} != expected {want}"
+        assert abs(got - want) < 1e-6, f"move-axis speed {got} != expected {want}"
+
+
+def test_capabilities_move_axis_max(expected_profile, caps):
+    """CAPABILITIES reports the MoveAxis functional limit separately from the
+    predefined speed table (256x sidereal < 2 deg/s)."""
+    _assert_close(caps["move_axis_max_dps"],
+                  expected_profile["move_axis_max_dps"], "move_axis_max_dps")
+    assert caps["move_axis_max_dps"] > caps["move_axis_speeds_dps"][-1], \
+        "the MoveAxis max must exceed the largest predefined manual speed"
 
 
 def test_capabilities_slew_ramp(expected_profile, caps):

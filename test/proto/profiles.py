@@ -10,6 +10,13 @@ firmware publishes through CAPABILITIES is listed and validated here; nothing
 else in the suite reads these static values.
 """
 
+# MoveAxis predefined speeds are global (not per-profile): 2x, 8x, 32x, 128x and
+# 256x sidereal.  Derived here once from the sidereal constant so the three
+# profiles share one reference instead of three identical tables.
+_SIDEREAL_DPS = 0.004178074
+MOVE_AXIS_SPEEDS_DPS = [_SIDEREAL_DPS * m for m in (2, 8, 32, 128, 256)]
+MOVE_AXIS_MAX_DPS = 2.0
+
 
 NRM_HA = {
     "name": "NRM-HA",
@@ -20,13 +27,12 @@ NRM_HA = {
     "full_step_deg": 0.9,
     "canonical_microsteps": 256,
     "slew_speeds_dps": [1.0, 3.0, 4.5, 6.0],
-    "move_axis_speeds_dps": [0.005, 0.009, 0.016, 0.029, 0.053, 0.095,
-                             0.171, 0.308, 0.555, 1.0],
+    "move_axis_speeds_dps": MOVE_AXIS_SPEEDS_DPS,
+    "move_axis_max_dps": MOVE_AXIS_MAX_DPS,
     "slew": {
         "accel_dps2": 2.0,
         "decel_dps2": 2.0,
         "gentle_distance_deg": 8.0,
-        "max_manual_dps": 1.0,
     },
     "mechanical_limits_deg": {"ra_min": -180.0, "ra_max": 180.0,
                               "dec_min": -180.0, "dec_max": 180.0},
@@ -45,13 +51,12 @@ BFT = {
     "canonical_microsteps": 256,
     # max_slew_dps 4 °/s → 4/6, 2, 3, 4 (the firmware prints 4/6 as "0.667").
     "slew_speeds_dps": [0.667, 2.0, 3.0, 4.0],
-    "move_axis_speeds_dps": [0.005, 0.009, 0.016, 0.029, 0.053, 0.095,
-                             0.171, 0.308, 0.555, 1.0],
+    "move_axis_speeds_dps": MOVE_AXIS_SPEEDS_DPS,
+    "move_axis_max_dps": MOVE_AXIS_MAX_DPS,
     "slew": {
         "accel_dps2": 2.0,
         "decel_dps2": 2.0,
         "gentle_distance_deg": 8.0,
-        "max_manual_dps": 1.0,
     },
     "mechanical_limits_deg": {"ra_min": -100.0, "ra_max": 100.0,
                               "dec_min": -135.0, "dec_max": 50.0},
@@ -71,14 +76,12 @@ MONTURITA = {
     "canonical_microsteps": 256,
     # max_slew_dps 10 °/s → 10/6, 5, 7.5, 10.
     "slew_speeds_dps": [1.667, 5.0, 7.5, 10.0],
-    # max_manual_dps 4 °/s.
-    "move_axis_speeds_dps": [0.02, 0.036, 0.064, 0.116, 0.212, 0.38,
-                             0.684, 1.232, 2.22, 4.0],
+    "move_axis_speeds_dps": MOVE_AXIS_SPEEDS_DPS,
+    "move_axis_max_dps": MOVE_AXIS_MAX_DPS,
     "slew": {
         "accel_dps2": 2.0,
         "decel_dps2": 2.0,
         "gentle_distance_deg": 8.0,
-        "max_manual_dps": 4.0,
     },
     "mechanical_limits_deg": {"ra_min": -180.0, "ra_max": 180.0,
                               "dec_min": -180.0, "dec_max": 180.0},
