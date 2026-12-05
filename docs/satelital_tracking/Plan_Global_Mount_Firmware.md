@@ -312,9 +312,10 @@ Objetivos:
 - Preservación de los contratos externos Alpaca y Web.
 
 El TTL es una **política por defecto, no una restricción universal**. Los futuros
-consumidores de External Tracking deben poder solicitar telemetría con la frescura
-adecuada a sus requisitos de control. El firmware sigue siendo responsable de la
-ejecución determinista del movimiento y de la seguridad física.
+consumidores de External Tracking y del seguimiento de satélites e ISS (AST05)
+deben poder solicitar telemetría con la frescura adecuada a sus requisitos de
+control. El firmware sigue siendo responsable de la ejecución determinista del
+movimiento y de la seguridad física.
 
 **No implementar PERF01 durante PROTO01.6.** Diferir polling adaptativo,
 extrapolación de posición, streaming de telemetría y priorización de transporte
