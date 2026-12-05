@@ -7,7 +7,7 @@ Mantener este archivo en formato simple, para que pueda leerse y editarse rapida
 Este firmware se comunica por USB CDC-ACM con una app de escritorio Go que expone
 Alpaca/UI. Su código vive en **otro repo local**:
 
-- **`~/Dev/nrm_ha_go`** — gateway Go (módulo `github.com/nmarsollier/nrm_ha_go`).
+- **`~/Dev/mount_panel`** — gateway Go (módulo `github.com/nmarsollier/mount_panel`).
   Documentación en su `README.md` y `CLAUDE.md`.
 
 Cuando se necesite buscar referencias de código del gateway, leer su protocolo de

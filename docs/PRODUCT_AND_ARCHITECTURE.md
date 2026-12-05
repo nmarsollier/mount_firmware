@@ -174,8 +174,8 @@ and manages the lifecycle; the planner computes trajectories; the generator emit
 pulses; TMC configures the drivers. The ISR does not know GoTo, HOME, joystick or
 astronomical coordinates.
 
-The historical gateway was documented as `nrm_ha_go`; confirm its current relation
-and path with `mount_panel`. Its code was not verified in this consolidation.
+The gateway is `mount_panel` (previously `nrm_ha_go`), at `~/Dev/mount_panel`
+(module `github.com/nmarsollier/mount_panel`).
 
 ## 5. Astronomical domain and coordinates
 
@@ -518,14 +518,16 @@ Preserve request/response correlation, boot identification, configuration revisi
 message limits, recovery from invalid messages and error codes. A transport
 response is not confirmation that the physical motion finished.
 
-Reference implementation: framing `[u32 little-endian length][JSON UTF-8]`, maximum
-2048 bytes per the protocol document. Families capabilities, state, config, control,
-action and query (confirm the exact schema in the current code). The model is a
-PC-initiated query/response; do not add push without approved need. The accessory
-protocol shares identification concepts, but its format is not automatically
-migrated by this change.
+Reference implementation: the PROTO01 restricted CSV line protocol (normative in
+`PROTO01_COMMON.md` and `PROTO01_SPECIFICATION.md`) — one message per LF-terminated
+line `<cmd>,<id>[,<field>...]\n`, numeric commands/states/errors, and a mandatory
+handshake on every connect. The earlier `[u32 little-endian length][JSON UTF-8]`
+framing is superseded. Families capabilities, state, config, control, action and
+query. The model is a PC-initiated query/response with one outstanding request; do
+not add push without approved need. The accessory protocol (EAF/FAN/AMB) shares the
+same common CSV rules, migrated as a separate accessory stage.
 
-### 13.2 PROTO01 — Future format approved as a direction, not implemented
+### 13.2 PROTO01 — Implemented restricted CSV format
 
 **PROTO-002 — Simplification.** A coordinated firmware/panel/tests migration toward
 restricted, positional CSV, one line per message, with commands, states, booleans
@@ -553,9 +555,9 @@ silence/timeout from incompatibility; detect legacy JSON when possible without
 sending ambiguous orders. Do not negotiate fictitious compatibility nor keep two
 protocols indefinitely.
 
-Illustrative example, not a definitive ID assignment: `1,0` → `1,0,NRM,2,1.5.0,BFT`.
-The exact numbers, fields, boot_id and compatibility must be defined in the PROTO01
-contract before implementing.
+The definitive handshake shape, mount field values (`proto=2`, `device_type=0`,
+`device_id` = profile id, `firmware_version`, `boot_id`) and compatibility rules are
+defined in `PROTO01_SPECIFICATION.md` §4.
 
 ## 14. Mount Panel and Alpaca integration
 
@@ -569,6 +571,12 @@ identity and updated state, translate errors without hiding them.
 reference, pier side, MoveAxis and PulseGuide according to capabilities. An accepted
 command does not mean it has finished. Do not report Sync as available before it is
 implemented. Do not simulate an absent capability to satisfy a client.
+
+**PANEL-003 — Reconnect policy (E226, unresolved).** The gateway does **not**
+reconnect automatically: on a serial-link drop the link is torn down and the operator
+re-connects from the UI. This remains an explicit, unresolved product decision — the
+documentation must not describe automatic reconnection as implemented. Decide later
+whether automatic reconnection is a wanted feature.
 
 MA07 covers adaptation to the unified firmware and PROTO01, joystick, Alpaca,
 connection management and diagnostics. Telemetry and storage mechanisms (SQLite
@@ -615,10 +623,27 @@ isolation (E113). Still pending: the persistence isolation round-trip across
 profiles and the mechanical validation under real load. The MSCNT investigation
 is closed by owner decision, not by proof of exactly-zero mechanical error.
 
+**QA-005 — PROTO01 (CSV) validation status.** The restricted CSV migration is
+implemented and validated. Owner-confirmed: the complete firmware CDC regression
+suite passed on NRM-HA, BFT and Monturita, and a second complete CDC pass on all
+three profiles passed without failures; Alpaca integration passed on NRM-HA and BFT
+after the latest test corrections. Pending: Monturita Alpaca integration and the
+remaining manual integration checks. The mechanical HOME reference prerequisite —
+establish HOME with SetHome, never redefine it automatically — and the
+`position_uncertain` latching (SAFE-002) remain explicit operator responsibilities
+(REF-001).
+
 ## 16. Astronomical evolution
 
 The following capabilities are future objectives. Each requires detailed contracts
 before implementing.
+
+**AST-000 — Calculation migration principle.** Equatorial/astronomical calculations
+migrate from `mount_firmware` to `mount_panel` gradually, one calculation at a time,
+with a single source of truth per calculation. Regression coverage follows the
+component that owns the functionality: when a calculation moves to the Go gateway,
+its tests move with it; mechanical execution, safety and deterministic-motion tests
+remain in firmware. End-to-end Alpaca integration coverage is preserved throughout.
 
 **AST01 — Sync.** Correct the correspondence between astronomical and mechanical
 coordinates without modifying counters or HOME. Validate time, geometry and
@@ -681,8 +706,9 @@ with a validated one.
 | Unification / MA01–MA04 | Common firmware and continuous MoveAxis | Implemented, subject to full validation |
 | REF02 | Mathematical generator, cache-safe, dynamic microstepping | Implemented; CDC functional validation completed, mechanical validation pending |
 | MA05 | MoveAxis speed normalization, HOME unified with Slew | Implemented; CDC functional validation completed, mechanical validation pending |
+| PROTO01 | Restricted CSV and handshake | Implemented; CDC validated on 3 profiles, Alpaca on NRM-HA/BFT, Monturita Alpaca pending |
+| PERF01 | Shared state cache (all device types) | Planned; after PROTO01 closure, before MA06 |
 | MA06 | Telemetry of requested/executed signed speeds | Planned; check current fields |
-| PROTO01 | Restricted CSV and handshake | Planned |
 | MA07 | Mount Panel and Alpaca | Planned |
 | MA08 | External tracking | Planned |
 | AST01 | Sync | Planned |

@@ -77,7 +77,8 @@ Estado basado en los informes y resultados comunicados durante las revisiones y 
 | AST03 | Compensación polar por software | AST02 y control de ambos ejes; medir deriva y límites |
 | AST04 | Seguimiento de cometas | Efemérides, tasas variables, precisión |
 | AST05 | Satélites e ISS | MA08; trayectoria, aceleraciones, velocidades y límites |
-| PROTO01 | Simplificación del protocolo interno USB CDC | Protocolo CSV restringido (§12); migrar firmware, mount_panel y pruebas CDC coordinadamente |
+| PROTO01 | Simplificación del protocolo interno USB CDC | Protocolo CSV restringido (§12); implementado y validado (CDC 3 perfiles; Alpaca NRM-HA/BFT) |
+| PERF01 | Cache de estado compartido (todos los dispositivos) | Tras el cierre de PROTO01, antes de MA06; ver §14 |
 
 El orden de las etapas astronómicas podrá ajustarse por dependencias reales. No es necesario terminar un modelo multipunto para experimentar con seguimiento externo si se dispone de una referencia suficientemente precisa.
 
@@ -202,6 +203,12 @@ independiente y no bloquea MA05.
 Migrar cálculos astronómicos hacia mount_panel de forma gradual cuando sea útil, manteniendo una única fuente de verdad
 por cálculo y evitando cambios simultáneos de geometría, concurrencia y hardware. No es requisito de REF01 ni REF02.
 
+**Principio acordado para esa migración:** la cobertura de regresión sigue al
+componente responsable de la funcionalidad. Los tests de cálculo astronómico se
+mueven a Go cuando el cálculo correspondiente migre a mount_panel. La ejecución
+mecánica, la seguridad y el movimiento determinista permanecen en firmware. Se
+preserva la cobertura de integración Alpaca de extremo a extremo.
+
 Sync ajusta la relación cielo/ejes, no el origen físico ni la escala. El modelo multipunto se calibra con observaciones
 y se valida con puntos independientes. La compensación polar modifica tasas según el modelo: no equivale a corregir
 físicamente el eje polar ni garantiza eliminar rotación de campo. Cometas y satélites requieren efemérides, tiempo
@@ -232,13 +239,16 @@ desplazamiento mecánico en 10 000 ciclos de B2); la contabilización de posici�
 mantiene por pulsos STEP. La **validación física integral** en las tres monturas
 (NRM-HA, BFT, Monturita) está **pendiente** y es condición para cerrar REF02.
 
-Las tareas MA06–MA08, AST01–AST05 y PROTO01 siguen **pendientes**. MA05 quedó
-aprobada funcionalmente (CDC); su validación mecánica bajo carga está pendiente.
+Las tareas MA06–MA08 y AST01–AST05 siguen **pendientes**. PROTO01 está
+**implementado y validado** (CDC en los tres perfiles, dos pasadas completas sin
+fallos; Alpaca en NRM-HA y BFT); queda pendiente la integración Alpaca de Monturita.
+MA05 quedó aprobada funcionalmente (CDC); su validación mecánica bajo carga está pendiente.
 
 ## 12. PROTO01 — Simplificación del protocolo interno USB CDC
 
-Refactor futuro de `mount_panel` y del protocolo interno. **Solo documentado, no
-implementado.**
+**Implementado y validado.** CSV restringido, handshake obligatorio y catálogo de
+comandos numéricos migrados coordinadamente en firmware, `mount_panel` y pruebas
+CDC. Las decisiones acordadas a continuación siguen siendo el contrato vigente.
 
 Decisiones acordadas:
 
@@ -279,4 +289,34 @@ Medir reducción de código, memoria y tiempos de procesamiento.
 3. Crear una rama experimental REF02 desde BASE02, sin alterar el checkpoint.
 4. Auditar el código real de BASE02 y `ref02_microstepping_report.md` en REF02.1; definir el plan concreto antes de implementar.
 5. Mantener MA04 abierto y no iniciar MA05 ni etapas astronómicas hasta decidir y validar la arquitectura.
+
+## 14. PERF01 — Cache de estado compartido (planificado)
+
+Nueva etapa independiente, programada **después del cierre de PROTO01 y antes de
+MA06**. Alcance: `mount_panel`, para todos los tipos de dispositivo conectados.
+
+Objetivos:
+
+- Snapshot de estado compartido por dispositivo y por sesión.
+- TTL de frescura por defecto de **800 ms**.
+- Edad máxima de snapshot aceptable definida por el consumidor.
+- Adquisición explícita de estado fresco cuando se requiera.
+- Marca de tiempo de adquisición **monótona**.
+- Coalescencia de refrescos concurrentes en una única petición CDC.
+- Invalidación tras comandos que mutan estado.
+- Invalidación tras resultados ambiguos de comandos.
+- Invalidación tras pérdida de sesión, desconexión o reinicio del firmware.
+- Prevención de que respuestas en vuelo obsoletas repueblen un cache invalidado.
+- Preservación de la semántica read-and-reset de AMB `STATE_VIBRATION`.
+- Medición del tráfico y latencia CDC antes y después de la implementación.
+- Preservación de los contratos externos Alpaca y Web.
+
+El TTL es una **política por defecto, no una restricción universal**. Los futuros
+consumidores de External Tracking deben poder solicitar telemetría con la frescura
+adecuada a sus requisitos de control. El firmware sigue siendo responsable de la
+ejecución determinista del movimiento y de la seguridad física.
+
+**No implementar PERF01 durante PROTO01.6.** Diferir polling adaptativo,
+extrapolación de posición, streaming de telemetría y priorización de transporte
+hasta que los justifiquen requisitos y mediciones reales.
 
