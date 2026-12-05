@@ -26,6 +26,45 @@ consumo o consultar cómo se implementa el lado Alpaca/UI, mirar ahí.
 El código actual es la fuente de verdad sobre el comportamiento implementado; los
 informes históricos (REF01/REF02 intermedios) no prevalecen sobre él.
 
+## Flashing policy
+
+The operator is responsible for connecting the intended ESP32 and selecting the
+firmware to flash; only one ESP32 is connected during flashing.
+
+Flashing tools must flash the selected firmware directly onto the connected
+ESP32. They must never validate `device_id`, `device_type`, board identity,
+installed firmware identity or firmware version, never require the installed
+application protocol to match the firmware being flashed, never implement
+firmware-to-device compatibility checks, and never request identity
+confirmations. Keep the scripts simple and independent of application-level
+device identity, retaining only the operational checks for bootloader entry,
+communication, flash writing and error reporting.
+
+Applies to MOUNT, EAF, FAN and AMB. Here it affects the flash workflow
+(`idf.py flash` via `make flash`, with the flash port auto-detected by
+`test/proto/client.py`).
+
+## README policy
+
+The root `README.md` is concise and operational, with this order of sections:
+
+- Overview
+- Features
+- Requirements
+- Build
+- Flash
+- Tests
+- Documentation
+
+Describe the project and its capabilities at a high level. Provide complete,
+accurate and reproducible build, flashing and test commands from the actual
+implementation. Respect the flashing policy (one connected ESP32, no device or
+firmware identity validation). Keep architecture, hardware details, protocol
+specifications, state machines, synchronization mechanisms and detailed test
+coverage in their own documentation files and link to them instead of
+duplicating their contents. This file remains the authoritative source of
+project rules and development guidelines.
+
 ## Definicion del proyecto
 
 - Logica para manejar montura ecuatorial con harmonic drives para astrofotografia
