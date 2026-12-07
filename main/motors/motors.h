@@ -83,6 +83,15 @@ typedef enum TrackingMode {
 #define MOTORS_MOVE_AXIS_MRES_DPS 3.0f
 
 /*
+ * Renewable MoveAxis authorization validity (ms), per D24/D30 (experimental; not
+ * proven).  A manual correction is authorized for this long from its admission or
+ * last successful renewal; the gateway renews at its own ~100 ms cadence (the
+ * firmware does not schedule renewals).  The validity interval is half-open:
+ * `now < deadline` admits a renewal, `now >= deadline` is expired.
+ */
+#define MOTORS_MOVE_AXIS_AUTH_MS 250
+
+/*
  * Number of predefined manual speeds announced through CAPABILITIES
  * `move_axis_speeds_dps` (2x, 8x, 32x, 128x, 256x sidereal).  These are
  * interface options for the panel, not a discrete restriction on MoveAxis — the
@@ -150,7 +159,8 @@ typedef enum {
     MOTOR_ERR_NOT_READY = 3,
     MOTOR_ERR_HARDWARE_ERROR = 4,
     MOTOR_ERR_PARKED = 5,
-    MOTOR_ERR_BUSY = 6
+    MOTOR_ERR_BUSY = 6,
+    MOTOR_ERR_INVALID_AUTHORIZATION = 7
 } MotorResultCode;
 
 /*

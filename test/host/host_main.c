@@ -68,6 +68,9 @@ void host_init(void) {
 void host_reset(void) {
     motors_stop_begin();
     motors_continuous_reset();
+    /* Clear the generator fault latch BEFORE waking the coordinator, so the previous
+     * test's fault is not re-observed and re-latched during this reset (E471). */
+    gen_hw_clear_fault();
     motors_motion_stop();
     motors_wait_generator_rest();
 
@@ -114,6 +117,13 @@ void host_reset(void) {
     host_tmc_reset();
 
     host_step_clear();
+
+    /* Re-assert READY after all fault/error clearing, so a stale coordinator fault
+     * observation that raced this reset is overwritten before admission is reopened
+     * (E471). */
+    portENTER_CRITICAL(&motors_state_lock);
+    motors_state.status = MOTORS_STATUS_READY;
+    portEXIT_CRITICAL(&motors_state_lock);
 
     /* Reopen command admission after the reset. */
     motors_admission_open();
@@ -432,6 +442,58 @@ int host_continuous_set_manual(float manual_ra, float manual_dec) {
     MotorResultCode rc = motors_continuous_set_manual(manual_ra, manual_dec);
     motors_control_unlock();
     return (int) rc;
+}
+
+/* ── Renewable MoveAxis authorization test surface (D24/D30) ─────────────── */
+
+/* Establish/replace a renewable manual correction and its authorization on one axis. */
+int host_move_axis_authorize(int axis, float velocity_dps, unsigned int auth_id) {
+    return (int) motors_move_axis_authorize(axis, velocity_dps, (uint32_t) auth_id);
+}
+
+/* Renew one axis's authorization. */
+int host_move_axis_renew(int axis, unsigned int auth_id) {
+    return (int) motors_move_axis_renew(axis, (uint32_t) auth_id);
+}
+
+/* Invalidate all renewable manual authorizations (communication-session replacement). */
+void host_move_axis_invalidate_auths(void) {
+    motors_invalidate_move_axis_authorizations();
+}
+
+/* Read the admitted authorization id / deadline (test observability). */
+unsigned int host_move_axis_auth_id(int axis) {
+    return (unsigned int) motors_move_axis_auth_id(axis);
+}
+
+int64_t host_move_axis_auth_deadline(int axis) {
+    return motors_move_axis_auth_deadline(axis);
+}
+
+/* Read the monotonic time source used by the authorization deadline (test observability). */
+int64_t host_time_now_us(void) {
+    return esp_timer_get_time();
+}
+
+/* ── SlewAndTrack composite test surface (D17) ────────────────────────────── */
+
+/* Admit the complete SlewAndTrack operation (absolute mechanical destination + explicit
+ * maintained tracking parameters), with an originating operation id. */
+int host_slew_and_track(float ra_deg, float dec_deg,
+                        float track_ra, float track_dec, float max_dps,
+                        unsigned int operation_id) {
+    return (int) motors_slew_and_track(ra_deg, dec_deg, track_ra, track_dec, max_dps,
+                                       (uint32_t) operation_id);
+}
+
+/* Principal-operation lifecycle observability (test observability). */
+unsigned int host_operation_id(void) { return (unsigned int) motors_operation_id(); }
+int host_positioning_completed(void) { return motors_positioning_completed() ? 1 : 0; }
+int host_termination_reason(void) { return (int) motors_termination_reason(); }
+
+/* Direct motors STOP (bypasses the mount layer) to exercise D25 STOP-during-ERROR. */
+int host_motors_stop(void) {
+    return (int) motors_stop();
 }
 
 /* Active microstep resolution (via the motors/TMC layer). */

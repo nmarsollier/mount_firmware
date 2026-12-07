@@ -1868,6 +1868,251 @@ build/CDC/physical validation result is claimed here beyond that statement. ASTR
 **not** closed prematurely — remaining validation (any build/CDC/physical checks the owner
 has not reported) stays open. Do not advance to ASTRO01.7.3.
 
+### K.3.13 ASTRO01.7.3 — Renewable MoveAxis authorization [Implemented — validation pending]
+
+Checkpoint 3 of K.2 is implemented (the internal renewable authorization mechanism;
+external activation deferred to MOUNT v3).
+
+**Mechanism (D24/D30):** per-axis renewable authorization `motors_move_axis_auth_t
+{ id, deadline_us }` (`s_auth[2]`), owned by the motors layer under the existing control
+mutex, co-located with the admitted manual components. `motors_move_axis_authorize(axis,
+velocity, auth_id)` establishes/replaces a manual correction and its authorization atomically
+(reusing `motors_continuous_start` for the initial session); `motors_move_axis_renew(axis,
+auth_id)` extends the deadline; `motors_move_axis_expire_check()` (called from the existing
+motion-task loop) removes expired manual components; `motors_invalidate_move_axis_
+authorizations()` removes only the renewable manual components + invalidates their
+authorizations on communication-session replacement. `motors_continuous_reset` clears
+`s_auth`, so STOP/park/manual-finish/limit/recovery/reboot invalidate authorizations; the
+renewal additionally refuses during ERROR (fault invalidation).
+
+**E460–E469 resolution:** half-open deadline (`now >= deadline` is expired, checked against
+the actual monotonic time under the control mutex — E460); expiry requires a nonzero
+authorization id so v2 manual movement is untouched (E461); end-to-end duplicate-renewal
+protection is recorded as a MOUNT v3 PROTO01 idempotency dependency, not implemented here
+(E462); atomic initial authorization + replacement (E463); coordinator integration on the
+existing 50 ms poll with no new timer, and the poll is not described as a worst-case bound
+(E464); deadline tests use bounded waits, normal simulated time progression and a read-only
+clock accessor, not `host_advance_us` (E465); a nonzero velocity with `auth_id == 0` is
+rejected before any side effect (E466); session invalidation removes only the renewable
+manual components (E467); the entry points acquire the control mutex internally with a
+consistent header/implementation contract, and the renewal reads ERROR status under
+`motors_state_lock` (E468); cancellation and invalidation remove the manual component before
+invalidating its authorization (E469).
+
+**Files:** `main/motors/motors.h` (`MOTORS_MOVE_AXIS_AUTH_MS`,
+`MOTOR_ERR_INVALID_AUTHORIZATION`), `main/motors/motors_internal.h`,
+`main/motors/motors_motion_task.c`, `test/host/host_main.c`, `test/host/harness.py`,
+`test/host/test_move_axis_authorization.py` (new); `docs/ASTRO01_7_3_MOVE_AXIS_
+AUTHORIZATION_ANALYSIS.md` and this file.
+
+**Coverage (`test/host/test_move_axis_authorization.py`):** initial authorization, zero-id
+nonzero-velocity rejection (from REST and during a session), valid renewal, zero-id no-op,
+wrong-id rejection, renewal before/at-or-after expiry and after cleanup, late renewal not
+resurrecting motion, replacement invalidating the previous, rejected replacement preserving
+the previous, independent per-axis deadlines and renewal outcomes, one-axis expiry preserving
+the other, base+timed surviving manual expiry, axis-specific cancellation preserving the
+other, maintained-session survival, non-maintained-session termination after the final
+correction (including survival while a timed correction remains active), STOP/limit/fault
+invalidation, selective session-replacement invalidation and its no-op, no stale
+authorization after reset, and MOUNT v2 manual movement unchanged.
+
+**E470 (test-side, confirmed; E470 re-execution passed):** the owner executed
+`make -C test/host test-all` (NRM-HA): 264 executed, 263 passed, 1 failed
+(`test_valid_renewal_extends_deadline`, `assertGreater` with equal deadlines). Root cause:
+the deterministic host virtual clock (`esp_timer_get_time`) advances only via the gptimer mock
+ISR, and the test renewed before any ISR advanced the clock, so `now` was unchanged and the
+production `deadline = now + 250 ms` legitimately yielded equal deadlines. Corrected
+test-only: the test now waits ~100 ms of normal simulated time before renewing; the fixed
+5000 µs tolerance was then replaced by bounding the new deadline within `[before, after] +
+250 ms` around the renewal. Production code is unchanged. The latest owner execution reported
+all 25 authorization tests passing (E470 re-execution passed).
+
+**E471 (test/harness, confirmed; validation pending):** the owner executed
+`make -C test/host test-all` (NRM-HA): 264 executed, 263 passed, 1 failed —
+`test_emission_delay.EmissionDelayTests.test_at_boundary_no_fault`, whose initial
+`host_enqueue_slew(5.0, 0.0, 4.0)` returned 0 (not 1), following `test_above_recovery_ceiling_fault`.
+Root cause (source level): the coordinator (a background pthread) re-observes `gen_hw_fault()`
+every poll and re-latches the fault, racing `host_reset()`, which previously set `status = READY`
+*before* clearing the generator fault latch — so a stale re-latch left status ERROR and
+`motors_admission_open()` refused, failing the next test's slew admission. This is a
+test/harness isolation race, not a REF02 recovery-ceiling defect. Corrected (harness):
+`host_reset()` clears the generator fault latch before waking the coordinator and re-asserts
+`READY` after all fault/error clearing before reopening admission; the emission tests report
+`state_summary()` on slew-admission failure. Production code is unchanged. E471 is not marked
+resolved until the owner re-runs the suite.
+
+**Remaining (not owner-confirmed):** the host suite (all three profiles) and the full
+existing regression. ASTRO01.7.3 stays open pending patch review and owner validation;
+§13 of the analysis (session-replacement trigger, expiry-boundary precision) and the E462
+MOUNT v3 idempotency dependency remain open. Do not advance to ASTRO01.7.4.
+
+### K.3.14 ASTRO01.7.4 — SlewAndTrack, safety, lifecycle and recovery [Implemented — validation pending]
+
+Checkpoint 4 of K.2 is implemented (the internal SlewAndTrack composite; wire activation
+deferred to MOUNT v3).
+
+**Mechanism (D17/D29):** `motors_slew_and_track(ra_axis_deg, dec_axis_deg, tracking_ra_dps,
+tracking_dec_dps, max_expected_dps, operation_id)` validates the finite destination and the
+explicit tracking candidate before any side effect, runs the existing generalized finite
+positioning (primary + fine correction + definitive verification) through a factored
+`slew_body` (shared with `motors_motion_slew` under a single control-mutex acquisition), then —
+on successful verification — establishes the maintained tracking session locally via
+`tracking_establish` (`motors_continuous_start` + `motors_continuous_set_base`). A pending
+tracking intent (`motors_slew_and_track_pending` + parameters, guarded by
+`motors_admission_lock`) carries the admitted parameters to the coordinator and is cleared by
+the shared termination paths.
+
+**E472–E475 + DEF-01/DEF-05:** E474 (no gateway finite speed — firmware uses
+`max_slew_dps`); E472 (`motors_move_axis_authorize` refuses during an active finite operation);
+E475 (safe transition in the coordinator, legacy restore never run in addition); E473 (internal
+`operation_id`/`positioning_completed`/`termination_reason`, updated on admission/verification/
+STOP/limit/fault/completion, with an idle STOP not rewriting the prior outcome); DEF-01
+(`position_uncertain` enforced on the new operation admission, the shared v2 path deliberately
+unchanged); DEF-05 (`motors_stop_and_wait` terminates movement during ERROR without clearing the
+fault latch; the MOUNT v2 `mount_stop` gate unchanged). DEF-04 remains explicitly pending.
+
+**Files:** `main/motors/motors_internal.h`, `motors_admission.c`, `motors_motion_task.c`,
+`motors_enter_error_state.c`, `motors_stop.c`; `test/host/host_main.c`, `harness.py`,
+`test/host/test_slew_and_track.py` (new); `docs/ASTRO01_7_4_SLEW_AND_TRACK_ANALYSIS.md` and this
+file.
+
+**Coverage (`test/host/test_slew_and_track.py`):** successful positioning then tracking,
+independent signed base velocities, fine correction then tracking, invalid tracking/destination
+rejection, parked rejection, tracking rejection, authorized MoveAxis rejection during
+positioning, STOP during primary positioning, unexpected limit, later tracking fault preserving
+positioning-completed, tracking-establish failure leaving positioning incomplete, idle STOP
+preserving the outcome, legacy operation not inheriting the SlewAndTrack identity, manual
+authorization during tracking, position-uncertainty rejection, and internal STOP during ERROR.
+
+**E476–E480 (fixed at source level; validation pending):** E476 — `tracking_establish` compared
+`!motors_continuous_start(...)` (a `MotorResultCode`) instead of `!= MOTOR_OK`, inverting
+success/failure; corrected. E477 — `positioning_completed` is now published only after the full
+SlewAndTrack composite succeeds (a failure during initial tracking establishment leaves it
+false + FAULT). E478 — the lifecycle state is guarded by `motors_state_lock`, and
+`motors_mark_termination_reason` publishes only the first (NONE → non-NONE) termination event so
+a STOPPED/LIMIT/COMPLETED publication cannot overwrite a FAULT; `motors_stop` does not mark
+`STOPPED` on error. E479 — state-dependent admission (including destination limits) is validated
+under the control mutex, `slew_body` publishes the lifecycle reset only on successful
+publication, and `motors_slew_and_track` re-checks the fault latch before publishing the pending
+intent/lifecycle. E480 — the lifecycle is reset for a new tracking session, a MoveAxis-initiated
+session from REST, and a legacy finite operation; auxiliary corrections do not reset it.
+
+**Remaining (not owner-confirmed):** the host suite (all three profiles) and the full existing
+regression. ASTRO01.7.4 stays open pending patch review and owner validation; §18 of the
+analysis (transition-interrupt test seam, and the carried ASTRO01.7.3 §13 owner decisions) and
+the MOUNT v3 wire projection of the lifecycle remain open. Do not advance to ASTRO01.7.5.
+
+### K.3.15 E481 — profile-dependent tracking-establishment fault injection [root cause confirmed — test correction implemented, owner-confirmed]
+
+**Owner-confirmed execution results (verbatim).** ASTRO01.7.3 baseline: NRM-HA 264/264
+(127.500 s), BFT 264/264 (127.132 s), Monturita 258 passed + 6 skipped, zero failures
+(118.131 s) — the successful complete host regression (including E470/E471). ASTRO01.7.4:
+independent NRM-HA 283/283 (157.831 s); complete test-all NRM-HA 283/283 (157.692 s),
+BFT 283/283 (158.484 s), Monturita 276 passed + 1 failed + 6 skipped (176.505 s). Total
+849 tests: 842 passed, 1 failed, 6 skipped.
+
+**The single failure** — `test_slew_and_track.SlewAndTrackTests.test_tracking_establish_
+failure_leaves_positioning_incomplete` — timed out at `h.wait_status(STATUS_ERROR,
+timeout=30.0)`, observed `status=2 ra_steps=14624 dec_steps=0 mres=128 fault=0 gen_fault=0
+fault_reason=1 uncertain=0 tracking=0`. No PROTO01, embedded build, CDC or physical result
+is inferred from this log.
+
+**Root cause (confirmed, source level).** The test injects `host_tmc_set_microsteps_fail(1)`
+and expects the positioning→tracking transition's MRES switch to fail.
+`motors_microsteps_apply(m)` (`motors_microsteps.c:87`) is a no-op when `m ==
+tmc2209_get_microsteps()`, so the injection is consumed only on a real MRES change. The MRES
+sequence for `SlewAndTrack(5.0°, …, max_expected_dps=1.0)` is profile-dependent:
+
+| Profile | primary | fine | tracking | post-arm switches |
+|---|---|---|---|---|
+| NRM-HA (300:1) | 16 | 128 | 32 | fine 16→128, tracking 128→32 |
+| BFT (500:1) | 16 | 128 | 64 | fine 16→128, tracking 128→64 |
+| Monturita (4:1) | 128 | none | 128 | none |
+
+Two defects follow: **(1) NRM-HA/BFT** — the 5.0° destination is off the primary grid, so
+the fine correction's 16→128 switch consumes the injection first: the fault is a
+**fine-correction** failure, not a tracking-establishment failure, so the passing test did
+not establish the D33 contract. **(2) Monturita** — MRES stays 128 across every phase (the
+primary grid is already the finest, the fine correction is always a no-op, and
+`motors_microsteps_select(1.0)` still yields 128), so no configuration change occurs and the
+injection is never consumed; the operation completes normally as `status=2 (TRACKING)`.
+
+`fault_reason=1` is the historical generator emission-delay capture (E444), not an active
+fault (`fault=0 gen_fault=0`); it is not an active emission-delay fault.
+
+**Correction (test-only).** `test/host/test_slew_and_track.py` — the fixture now uses a
+**direct-primary-grid destination** (trapezoid at `max_slew_dps`, snapped onto the primary
+grid via a `reachable_distance` replica) so the fine correction is a no-op, and a
+**dimensioning value** that selects a tracking MRES strictly coarser than the primary MRES,
+so the transition's MRES switch is the first (and only) switch after the injection is armed.
+Assertions are strengthened: the definitive destination is actually reached before the
+failure (`host_ra_steps() == definitive`), `positioning_completed == 0`,
+`termination_reason == FAULT`, and no tracking is established.
+`test/host/harness.py` — added the `host_max_slew_dps` read-only binding (the C function
+already existed). No production code, profile constant, mechanical limit, timeout, admission
+or synchronization semantic changed; the separate later-tracking-fault regression
+(`positioning_completed == true`) is preserved.
+
+**Validation (owner-confirmed):** the owner confirms all host tests pass after the E481
+correction. No exact test count, execution duration, or unconfirmed embedded build, CDC,
+protocol or physical validation result is claimed.
+
+### K.3.16 ASTRO01.7.4 checkpoint closure — final safety and lifecycle consolidation
+
+**Status:** E472–E481 implemented and host-validated; E478/E479 final safety assessment
+complete; no genuine blocker. ASTRO01.7.4 is recommended for closure.
+
+**Implementation and validation status (E472–E481):**
+
+- **E472** finite-vs-continuous admission (D28), **E473** internal lifecycle, **E474**
+  parameter contract, **E475** safe transition — implemented, host-validated.
+- **E476** `MotorResultCode` interpretation, **E477** `positioning_completed` ordering,
+  **E478** lifecycle synchronization (guarded by `motors_state_lock`, first-wins
+  termination), **E479** atomic admission + fault ordering, **E480** lifecycle ownership —
+  implemented, host-validated.
+- **E481** profile-dependent tracking-establishment fault injection — root cause confirmed,
+  test-only correction implemented, owner-confirmed.
+- **DEF-01** `position_uncertain` enforced on the SlewAndTrack admission (shared v2 path
+  deliberately unchanged); **DEF-05** internal STOP during ERROR. **DEF-04** (power probe
+  skipped during slewing) remains explicitly deferred.
+
+**Final E478/E479 safety assessment (source level):**
+
+- Lock ownership: lifecycle triple and `motors_state` fields under `motors_state_lock`;
+  pending intent, `motors_active_op` and `motors_resume_tracking` under `motors_admission_lock`;
+  continuous-session components under the control mutex. Nested order is consistently
+  `motors_state_lock → motors_admission_lock` (never reversed); the control mutex is always
+  outermost. No deadlock or lock-order inversion.
+- An ordinary termination cannot overwrite FAULT: `motors_mark_termination_reason`
+  (`motors_motion_task.c:1120-1126`) is first-wins, and `motors_stop` (`motors_stop.c:126-171`)
+  marks STOPPED only for a live, cleanly-stopped operation (never on error, never idle).
+- A fault-invalidated operation cannot establish stale tracking: the coordinator consumes the
+  pending intent only under `if (active && pending)` (`motors_motion_task.c:1631`), and a
+  fault clears `motors_active_op` via `admission_close`, so a stale pending flag is never
+  consumed.
+- Residual theoretical race (documented, non-blocking): the fault re-check at
+  `motors_motion_task.c:1071` is not atomic with `lifecycle_set_operation` at `:1085`, so a
+  concurrent generator fault (the coordinator's `gen_hw_fault()` path, which does not take the
+  control mutex) could, in a sub-microsecond window, have its FAULT reset to NONE. This is not
+  a reachable defect: the fault stays observable via `s_hardware_fault` and `status == ERROR`,
+  and no stale tracking is established. No production synchronization change is proposed
+  (KISS/YAGNI).
+
+**Remaining validation (not owner-confirmed):** the CDC serial-protocol suite on real
+hardware, and physical/bench validation (slew smoothness, exact HOME, STOP-during-fine-
+correction, MRES-transition drift, STOP during the positioning-to-tracking transition).
+
+**Deferred (MOUNT v3, not started):** the wire projection of `operation_id` /
+`positioning_completed` / `termination_reason`, the `SLEW_AND_TRACK` command dispatch/response,
+the DTR-deassert → authorization-invalidation hook, gateway astronomical activation, and
+firmware astronomy removal. §18 of the analysis (transition-interrupt test seam and the
+carried ASTRO01.7.3 §13 owner decisions) and the E462 MOUNT v3 idempotency dependency remain
+open.
+
+**Closure recommendation:** proceed to ASTRO01.7.5. The approved development sequence
+ASTRO01 → AST01 → AST02 → AST04 → AST05 is preserved; AST03 is excluded; MA08 remains a
+dependency of AST05.
+
 ### K.4 Test impact and additions [Pending owner validation]
 
 - **Adapted (host):** `test_slew_completion.py` computes the expected destination on the

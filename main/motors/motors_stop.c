@@ -49,12 +49,9 @@ void motors_control_unlock(void) {
  * confirmed and admission is left closed — never reopened without rest.
  */
 MotorResultCode motors_stop_and_wait(void) {
-    /* ERROR is unrecoverable — never transition out of it. */
-    if (motors_status_is_error(motors_state.status)) {
-        return MOTOR_ERR_HARDWARE_ERROR;
-    }
-
-    /* Closes admission and invalidates the manual session atomically. */
+    /* STOP must remain capable of terminating movement even while ERROR is latched
+     * (D25): always close admission and stop the generator, but never clear the fault
+     * latch, restore position certainty or resume tracking here. */
     motors_stop_begin();
     motors_motion_stop();
 
@@ -63,8 +60,8 @@ MotorResultCode motors_stop_and_wait(void) {
         return MOTOR_ERR_NOT_READY;
     }
 
-    /* A hardware fault during the stop must never be reported as a clean stop.
-     * Admission stays closed — a fault does not authorise new motion. */
+    /* A hardware fault during the stop (or a pre-existing ERROR) must never be reported
+     * as a clean stop.  Admission stays closed — a fault does not authorise new motion. */
     if (motors_status_is_error(motors_state.status)) {
         return MOTOR_ERR_HARDWARE_ERROR;
     }
@@ -131,13 +128,24 @@ MotorResultCode motors_stop(void) {
         return MOTOR_ERR_HARDWARE_ERROR;
     }
 
+    /* A STOP that terminates an active operation records STOPPED; an idle STOP must not
+     * rewrite the preceding operation outcome (E473/D33). */
+    bool had_op = (motors_state.status == MOTORS_STATUS_SLEWING
+                   || motors_state.status == MOTORS_STATUS_TRACKING);
+
     MotorResultCode rc = motors_stop_and_wait();
     if (rc != MOTOR_OK) {
+        /* A fault/ERROR during STOP must not be overwritten by an ordinary STOPPED outcome:
+         * the fault path already records FAULT (E478). */
         motors_control_unlock();
         return rc;
     }
 
     motors_continuous_reset();
+
+    if (had_op) {
+        motors_mark_termination_reason(MOTORS_TERM_STOPPED);
+    }
 
     /* Publish READY and read the final status together, so a fault that lands
      * after the drain result but before the publish is still reported as an

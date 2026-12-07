@@ -72,13 +72,12 @@ Estado basado en los informes y resultados comunicados durante las revisiones y 
 | MA06 | Telemetría y contrato de velocidades | MA05; signo, solicitado/aplicado, capacidades, evaluar lease/watchdog |
 | MA07 | Integración mount_panel / Alpaca | MA06; N.I.N.A. y PHD2 sin regresiones |
 | MA08 | Seguimiento externo de velocidades | MA07; consignas temporizadas, pérdida de enlace y vencimiento seguros; decisiones aprobadas documentadas, sin implementar |
-| AST01 | Sync y referencia astronómica | Contratos de geometría; sin redefinir HOME ni límites |
-| AST02 | Modelo de alineación multipunto | AST01; calibración y validación independiente |
-| AST03 | Compensación polar por software | AST02 y control de ambos ejes; medir deriva y límites |
-| AST04 | Seguimiento de cometas | Efemérides, tasas variables, precisión |
-| AST05 | Satélites e ISS | MA08; trayectoria, aceleraciones, velocidades y límites |
 | PROTO01 | Simplificación del protocolo interno USB CDC | Protocolo CSV restringido (§12); implementado y validado (CDC 3 perfiles; Alpaca NRM-HA/BFT) |
 | PERF01 | Cache de estado compartido (todos los dispositivos) | Tras el cierre de PROTO01, antes de MA06; ver §14 |
+| AST01 | Sync y referencia astronómica | Contratos de geometría; sin redefinir HOME ni límites |
+| AST02 | Modelo de alineación multipunto | AST01; calibración y validación independiente |
+| AST04 | Seguimiento de cometas | Efemérides, tasas variables, precisión |
+| AST05 | Satélites e ISS | MA08; trayectoria, aceleraciones, velocidades y límites |
 
 El orden de las etapas astronómicas podrá ajustarse por dependencias reales. No es necesario terminar un modelo multipunto para experimentar con seguimiento externo si se dispone de una referencia suficientemente precisa.
 

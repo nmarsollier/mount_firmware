@@ -246,6 +246,33 @@ static float s_manual_ra_dps, s_manual_dec_dps;  /* admitted manual corrections 
 static bool  s_continuous_active;                 /* a continuous session is admitted */
 static bool  s_continuous_maintained;             /* D23: true = maintained, false = MoveAxis-initiated */
 
+/* Renewable MoveAxis authorization (D24/D30), per axis.  Guarded by motors_control_lock,
+ * like the admitted manual components.  `id == 0` means no renewable authorization. */
+static motors_move_axis_auth_t s_auth[2];         /* [AXIS_RA], [AXIS_DEC] */
+
+/* Principal operation lifecycle (D33/E375), internal; wire projection deferred to MOUNT v3.
+ * Guarded by motors_state_lock (E478), matching the asynchronous fault path's lock. */
+static uint32_t s_operation_id;
+static bool     s_positioning_completed;
+static motors_termination_reason_t s_termination_reason;
+
+/* Establish the principal operation identity and reset the positioning outcome (D33/E375),
+ * under motors_state_lock (E478). */
+static void lifecycle_set_operation(uint32_t operation_id) {
+    portENTER_CRITICAL(&motors_state_lock);
+    s_operation_id = operation_id;
+    s_positioning_completed = false;
+    s_termination_reason = MOTORS_TERM_NONE;
+    portEXIT_CRITICAL(&motors_state_lock);
+}
+
+/* Mark the finite positioning phase completed, under motors_state_lock (E478). */
+static void lifecycle_mark_positioning_completed(void) {
+    portENTER_CRITICAL(&motors_state_lock);
+    s_positioning_completed = true;
+    portEXIT_CRITICAL(&motors_state_lock);
+}
+
 /* Signed active timed-correction velocity (deg/s) from a snapshot; 0 when inactive.
  * Double-precision so the D22 admission never loses Q28.36 resolution at the
  * pulse-budget boundary. */
@@ -370,6 +397,254 @@ void motors_continuous_reset(void) {
     s_manual_dec_dps = 0.0f;
     s_continuous_active = false;
     s_continuous_maintained = false;
+    /* Session termination invalidates any renewable manual authorization (D24). */
+    s_auth[AXIS_RA].id = 0;
+    s_auth[AXIS_RA].deadline_us = 0;
+    s_auth[AXIS_DEC].id = 0;
+    s_auth[AXIS_DEC].deadline_us = 0;
+}
+
+/* ── Renewable MoveAxis authorization (D24/D30) ──────────────────────────── */
+
+/* Establish or replace a renewable manual correction on one axis and its authorization,
+ * atomically (E463).  The manual component is admitted and published before the
+ * authorization is established, so a rejected request leaves the previous authorization,
+ * deadline, and components untouched.  Acquires the control mutex internally. */
+MotorResultCode motors_move_axis_authorize(int axis, float velocity_dps, uint32_t auth_id) {
+    if (motors_status_is_error(motors_state.status)) {
+        return MOTOR_ERR_HARDWARE_ERROR;
+    }
+    if (axis != AXIS_RA && axis != AXIS_DEC) {
+        return MOTOR_ERR_INVALID_AXIS;
+    }
+    /* E466: a nonzero velocity through the authorized entry point requires a valid nonzero
+     * authorization id; reject before any movement, session, configuration or authorization
+     * side effect (D30). */
+    if (velocity_dps != 0.0f && auth_id == 0) {
+        return MOTOR_ERR_INVALID_AUTHORIZATION;
+    }
+    if (!motors_control_lock()) {
+        return MOTOR_ERR_HARDWARE_ERROR;
+    }
+    /* E472: refuse during an active finite operation so a manual correction can never
+     * overwrite a running finite positioning trajectory (D28). */
+    if (motors_active_op) {
+        motors_control_unlock();
+        return MOTOR_ERR_BUSY;
+    }
+
+    /* The candidate manual components: this axis's velocity, the other axis preserved. */
+    float manual_ra = (axis == AXIS_RA) ? velocity_dps : s_manual_ra_dps;
+    float manual_dec = (axis == AXIS_DEC) ? velocity_dps : s_manual_dec_dps;
+
+    if (velocity_dps == 0.0f) {
+        /* Cancellation: remove this axis's manual component first, then invalidate its
+         * authorization (safe ordering, E469).  A redundant zero with no session is a
+         * no-operation. */
+        if (s_continuous_active) {
+            MotorResultCode rc = motors_continuous_set_manual(manual_ra, manual_dec);
+            if (rc != MOTOR_OK) {
+                /* The failure is a publication fault (already latched by
+                 * motors_continuous_apply); the authorization is preserved, but the fault
+                 * invalidates it. */
+                motors_control_unlock();
+                return rc;
+            }
+        }
+        s_auth[axis].id = 0;
+        s_auth[axis].deadline_us = 0;
+        motors_control_unlock();
+        return MOTOR_OK;
+    }
+
+    /* Non-zero: establish/replace the session and manual component first. */
+    MotorResultCode rc;
+    if (!s_continuous_active) {
+        /* Atomic initial-session admission (ASTRO01.7.2): a rejected initial candidate is
+         * rejected before any side effect, and no authorization is established.  A
+         * MoveAxis-initiated session is a principal operation (no v2 transaction id, E480). */
+        rc = motors_continuous_start(MOTORS_MOVE_AXIS_MRES_DPS, false, manual_ra, manual_dec);
+        if (rc == MOTOR_OK) {
+            lifecycle_set_operation(0);
+        }
+    } else {
+        rc = motors_continuous_set_manual(manual_ra, manual_dec);
+    }
+    if (rc != MOTOR_OK) {
+        motors_control_unlock();
+        return rc;   /* rejected candidate: previous authorization, deadline, components preserved */
+    }
+
+    /* Establish/replace the authorization only after successful admission + publication. */
+    s_auth[axis].id = auth_id;
+    s_auth[axis].deadline_us = esp_timer_get_time()
+                               + (int64_t) MOTORS_MOVE_AXIS_AUTH_MS * 1000;
+
+    motors_control_unlock();
+    return MOTOR_OK;
+}
+
+/* Renew one axis's authorization (D24/D30).  The validity interval is half-open: a renewal
+ * is admitted only while `now < deadline`; at or after the deadline the authorization is
+ * expired, regardless of whether the coordinator has processed the expiry.  Acquires the
+ * control mutex internally. */
+MotorResultCode motors_move_axis_renew(int axis, uint32_t auth_id) {
+    if (axis != AXIS_RA && axis != AXIS_DEC) {
+        return MOTOR_ERR_INVALID_AXIS;
+    }
+    if (!motors_control_lock()) {
+        return MOTOR_ERR_HARDWARE_ERROR;
+    }
+
+    if (auth_id == 0) {
+        motors_control_unlock();
+        return MOTOR_OK;   /* no renewal */
+    }
+
+    /* A fault invalidates the renewable authorizations (D24): refuse a renewal while the
+     * motors are in ERROR, so a stale authorization is never extended after a fault.  Read
+     * the status under its own lock so the check is consistent with the fault's write. */
+    bool error;
+    portENTER_CRITICAL(&motors_state_lock);
+    error = motors_status_is_error(motors_state.status);
+    portEXIT_CRITICAL(&motors_state_lock);
+    if (error) {
+        motors_control_unlock();
+        return MOTOR_ERR_INVALID_AUTHORIZATION;
+    }
+
+    /* Check the actual monotonic time, not just the stored id, so a matching id whose
+     * deadline has elapsed is rejected even before the coordinator processes expiry (E460). */
+    int64_t now = esp_timer_get_time();
+    if (s_auth[axis].id != auth_id || s_auth[axis].deadline_us <= now) {
+        motors_control_unlock();
+        return MOTOR_ERR_INVALID_AUTHORIZATION;
+    }
+
+    /* Valid renewal: a new absolute deadline.  No velocity republish, no session restart,
+     * no MRES/chopper change. */
+    s_auth[axis].deadline_us = now + (int64_t) MOTORS_MOVE_AXIS_AUTH_MS * 1000;
+    motors_control_unlock();
+    return MOTOR_OK;
+}
+
+/* Remove the manual component of every expired renewable authorization (called by the
+ * coordinator).  Each axis is treated independently; a nonzero manual component with no
+ * renewable authorization (id == 0) is never expired (E461).  Acquires the control mutex
+ * internally. */
+void motors_move_axis_expire_check(void) {
+    if (!motors_control_lock()) {
+        return;
+    }
+
+    int64_t now = esp_timer_get_time();
+    /* A nonzero manual component with no renewable authorization (id == 0) is never
+     * expired (E461). */
+    bool ra_expired = (s_auth[AXIS_RA].id != 0
+                       && s_auth[AXIS_RA].deadline_us <= now
+                       && s_manual_ra_dps != 0.0f);
+    bool dec_expired = (s_auth[AXIS_DEC].id != 0
+                        && s_auth[AXIS_DEC].deadline_us <= now
+                        && s_manual_dec_dps != 0.0f);
+
+    if (!ra_expired && !dec_expired) {
+        motors_control_unlock();
+        return;
+    }
+
+    /* Remove only the expired manual components in one candidate update, preserving the
+     * other axis, both base components and any timed correction. */
+    float new_manual_ra = ra_expired ? 0.0f : s_manual_ra_dps;
+    float new_manual_dec = dec_expired ? 0.0f : s_manual_dec_dps;
+    MotorResultCode rc = motors_continuous_set_manual(new_manual_ra, new_manual_dec);
+    if (rc != MOTOR_OK) {
+        /* A failed expiry publication is never silently ignored (E464). */
+        if (!motors_error_latched()) {
+            motors_enter_hardware_fault("authorization expiry publish failed");
+        }
+        motors_control_unlock();
+        return;
+    }
+
+    /* Invalidate the expired authorizations only after a successful removal. */
+    if (ra_expired) {
+        s_auth[AXIS_RA].id = 0;
+        s_auth[AXIS_RA].deadline_us = 0;
+    }
+    if (dec_expired) {
+        s_auth[AXIS_DEC].id = 0;
+        s_auth[AXIS_DEC].deadline_us = 0;
+    }
+
+    motors_control_unlock();
+}
+
+/* Invalidate the renewable manual authorizations and remove only their associated manual
+ * components, preserving unrelated manual components, authorized base tracking and timed
+ * corrections (communication-session replacement).  Acquires the control mutex internally. */
+void motors_invalidate_move_axis_authorizations(void) {
+    if (!motors_control_lock()) {
+        return;
+    }
+
+    /* Determine which axes actually hold renewable authorizations (E467). */
+    bool ra_auth = (s_auth[AXIS_RA].id != 0);
+    bool dec_auth = (s_auth[AXIS_DEC].id != 0);
+    if (!ra_auth && !dec_auth) {
+        motors_control_unlock();
+        return;   /* no renewable authorization: a no-operation */
+    }
+
+    /* Remove only the associated manual components (a single candidate update), then
+     * invalidate their authorization records (safe ordering, E469). */
+    float new_manual_ra = ra_auth ? 0.0f : s_manual_ra_dps;
+    float new_manual_dec = dec_auth ? 0.0f : s_manual_dec_dps;
+    if (s_continuous_active) {
+        MotorResultCode rc = motors_continuous_set_manual(new_manual_ra, new_manual_dec);
+        if (rc != MOTOR_OK) {
+            if (!motors_error_latched()) {
+                motors_enter_hardware_fault("authorization invalidation publish failed");
+            }
+            motors_control_unlock();
+            return;   /* authorization records preserved on a failed removal (fault latched) */
+        }
+    }
+
+    if (ra_auth) {
+        s_auth[AXIS_RA].id = 0;
+        s_auth[AXIS_RA].deadline_us = 0;
+    }
+    if (dec_auth) {
+        s_auth[AXIS_DEC].id = 0;
+        s_auth[AXIS_DEC].deadline_us = 0;
+    }
+
+    motors_control_unlock();
+}
+
+/* Read-only authorization observability (tests/diagnostics). */
+uint32_t motors_move_axis_auth_id(int axis) {
+    if (axis != AXIS_RA && axis != AXIS_DEC) {
+        return 0;
+    }
+    if (!motors_control_lock()) {
+        return 0;
+    }
+    uint32_t id = s_auth[axis].id;
+    motors_control_unlock();
+    return id;
+}
+
+int64_t motors_move_axis_auth_deadline(int axis) {
+    if (axis != AXIS_RA && axis != AXIS_DEC) {
+        return 0;
+    }
+    if (!motors_control_lock()) {
+        return 0;
+    }
+    int64_t deadline_us = s_auth[axis].deadline_us;
+    motors_control_unlock();
+    return deadline_us;
 }
 
 /* Admit a continuous session: validate the dimensioning input (a non-finite, negative or
@@ -469,6 +744,26 @@ static bool tracking_publish(TrackingMode mode) {
     return true;
 }
 
+/* Establish the explicitly requested maintained tracking session (D17/D29).  The caller
+ * holds the control mutex; the generator is already at rest after finite positioning. */
+static bool tracking_establish(float ra_dps, float dec_dps, float max_expected_dps) {
+    if (motors_continuous_start(max_expected_dps, true, 0.0f, 0.0f) != MOTOR_OK) {
+        return false;
+    }
+    if (motors_continuous_set_base(ra_dps, dec_dps) != MOTOR_OK) {
+        return false;
+    }
+    portENTER_CRITICAL(&motors_state_lock);
+    if (motors_status_is_error(motors_state.status)) {
+        portEXIT_CRITICAL(&motors_state_lock);
+        return false;
+    }
+    motors_state.ra_speed = ra_dps;
+    motors_state.dec_speed = dec_dps;
+    portEXIT_CRITICAL(&motors_state_lock);
+    return true;
+}
+
 /* =========================================================================
  * Direct motion functions
  * ========================================================================= */
@@ -500,20 +795,13 @@ static void slew_reject_restore(TrackingMode resume) {
 }
 
 /* Move both axes to an absolute or relative target — the go-to, axis-move and
- * home path.  Tracking is paused for the move and restored afterwards. */
-MotorResultCode motors_motion_slew(float ra_target_deg, float dec_target_deg,
-                                   float ra_speed, float dec_speed,
-                                   bool relative, float ra_delta, float dec_delta) {
-    if (motors_status_is_error(motors_state.status)) {
-        return MOTOR_ERR_HARDWARE_ERROR;
-    }
-    if (!motors_control_lock()) {
-        return MOTOR_ERR_HARDWARE_ERROR;
-    }
-
+ * home path.  Tracking is paused for the move and restored afterwards.  The
+ * caller holds the control mutex. */
+static MotorResultCode slew_body(float ra_target_deg, float dec_target_deg,
+                                 float ra_speed, float dec_speed,
+                                 bool relative, float ra_delta, float dec_delta) {
     /* A go-to is exclusive and requires an open admission gate. */
     if (!motors_motion_admit(true, true)) {
-        motors_control_unlock();
         return MOTOR_ERR_BUSY;
     }
 
@@ -523,7 +811,6 @@ MotorResultCode motors_motion_slew(float ra_target_deg, float dec_target_deg,
     portENTER_CRITICAL(&motors_state_lock);
     if (motors_status_is_error(motors_state.status)) {
         portEXIT_CRITICAL(&motors_state_lock);
-        motors_control_unlock();
         return MOTOR_ERR_HARDWARE_ERROR;
     }
     if (motors_state.status == MOTORS_STATUS_TRACKING
@@ -540,7 +827,6 @@ MotorResultCode motors_motion_slew(float ra_target_deg, float dec_target_deg,
     gen_hw_stop();
     if (!motors_wait_generator_rest()) {
         motors_enter_hardware_fault("slew rest timeout");
-        motors_control_unlock();
         return MOTOR_ERR_HARDWARE_ERROR;
     }
 
@@ -576,7 +862,6 @@ MotorResultCode motors_motion_slew(float ra_target_deg, float dec_target_deg,
         && ((ra_dist_raw & 1) != 0 || (dec_dist_raw & 1) != 0)) {
         ESP_LOGE(TAG, "HOME origin not representable at the finest resolution");
         slew_reject_restore(resume);
-        motors_control_unlock();
         return MOTOR_ERR_OUT_OF_RANGE;
     }
 
@@ -614,7 +899,6 @@ MotorResultCode motors_motion_slew(float ra_target_deg, float dec_target_deg,
     if (m == 0) {
         ESP_LOGE(TAG, "slew resolution infeasible at minimum microsteps");
         slew_reject_restore(resume);
-        motors_control_unlock();
         return MOTOR_ERR_OUT_OF_RANGE;
     }
 
@@ -652,13 +936,11 @@ MotorResultCode motors_motion_slew(float ra_target_deg, float dec_target_deg,
          * publishing any trajectory is a rejected request, not a hardware fault. */
         ESP_LOGE(TAG, "slew plan/verification failed at minimum microsteps");
         slew_reject_restore(resume);
-        motors_control_unlock();
         return MOTOR_ERR_OUT_OF_RANGE;
     }
 
     if (!motors_microsteps_apply(m)
         || !motors_chop_apply(spread ? TMC_CHOP_SPREAD : TMC_CHOP_STEALTH)) {
-        motors_control_unlock();
         return MOTOR_ERR_HARDWARE_ERROR;
     }
     apply_generator_limits();
@@ -680,7 +962,6 @@ MotorResultCode motors_motion_slew(float ra_target_deg, float dec_target_deg,
         if (!motors_error_latched()) {
             motors_enter_hardware_fault("slew trajectory load failed");
         }
-        motors_control_unlock();
         return MOTOR_ERR_HARDWARE_ERROR;
     }
 
@@ -689,8 +970,159 @@ MotorResultCode motors_motion_slew(float ra_target_deg, float dec_target_deg,
     motors_state.dec_speed = dec_speed;
     portEXIT_CRITICAL(&motors_state_lock);
 
+    /* A new principal finite operation owns the lifecycle, established only after successful
+     * publication so an ordinary rejected request preserves the preceding identity/outcome
+     * (E479/E480). */
+    lifecycle_set_operation(0);
+
+    return MOTOR_OK;
+}
+
+/* Move both axes to an absolute or relative target — the go-to, axis-move and home path.
+ * Tracking is paused for the move and restored afterwards. */
+MotorResultCode motors_motion_slew(float ra_target_deg, float dec_target_deg,
+                                   float ra_speed, float dec_speed,
+                                   bool relative, float ra_delta, float dec_delta) {
+    if (motors_status_is_error(motors_state.status)) {
+        return MOTOR_ERR_HARDWARE_ERROR;
+    }
+    if (!motors_control_lock()) {
+        return MOTOR_ERR_HARDWARE_ERROR;
+    }
+    MotorResultCode rc = slew_body(ra_target_deg, dec_target_deg, ra_speed, dec_speed,
+                                   relative, ra_delta, dec_delta);
+    motors_control_unlock();
+    return rc;
+}
+
+/* Validate the SlewAndTrack tracking candidate (D29/D22) against the dimensioning-selected
+ * resolution, before any movement or configuration side effect.  max_expected_dps is a
+ * dimensioning input, never a hard velocity limit. */
+static bool tracking_params_valid(float ra_dps, float dec_dps, float max_expected_dps) {
+    if (!isfinite(max_expected_dps) || max_expected_dps < 0.0f) {
+        return false;
+    }
+    uint16_t m = motors_microsteps_select(max_expected_dps);
+    if (m == 0) {
+        return false;
+    }
+    if (!isfinite(ra_dps) || !isfinite(dec_dps)) {
+        return false;
+    }
+    return continuous_combinations_fit(ra_dps, 0.0f, 0.0, m)
+           && continuous_combinations_fit(dec_dps, 0.0f, 0.0, m);
+}
+
+/* Admit the complete SlewAndTrack operation (D17): validate the mechanical destination and
+ * the explicitly requested tracking candidate before any side effect, run the finite
+ * positioning, and record the pending tracking intent for the coordinator to establish after
+ * successful definitive verification. */
+MotorResultCode motors_slew_and_track(float ra_axis_deg, float dec_axis_deg,
+                                      float tracking_ra_dps, float tracking_dec_dps,
+                                      float max_expected_dps, uint32_t operation_id) {
+    /* Pure argument validation (no mutable state) may precede the control mutex (E479). */
+    if (!tracking_params_valid(tracking_ra_dps, tracking_dec_dps, max_expected_dps)) {
+        return MOTOR_ERR_OUT_OF_RANGE;
+    }
+
+    if (!motors_control_lock()) {
+        return MOTOR_ERR_HARDWARE_ERROR;
+    }
+
+    /* State-dependent admission is validated under the control mutex so it is valid at the
+     * point of successful admission (E479). */
+    if (motors_status_is_error(motors_state.status)) {
+        motors_control_unlock();
+        return MOTOR_ERR_HARDWARE_ERROR;
+    }
+    if (motors_status_is_parked(motors_state.status)) {
+        motors_control_unlock();
+        return MOTOR_ERR_PARKED;
+    }
+    /* SLEW_AND_TRACK requires REST (D28); do not admit over an active tracking session. */
+    if (motors_state.status == MOTORS_STATUS_TRACKING) {
+        motors_control_unlock();
+        return MOTOR_ERR_BUSY;
+    }
+    /* DEF-01: position uncertainty refuses normal movement (SAFE-002). */
+    if (motors_state.position_uncertain) {
+        motors_control_unlock();
+        return MOTOR_ERR_OUT_OF_RANGE;
+    }
+    /* Validate the destination against the current operational limits under the mutex. */
+    if (!motors_is_valid_ra(ra_axis_deg) || !motors_is_valid_dec(dec_axis_deg)) {
+        motors_control_unlock();
+        return MOTOR_ERR_OUT_OF_RANGE;
+    }
+
+    /* Run the finite positioning (admission + primary publication), with the firmware-owned
+     * positioning speed (E474: no gateway-controlled finite speed).  slew_body resets the
+     * lifecycle for this new principal operation. */
+    MotorResultCode rc = slew_body(ra_axis_deg, dec_axis_deg,
+                                   mount_profile.max_slew_dps, mount_profile.max_slew_dps,
+                                   false, 0.0f, 0.0f);
+    if (rc != MOTOR_OK) {
+        motors_control_unlock();
+        return rc;
+    }
+
+    /* An asynchronous fault that invalidated the operation after primary publication must not
+     * be followed by stale pending intent or a lifecycle reset to NONE (E477/E479). */
+    if (motors_has_hardware_fault() || motors_status_is_error(motors_state.status)) {
+        motors_control_unlock();
+        return MOTOR_ERR_HARDWARE_ERROR;
+    }
+
+    /* Establish the pending tracking intent and the principal operation identity atomically
+     * with the successful admission. */
+    portENTER_CRITICAL(&motors_admission_lock);
+    motors_slew_and_track_pending = true;
+    motors_slew_and_track_ra_dps = tracking_ra_dps;
+    motors_slew_and_track_dec_dps = tracking_dec_dps;
+    motors_slew_and_track_max_dps = max_expected_dps;
+    portEXIT_CRITICAL(&motors_admission_lock);
+
+    lifecycle_set_operation(operation_id);
+
     motors_control_unlock();
     return MOTOR_OK;
+}
+
+/* ── Principal operation lifecycle observability (D33/E375) ───────────────── */
+
+/* The lifecycle state is guarded by motors_state_lock (E478), matching the asynchronous
+ * fault path's lock.  Accessors take the spinlock briefly. */
+uint32_t motors_operation_id(void) {
+    portENTER_CRITICAL(&motors_state_lock);
+    uint32_t id = s_operation_id;
+    portEXIT_CRITICAL(&motors_state_lock);
+    return id;
+}
+
+bool motors_positioning_completed(void) {
+    portENTER_CRITICAL(&motors_state_lock);
+    bool done = s_positioning_completed;
+    portEXIT_CRITICAL(&motors_state_lock);
+    return done;
+}
+
+motors_termination_reason_t motors_termination_reason(void) {
+    portENTER_CRITICAL(&motors_state_lock);
+    motors_termination_reason_t reason = s_termination_reason;
+    portEXIT_CRITICAL(&motors_state_lock);
+    return reason;
+}
+
+/* Record a principal-operation termination reason under motors_state_lock.  The first
+ * termination event owns the outcome: an ordinary STOPPED/LIMIT/COMPLETED publication must
+ * not overwrite a FAULT that already invalidated the operation, and a later safety observation
+ * must not rewrite an already-completed outcome (E478/E382). */
+void motors_mark_termination_reason(motors_termination_reason_t reason) {
+    portENTER_CRITICAL(&motors_state_lock);
+    if (s_termination_reason == MOTORS_TERM_NONE) {
+        s_termination_reason = reason;
+    }
+    portEXIT_CRITICAL(&motors_state_lock);
 }
 
 /* Start or stop continuous tracking. */
@@ -726,6 +1158,10 @@ MotorResultCode motors_motion_tracking(TrackingMode mode) {
         motors_control_unlock();
         return MOTOR_ERR_HARDWARE_ERROR;
     }
+
+    /* A new principal tracking session owns the lifecycle (no v2 transaction id, E480). */
+    lifecycle_set_operation(0);
+
     motors_control_unlock();
     return MOTOR_OK;
 }
@@ -1008,6 +1444,7 @@ static void coordinator_finalize(void) {
         /* The continuous session ended at the limit; tracking restore (if any)
          * re-commits the base. */
         motors_continuous_reset();
+        motors_mark_termination_reason(MOTORS_TERM_LIMIT);
 
         portENTER_CRITICAL(&motors_state_lock);
         if (!motors_status_is_error(motors_state.status)) {
@@ -1047,7 +1484,12 @@ static void coordinator_finalize(void) {
         portENTER_CRITICAL(&motors_admission_lock);
         motors_active_op = false;
         motors_resume_tracking = TRACKING_NONE;
+        motors_slew_and_track_pending = false;
+        motors_slew_and_track_ra_dps = 0.0f;
+        motors_slew_and_track_dec_dps = 0.0f;
+        motors_slew_and_track_max_dps = 0.0f;
         portEXIT_CRITICAL(&motors_admission_lock);
+        motors_mark_termination_reason(MOTORS_TERM_LIMIT);
         portENTER_CRITICAL(&motors_state_lock);
         if (!motors_status_is_error(motors_state.status)) {
             motors_state.status = MOTORS_STATUS_READY;
@@ -1125,9 +1567,15 @@ static void coordinator_finalize(void) {
 
     bool active;
     TrackingMode resume;
+    bool pending;
+    float track_ra, track_dec, track_max;
     portENTER_CRITICAL(&motors_admission_lock);
     active = motors_active_op;
     resume = motors_resume_tracking;
+    pending = motors_slew_and_track_pending;
+    track_ra = motors_slew_and_track_ra_dps;
+    track_dec = motors_slew_and_track_dec_dps;
+    track_max = motors_slew_and_track_max_dps;
     portEXIT_CRITICAL(&motors_admission_lock);
 
     /* Finite-operation completion only: publish the fine correction and verify the
@@ -1174,18 +1622,36 @@ static void coordinator_finalize(void) {
     portENTER_CRITICAL(&motors_admission_lock);
     motors_active_op = false;
     motors_resume_tracking = TRACKING_NONE;
+    motors_slew_and_track_pending = false;
+    motors_slew_and_track_ra_dps = 0.0f;
+    motors_slew_and_track_dec_dps = 0.0f;
+    motors_slew_and_track_max_dps = 0.0f;
     portEXIT_CRITICAL(&motors_admission_lock);
 
-    if (resume != TRACKING_NONE) {
-        /* Restore tracking after the operation (finite or MoveAxis).  A failure here
-         * is a fault, never a silent success. */
+    if (active && pending) {
+        /* Establish the explicitly requested maintained tracking session (D17).  The
+         * positioning-completed outcome is published only after the full composite succeeds
+         * (E477); a failure is a fault, never an ordinary success, and leaves
+         * positioning_completed false. */
+        if (tracking_establish(track_ra, track_dec, track_max)) {
+            lifecycle_mark_positioning_completed();
+        } else if (!motors_error_latched()) {
+            motors_enter_hardware_fault("SlewAndTrack tracking establish failed");
+        }
+    } else if (resume != TRACKING_NONE) {
+        /* Legacy finite op with a saved tracking mode: the finite positioning completed. */
+        lifecycle_mark_positioning_completed();
+        /* Restore tracking after the operation.  A failure here is a fault, never a silent
+         * success. */
         if (!tracking_begin(resume) || !tracking_publish(resume)) {
             if (!motors_error_latched()) {
                 motors_enter_hardware_fault("tracking restore failed");
             }
         }
     } else if (active) {
-        /* Finite operation with no tracking to restore → READY. */
+        /* Finite operation with no tracking to restore → READY (normal completion). */
+        lifecycle_mark_positioning_completed();
+        motors_mark_termination_reason(MOTORS_TERM_COMPLETED);
         portENTER_CRITICAL(&motors_state_lock);
         if (!motors_status_is_error(motors_state.status)) {
             motors_state.status = MOTORS_STATUS_READY;
@@ -1208,6 +1674,10 @@ static void motors_motion_task_run(void *arg) {
             gen_hw_log_fault();
             motors_enter_hardware_fault("generator fault");
         }
+
+        /* Remove the manual component of any expired renewable authorization before
+         * finalization, so the D23 branch sees the post-expiry correction state. */
+        motors_move_axis_expire_check();
 
         /* Finish operations and park expired guides; may block briefly against a
          * concurrent request. */

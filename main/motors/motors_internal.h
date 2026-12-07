@@ -31,6 +31,14 @@ extern volatile bool motors_active_op;
 /* Tracking mode to restore when the active discrete operation completes. */
 extern volatile TrackingMode motors_resume_tracking;
 
+/* Pending SlewAndTrack tracking intent (D17), established atomically with operation
+ * admission and consumed by the coordinator after successful positioning.  Guarded by
+ * motors_admission_lock. */
+extern volatile bool  motors_slew_and_track_pending;
+extern volatile float motors_slew_and_track_ra_dps;
+extern volatile float motors_slew_and_track_dec_dps;
+extern volatile float motors_slew_and_track_max_dps;
+
 /* MoveAxis continuous-move setpoint (signed deg/s). */
 extern volatile float motors_move_axis_ra_dps;
 extern volatile float motors_move_axis_dec_dps;
@@ -131,6 +139,88 @@ MotorResultCode motors_continuous_set_manual(float manual_ra, float manual_dec);
 /* Clear the admitted continuous-session components and end the session (STOP / fault /
  * session termination). */
 void motors_continuous_reset(void);
+
+/* ── Renewable MoveAxis authorization (D24/D30) ──────────────────────────── */
+
+/* Per-axis MoveAxis authorization.  `id` is the originating transaction id (0 = no
+ * renewable authorization); `deadline_us` is the monotonic deadline (µs) after which the
+ * authorization has expired.  Guarded by the control mutex. */
+typedef struct {
+    uint32_t id;
+    int64_t deadline_us;
+} motors_move_axis_auth_t;
+
+/* Establish or replace a renewable manual correction on one axis and its authorization,
+ * atomically (E463).  A nonzero velocity requires a nonzero authorization id (E466); it
+ * admits and publishes the manual component first, then establishes the authorization; a
+ * rejected request leaves the previous manual components, authorizations, deadlines,
+ * base/timed components, session and configuration untouched.  A zero velocity cancels the
+ * correction and invalidates only that axis's authorization (safe ordering, E469),
+ * preserving the other axis.  Acquires the control mutex internally. */
+MotorResultCode motors_move_axis_authorize(int axis, float velocity_dps, uint32_t auth_id);
+
+/* Renew one axis's authorization (D24/D30).  `auth_id == 0` is a no-operation returning
+ * OK.  A nonzero id that does not match the admitted authorization, or whose deadline has
+ * already elapsed (half-open validity interval), or while the motors are in ERROR, returns
+ * INVALID_AUTHORIZATION and changes nothing.  A valid renewal sets a new absolute deadline
+ * of `now + MOTORS_MOVE_AXIS_AUTH_MS` ms without republishing velocity, restarting motion
+ * or changing MRES/chopper.  Acquires the control mutex internally. */
+MotorResultCode motors_move_axis_renew(int axis, uint32_t auth_id);
+
+/* Remove the manual component of every expired renewable authorization (called by the
+ * coordinator).  Each axis is treated independently: only the expired axis's manual
+ * component is removed; the other axis's manual and authorization, both base components and
+ * any timed correction are preserved.  A nonzero manual component with no renewable
+ * authorization (id == 0) is never treated as expired (E461).  Acquires the control mutex
+ * internally. */
+void motors_move_axis_expire_check(void);
+
+/* Invalidate the renewable manual authorizations and remove only their associated manual
+ * components, preserving unrelated manual components, authorized base tracking and timed
+ * corrections (communication-session replacement).  When neither axis holds a renewable
+ * authorization this is a no-operation (E467).  The firmware owns this invalidation; it
+ * does not depend on a later gateway STOP.  Acquires the control mutex internally. */
+void motors_invalidate_move_axis_authorizations(void);
+
+/* Read-only authorization observability (tests/diagnostics); each acquires the control
+ * mutex briefly. */
+uint32_t motors_move_axis_auth_id(int axis);
+int64_t motors_move_axis_auth_deadline(int axis);
+
+/* ── SlewAndTrack composite (D17) ─────────────────────────────────────────── */
+
+/* Principal-operation termination reason (D33/E375), internal; wire projection deferred. */
+typedef enum {
+    MOTORS_TERM_NONE = 0,
+    MOTORS_TERM_COMPLETED,
+    MOTORS_TERM_STOPPED,
+    MOTORS_TERM_LIMIT,
+    MOTORS_TERM_FAULT,
+} motors_termination_reason_t;
+
+/* Admit the complete SlewAndTrack operation: absolute mechanical destination (D14) plus the
+ * explicitly requested maintained tracking parameters (D29).  Validates the finite
+ * destination and the tracking candidate before any movement or configuration side effect,
+ * runs the finite positioning, and — on successful definitive verification — establishes the
+ * maintained tracking session locally (no gateway round trip).  A rejected request preserves
+ * the previously admitted operation.  `operation_id` is the originating transaction id (D33),
+ * distinct from a renewable MoveAxis authorization id.  Acquires the control mutex
+ * internally. */
+MotorResultCode motors_slew_and_track(float ra_axis_deg, float dec_axis_deg,
+                                      float tracking_ra_dps, float tracking_dec_dps,
+                                      float max_expected_dps, uint32_t operation_id);
+
+/* Read-only lifecycle observability (tests/diagnostics); the lifecycle state is guarded by
+ * motors_state_lock (E478). */
+uint32_t motors_operation_id(void);
+bool motors_positioning_completed(void);
+motors_termination_reason_t motors_termination_reason(void);
+
+/* Record a principal-operation termination reason (STOPPED/LIMIT/FAULT/COMPLETED), guarded by
+ * motors_state_lock.  The first termination event owns the outcome: an ordinary non-FAULT
+ * publication does not overwrite a FAULT that already invalidated the operation, and a later
+ * safety observation does not rewrite an already-completed outcome (E478/E382). */
+void motors_mark_termination_reason(motors_termination_reason_t reason);
 
 /* ── MoveAxis session helpers ────────────────────────────────────────────── */
 

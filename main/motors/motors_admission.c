@@ -23,11 +23,22 @@ volatile bool motors_active_op = false;
 /* Tracking mode to restore when the active discrete operation completes. */
 volatile TrackingMode motors_resume_tracking = TRACKING_NONE;
 
+/* Pending SlewAndTrack tracking intent (D17), established atomically with operation
+ * admission and consumed by the coordinator after successful positioning. */
+volatile bool  motors_slew_and_track_pending = false;
+volatile float motors_slew_and_track_ra_dps = 0.0f;
+volatile float motors_slew_and_track_dec_dps = 0.0f;
+volatile float motors_slew_and_track_max_dps = 0.0f;
+
 /* Close admission and clear the transient motion state. */
 static void admission_close_unlocked(void) {
     s_stopping = true;
     motors_active_op = false;
     motors_resume_tracking = TRACKING_NONE;
+    motors_slew_and_track_pending = false;
+    motors_slew_and_track_ra_dps = 0.0f;
+    motors_slew_and_track_dec_dps = 0.0f;
+    motors_slew_and_track_max_dps = 0.0f;
     motors_manual_move = false;
     motors_saved_tracking = TRACKING_NONE;
 }

@@ -54,6 +54,9 @@ void motors_enter_hardware_fault(const char *reason) {
     gen_hw_enter_error();
     portEXIT_CRITICAL(&motors_state_lock);
 
+    /* A fault terminates the principal operation (D33/E375). */
+    motors_mark_termination_reason(MOTORS_TERM_FAULT);
+
     /* Log outside the spinlock and only on the first latch, so a caller that
      * re-asserts an already-latched fault (the coordinator loop polls
      * gen_hw_fault) does not spam the console. */
