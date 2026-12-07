@@ -82,6 +82,13 @@ class Harness:
         self._bind("host_enqueue_slew", C.c_int, [C.c_float, C.c_float, C.c_float])
         self._bind("host_enqueue_slew_rates", C.c_int, [C.c_float, C.c_float, C.c_float, C.c_float])
         self._bind("host_slew_to_angle", C.c_int, [C.c_float, C.c_float, C.c_int])
+        self._bind("host_continuous_begin", C.c_int, [C.c_float])
+        self._bind("host_continuous_begin_moveaxis", C.c_int,
+                   [C.c_float, C.c_float, C.c_float])
+        self._bind("host_continuous_apply", C.c_int,
+                   [C.c_float, C.c_float, C.c_float, C.c_float])
+        self._bind("host_continuous_set_base", C.c_int, [C.c_float, C.c_float])
+        self._bind("host_continuous_set_manual", C.c_int, [C.c_float, C.c_float])
         self._bind("host_microsteps_active", C.c_int, [])
         self._bind("host_chop_mode", C.c_int, [])
         self._bind("host_update_power", None, [C.c_int])

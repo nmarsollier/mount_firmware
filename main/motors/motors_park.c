@@ -19,6 +19,8 @@ MotorResultCode motors_park(void) {
         return rc;
     }
 
+    motors_continuous_reset();
+
     /* Publish PARKED and read the final status together, so a fault that lands
      * after the drain result is reported as an error, never as a successful
      * park.  Never overwrite a latched ERROR. */

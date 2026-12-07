@@ -102,6 +102,7 @@ void motors_manual_invalidate_locked(TrackingMode *restore) {
  */
 MotorResultCode motors_manual_finish(TrackingMode restore) {
     /* Stop the MoveAxis velocity and confirm rest before publishing READY. */
+    motors_continuous_reset();
     gen_hw_stop();
     if (!motors_wait_generator_rest()) {
         motors_admission_close();
@@ -135,6 +136,8 @@ MotorResultCode motors_stop(void) {
         motors_control_unlock();
         return rc;
     }
+
+    motors_continuous_reset();
 
     /* Publish READY and read the final status together, so a fault that lands
      * after the drain result but before the publish is still reported as an

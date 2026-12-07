@@ -1,15 +1,10 @@
 # ASTRO01 — Astronomical / Mechanical Control Decoupling: Architecture Contracts
 
-**Status:** revision 23 — **ASTRO01.2 (D01–D11), ASTRO01.3 (D12–D20), ASTRO01.4
+**Status:** revision 24 — **ASTRO01.2 (D01–D11), ASTRO01.3 (D12–D20), ASTRO01.4
 (D21–D26), ASTRO01.5 (D27–D37 + refinements) closed**; **ASTRO01.6 foundational work
 closed (Go astronomical calculations owner-validated, live migration pending)**;
-**ASTRO01.7 in progress** (first mechanical increment: SlewTo with generalized fine
-positioning; E427–E433 completion-verification, E434–E438 test-harness and
-limit-termination corrections, E439–E442 owner-validation corrections, E443
-diagnostics/fixture corrections, E443.1 fault-reason diagnostic, E444 generator-fault
-diagnostic, E447 host virtual-clock, E448 deterministic emission-delay coverage, and E449
-Monturita DIR-polarity oracle correction applied; owner-confirmed host + PROTO01 green,
-CDC/physical validation pending).
+**ASTRO01.7 in progress** (SlewTo generalized fine positioning complete; ASTRO01.7.2
+unified continuous tracking implemented and validation-pending; ASTRO01.7.3+ deferred).
 
 **Repositories:** `~/Dev/mount_firmware` (ESP32-S3 C) and `~/Dev/mount_panel` (Go
 gateway). Reference date 2026-12-06.
@@ -1783,6 +1778,95 @@ reproduced after the E447 virtual-clock correction.
 hardware, and physical/bench validation (slew smoothness, exact HOME, STOP-during-fine-
 correction, MRES-transition drift). These are the remaining blockers to ASTRO01.7.1
 closure. Do not advance to ASTRO01.7.2.
+
+### K.3.12 ASTRO01.7.2 — Unified continuous tracking [Implemented — validation pending]
+
+Checkpoint 2 of K.2 is implemented (internal additive mechanism, external activation
+deferred to MOUNT v3).
+
+**Mechanism:** one continuous-motion path per axis composing `effective = base + manual`
+in the motors layer, with the timed correction remaining generator-owned. New functions
+`motors_continuous_begin(max_expected_dps, maintained)` (session MRES/chopper/limits, D29
++ D23), `motors_continuous_apply(base_ra, base_dec, manual_ra, manual_dec)`
+(four-combination admission + effective publication), `motors_continuous_set_base`/
+`set_manual` (independent component updates) and `motors_continuous_start(max_expected_dps,
+maintained, manual_ra, manual_dec)` (production session admission; the initial candidate is
+validated before any side effect). The generator is unchanged except a minimal snapshot
+extension `gen_axis_snapshot_t.guide_d1` (signed active guide velocity, 0 when inactive) for
+the D22 `B+P`/`B+M+P` admission.
+
+**E450–E453 resolution:** hot velocity updates reuse `gen_axis_load_velocity`, which
+preserves the guide, its expiry/accrued displacement and STEP/DIR state (E450). The
+authoritative signed `P` is read from `guide_d1` (E451). Rejection is validated before any
+publication under the control mutex; a mid-publication failure is a hardware fault, not a
+rollback (E452). MOUNT v2 entry points (`TRACKING`, `MOVE_AXIS`, `GUIDE`) are mapped onto
+the unified mechanism preserving their legacy behavior — MoveAxis still replaces tracking
+externally (E453).
+
+**E454–E459 corrections (this revision):**
+- **E455/E454** — the motors layer retains the authoritative admitted `s_base_ra/dec_dps`
+  and `s_manual_ra/dec_dps`, committed only after successful admission + publication. A new
+  `s_continuous_active` flag marks an admitted session, cleared by `motors_continuous_reset`.
+  Cleanup is centralized in the existing termination points (STOP, park, manual finish, both
+  coordinator limit branches, host reset) plus a new `motors_recover_to_ready()` call that
+  closes the power-loss-recovery stale-component gap. All accesses stay under the control
+  lock.
+- **E456** — `s_continuous_maintained` is set and used: the coordinator terminates a
+  non-maintained session once its last correction (manual + timed) ends and safe rest is
+  confirmed, while a maintained session survives a temporary zero effective velocity.
+  `motors_continuous_start` validates the dimensioning *and the complete initial candidate*
+  before any side effect (an initial manual correction that exceeds the
+  dimensioning-selected resolution is rejected with no configuration, movement-state or
+  component change) and refuses an already-admitted session or active operation;
+  `motors_continuous_apply`/`set_base`/`set_manual` refuse outside an admitted session
+  (`NOT_READY`).
+- **E457** — rejection fixtures derive the exceeding velocity from the *active* resolution
+  capacity, and four discriminating fixtures isolate each D22 combination; the hard-coded
+  `0.75` above-dimensioning case is replaced by a capacity-derived value.
+- **E458** — regression assertions strengthened (signed B+M+P displacement, atomic
+  rejection preserving the prior velocity, timed-replacement magnitude/lifetime/displacement,
+  direction reversal across the DIR hold, independent per-axis expiry including the
+  intermediate state, non-maintained lifecycle, global termination on STOP/unexpected
+  limit/power-loss).
+- **E459** — the pulse-budget check runs in double precision via a shared
+  `motors_microsteps_fits`, the guide candidate is quantized to Q28.36 before admission, and
+  the published effective velocity is computed in double (`(double) base + (double) manual`)
+  so the admitted velocity matches the published velocity (no float-sum divergence).
+
+**Open contract question (not resolved):** there is no approved StealthChop
+admissible-velocity limit, so the applicable StealthChop admission constraint is reported
+rather than substituted with an arbitrary margin (see G.2).
+
+**MOUNT v2 compatibility preserved:** legacy `TRACKING`/`MOVE_AXIS`/`GUIDE` behavior,
+dimensioning criteria (`rate + guide rates`, `3.0 dps`), tracking restoration, standalone
+guiding, guide-rate admission, reported states and STATE velocity semantics are unchanged.
+The additive composition and `TrackingParams` surface remain deferred to MOUNT v3.
+
+**Modified files:** `main/motors/motors_step_generator_hw.h`, `.c` (guide_d1);
+`main/motors/motors_internal.h`, `motors_motion_task.c` (continuous session + D23 lifecycle);
+`main/motors/motors_microsteps.c` (`motors_microsteps_fits`); `main/motors/
+motors_enter_error_state.c` (recovery cleanup); `test/host/host_main.c`, `harness.py`
+(host surface + `host_continuous_begin_moveaxis`); `test/host/test_unified_tracking.py`
+(new). Docs: this file and `docs/ASTRO01_7_2_UNIFIED_TRACKING_ANALYSIS.md`.
+
+**Added coverage (`test/host/test_unified_tracking.py`):** signed base velocities (opposite
+signs), a velocity above the dimensioning accepted (capacity-derived), additive manual
+reversal (accounting for the DIR hold), manual cancellation preserving base and timed,
+simultaneous B+M+P (signed executed displacement), hot base/manual update while a timed
+correction is active, invalid timed replacement preserving magnitude/lifetime/displacement,
+independent per-axis timed-correction expiry, hot updates without MRES/chopper change, four
+discriminating D22 fixtures (only the target combination exceeds), a strengthened atomic
+two-axis rejection, maintained session surviving a zero effective velocity, non-maintained
+session surviving a timed correction to safe rest, session precondition (apply without a
+session refused), invalid-dimensioning rejection, rejected initial MoveAxis candidate with
+no side effect, and global termination (STOP + unexpected limit + power-loss recovery)
+clearing all admitted components.
+
+**Validation:** the owner confirms that all executed tests pass after the latest
+implementation and test corrections. No exact test count, execution duration, or additional
+build/CDC/physical validation result is claimed here beyond that statement. ASTRO01.7.2 is
+**not** closed prematurely — remaining validation (any build/CDC/physical checks the owner
+has not reported) stays open. Do not advance to ASTRO01.7.3.
 
 ### K.4 Test impact and additions [Pending owner validation]
 

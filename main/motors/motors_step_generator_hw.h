@@ -35,6 +35,7 @@ typedef struct {
     bool pulse_high;
     int64_t pending_q;     /* Q: |desired - executed|        */
     bool guide_active;     /* the PulseGuide correction is still producing displacement */
+    int64_t guide_d1;      /* Q: signed active guide velocity per tick; 0 when inactive */
     gen_finish_t finish;   /* how the last finite motion finished (NONE while running) */
     /* TEMPORARY stuck diagnostics (finite trajectories only). */
     uint8_t seg;           /* current segment index                 */

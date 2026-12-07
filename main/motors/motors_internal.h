@@ -92,6 +92,46 @@ MotorResultCode motors_motion_move_axis_rate(int axis, float rate);
  * tracking.  Refused while admission is closed. */
 MotorResultCode motors_motion_guide(int axis, float offset_dps, uint32_t duration_ms);
 
+/* ── Unified continuous session ──────────────────────────────────────────── */
+
+/* Select and apply the continuous-session resolution (from the dimensioning speed) and
+ * StealthChop, apply the generator limits, and mark the session admitted.  `maintained`
+ * selects the D23 lifecycle: a maintained session survives a temporary zero effective
+ * velocity, a MoveAxis-initiated session ends once its last correction ends.  The
+ * resolution is fixed for the session; the authoritative base and manual components are
+ * reset.  The caller holds the control mutex. */
+bool motors_continuous_begin(float max_expected_dps, bool maintained);
+
+/* Admit a continuous session: validate the dimensioning input (a non-finite, negative or
+ * infeasible value is rejected before any side effect), wait for safe rest, select the
+ * resolution and publish the TRACKING state.  `maintained` selects the D23 lifecycle and
+ * `manual_ra`/`manual_dec` is the initial manual correction (zero for a maintained session).
+ * The complete initial candidate is validated against the dimensioning-selected resolution
+ * before any configuration or movement side effect, so an ordinary rejected initial request
+ * leaves the motor configuration, movement state and previously admitted components
+ * untouched.  Refused while another session or a discrete operation is active.  The caller
+ * holds the control mutex. */
+MotorResultCode motors_continuous_start(float max_expected_dps, bool maintained,
+                                        float manual_ra, float manual_dec);
+
+/* Apply a continuous-session velocity candidate: signed base + signed manual per axis.
+ * Refused outside an admitted session.  Validates the four reachable combinations
+ * (B, B+M, B+P, B+M+P) against the active resolution before publishing the effective
+ * velocity (base + manual).  A rejected candidate changes nothing; a publication failure
+ * is a hardware fault. */
+MotorResultCode motors_continuous_apply(float base_ra, float base_dec,
+                                        float manual_ra, float manual_dec);
+
+/* Update the base velocity preserving the admitted manual correction (D16). */
+MotorResultCode motors_continuous_set_base(float base_ra, float base_dec);
+
+/* Update the manual correction preserving the admitted base velocity (D16). */
+MotorResultCode motors_continuous_set_manual(float manual_ra, float manual_dec);
+
+/* Clear the admitted continuous-session components and end the session (STOP / fault /
+ * session termination). */
+void motors_continuous_reset(void);
+
 /* ── MoveAxis session helpers ────────────────────────────────────────────── */
 
 /* Record the MoveAxis setpoint and mark the manual session open. */
@@ -148,6 +188,12 @@ uint32_t motors_steps_per_pulse(void);
  * normal pulse budget for `max_speed_dps` (deg/s).  Returns 0 when even the
  * minimum resolution is infeasible.  Pure and called outside the ISR. */
 uint16_t motors_microsteps_select(float max_speed_dps);
+
+/* True when the physical STEP rate for `max_speed_dps` (deg/s) at `microsteps` stays
+ * within the generator's normal pulse budget.  Double-precision so an admission boundary
+ * comparison is never shifted by float rounding of a composed velocity.  The single
+ * source of truth for the pulse-budget formula, shared with motors_microsteps_select. */
+bool motors_microsteps_fits(double max_speed_dps, uint16_t microsteps);
 
 /* Apply a microstep resolution to both drivers (no-op when already verified). */
 bool motors_microsteps_apply(uint16_t microsteps);

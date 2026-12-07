@@ -511,6 +511,7 @@ static void fill_snapshot(const gen_axis_t *ax, gen_axis_snapshot_t *out) {
     out->pending_q = ax->pending_q;
     out->guide_active = (ax->guide.d1 != 0)
                         && ((ax->now - ax->guide.start) < ax->guide.duration);
+    out->guide_d1 = out->guide_active ? ax->guide.d1 : 0;
     out->finish = ax->finish;
     out->seg = ax->seg;
     out->count = ax->traj.count;

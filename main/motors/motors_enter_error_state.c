@@ -83,6 +83,10 @@ void motors_recover_to_ready(void) {
         motors_admission_open_locked();
     }
     portEXIT_CRITICAL(&motors_state_lock);
+    /* The power loss aborted any continuous session; a stale admitted base/manual must not
+     * leak into a later guide admission or velocity update.  The caller holds the control
+     * mutex, which is the lock contract of the continuous components. */
+    motors_continuous_reset();
 }
 
 /*

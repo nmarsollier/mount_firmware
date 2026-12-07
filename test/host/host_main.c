@@ -67,6 +67,7 @@ void host_init(void) {
 
 void host_reset(void) {
     motors_stop_begin();
+    motors_continuous_reset();
     motors_motion_stop();
     motors_wait_generator_rest();
 
@@ -375,6 +376,62 @@ int host_enqueue_slew_rates(float ra_target_deg, float dec_target_deg,
 /* Real slew producer — drives the production admission path. */
 int host_slew_to_angle(float ra_deg, float dec_deg, int speed_rate) {
     return motors_slew_to_angle(ra_deg, dec_deg, speed_rate) == MOTOR_OK ? 1 : 0;
+}
+
+/* ── Unified continuous-motion test surface (E450/E451/D22/D23) ──────────── */
+
+/* Begin a maintained continuous session dimensioned by max_expected_dps, using the
+ * production session admission (resolution, chopper, state). */
+int host_continuous_begin(float max_expected_dps) {
+    if (!motors_control_lock()) {
+        return 0;
+    }
+    MotorResultCode rc = motors_continuous_start(max_expected_dps, true, 0.0f, 0.0f);
+    motors_control_unlock();
+    return rc == MOTOR_OK ? 1 : 0;
+}
+
+/* Begin a MoveAxis-initiated (non-maintained) continuous session with an initial manual
+ * correction.  The production session admission validates the initial candidate before any
+ * side effect, so a rejected candidate leaves the configuration and movement state intact. */
+int host_continuous_begin_moveaxis(float max_expected_dps, float manual_ra, float manual_dec) {
+    if (!motors_control_lock()) {
+        return MOTOR_ERR_HARDWARE_ERROR;
+    }
+    MotorResultCode rc = motors_continuous_start(max_expected_dps, false, manual_ra, manual_dec);
+    motors_control_unlock();
+    return (int) rc;
+}
+
+/* Apply a signed base + manual candidate to the active continuous session; returns the
+ * MotorResultCode (0 OK, 2 OUT_OF_RANGE, 3 NOT_READY, 4 HARDWARE_ERROR). */
+int host_continuous_apply(float base_ra, float base_dec, float manual_ra, float manual_dec) {
+    if (!motors_control_lock()) {
+        return MOTOR_ERR_HARDWARE_ERROR;
+    }
+    MotorResultCode rc = motors_continuous_apply(base_ra, base_dec, manual_ra, manual_dec);
+    motors_control_unlock();
+    return (int) rc;
+}
+
+/* Update the base velocity preserving the admitted manual correction (internal D16). */
+int host_continuous_set_base(float base_ra, float base_dec) {
+    if (!motors_control_lock()) {
+        return MOTOR_ERR_HARDWARE_ERROR;
+    }
+    MotorResultCode rc = motors_continuous_set_base(base_ra, base_dec);
+    motors_control_unlock();
+    return (int) rc;
+}
+
+/* Update the manual correction preserving the admitted base velocity (internal D16). */
+int host_continuous_set_manual(float manual_ra, float manual_dec) {
+    if (!motors_control_lock()) {
+        return MOTOR_ERR_HARDWARE_ERROR;
+    }
+    MotorResultCode rc = motors_continuous_set_manual(manual_ra, manual_dec);
+    motors_control_unlock();
+    return (int) rc;
 }
 
 /* Active microstep resolution (via the motors/TMC layer). */

@@ -13,6 +13,8 @@
  */
 #include "motors_internal.h"
 
+#include <math.h>
+
 #include "tmc.h"
 
 #include "esp_log.h"
@@ -33,6 +35,22 @@ uint32_t motors_steps_per_pulse(void) {
 }
 
 /*
+ * True when the physical STEP rate for `max_speed_dps` at `microsteps` stays within the
+ * generator's normal pulse budget.  Double-precision: the admission boundary comparison
+ * must not shift because a composed velocity was rounded through a float.  This is the
+ * single source of truth for the pulse-budget formula (f_STEP = |v| × R × MRES / θ).
+ */
+bool motors_microsteps_fits(double max_speed_dps, uint16_t microsteps) {
+    if (!(max_speed_dps >= 0.0) || !isfinite(max_speed_dps) || microsteps == 0) {
+        return false;   /* negative / non-finite / unset resolution never fits */
+    }
+    const double steps_per_dps = (double) mount_profile.gear_ratio
+                                 / (double) mount_profile.full_step_deg;
+    return max_speed_dps * steps_per_dps * (double) microsteps
+           <= (double) GEN_NORMAL_PULSE_HZ;
+}
+
+/*
  * Select the largest physical resolution (from the allowed 2..128 range) whose
  * STEP rate for `max_speed_dps` stays within the generator's normal pulse
  * budget.  Halves the resolution until the rate fits; returns 0 when even the
@@ -44,18 +62,12 @@ uint16_t motors_microsteps_select(float max_speed_dps) {
         return MOTORS_MAX_MICROSTEPS;   /* zero / non-finite → finest resolution */
     }
 
-    const double steps_per_dps = (double) mount_profile.gear_ratio
-                                 / (double) mount_profile.full_step_deg;
-
     uint16_t m = MOTORS_MAX_MICROSTEPS;
-    while (m > MOTORS_MIN_MICROSTEPS
-           && (double) max_speed_dps * steps_per_dps * (double) m
-              > (double) GEN_NORMAL_PULSE_HZ) {
+    while (m > MOTORS_MIN_MICROSTEPS && !motors_microsteps_fits((double) max_speed_dps, m)) {
         m /= 2;
     }
 
-    if ((double) max_speed_dps * steps_per_dps * (double) m
-        > (double) GEN_NORMAL_PULSE_HZ) {
+    if (!motors_microsteps_fits((double) max_speed_dps, m)) {
         return 0;   /* minimum resolution still exceeds the budget */
     }
     return m;

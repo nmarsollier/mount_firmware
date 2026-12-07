@@ -109,17 +109,19 @@ static int64_t reachable_distance(int64_t distance, int64_t quantum,
     return snapped;
 }
 
-/* Arm a PulseGuide correction on one axis, converting deg/s and ms into
- * generator ticks. */
-static bool arm_guide(int axis, float offset_dps, uint32_t duration_ms) {
+/* Quantize a candidate PulseGuide velocity (deg/s) to Q28.36 steps/tick and return its
+ * exact double deg/s, so the D22 admission uses the same velocity the generator will
+ * execute (no float rounding at the pulse-budget boundary).  Returns false for non-finite
+ * or unrepresentable input. */
+static bool guide_quantize(float offset_dps, int64_t *guide_d1_out, double *timed_dps_out) {
     double h = gen_hw_tick_period();
-    int64_t guide_d1;
-    if (!curve_q_from_double(motors_dps_to_steps_per_s((double) offset_dps) * h,
-                             &guide_d1)) {
+    int64_t d1;
+    if (!curve_q_from_double(motors_dps_to_steps_per_s((double) offset_dps) * h, &d1)) {
         return false;
     }
-    int64_t duration_ticks = (int64_t) llround((double) duration_ms / 1000.0 / h);
-    return gen_hw_guide(axis, guide_d1, duration_ticks);
+    *guide_d1_out = d1;
+    *timed_dps_out = curve_q_to_double(d1) / h * axis_deg_per_step();
+    return true;
 }
 
 /* Plan a finite slew trajectory for one axis (no load, no budget check).  Zero
@@ -228,6 +230,215 @@ static FineResult fine_correction_publish(void) {
     return FINE_PUBLISHED;
 }
 
+/* ── Unified continuous session ────────────────────────────────────────────
+ *
+ * One continuous-motion mechanism per axis composing signed base, manual and timed
+ * velocities: effective = base + manual, with the timed correction owned by the generator
+ * (guide).  MRES and chopper are fixed for the session; hot base/manual updates only
+ * re-publish the effective velocity (D15/D16/D22/D29).
+ *
+ * The motors layer retains the authoritative admitted base and manual components so each
+ * can be updated independently without replacing the other.
+ */
+
+static float s_base_ra_dps, s_base_dec_dps;      /* admitted base velocities (deg/s) */
+static float s_manual_ra_dps, s_manual_dec_dps;  /* admitted manual corrections (deg/s) */
+static bool  s_continuous_active;                 /* a continuous session is admitted */
+static bool  s_continuous_maintained;             /* D23: true = maintained, false = MoveAxis-initiated */
+
+/* Signed active timed-correction velocity (deg/s) from a snapshot; 0 when inactive.
+ * Double-precision so the D22 admission never loses Q28.36 resolution at the
+ * pulse-budget boundary. */
+static double continuous_timed_dps(const gen_axis_snapshot_t *snap) {
+    if (snap->guide_d1 == 0) {
+        return 0.0;
+    }
+    double steps_per_s = curve_q_to_double(snap->guide_d1) / gen_hw_tick_period();
+    return steps_per_s * axis_deg_per_step();
+}
+
+/* True when the four reachable combinations (B, B+M, B+P, B+M+P) all fit the given
+ * resolution's pulse budget, using actual signed velocities (no sum-of-absolute-values).
+ * The sums are computed in double so a boundary combination is not rounded through a
+ * float into an unsafe acceptance. */
+static bool continuous_combinations_fit(float base, float manual, double timed,
+                                        uint16_t mres) {
+    if (mres == 0) {
+        return false;
+    }
+    const double b = (double) base;
+    const double m = (double) manual;
+    const double combos[4] = {
+        b,
+        b + m,
+        b + timed,
+        b + m + timed,
+    };
+    for (int i = 0; i < 4; i++) {
+        if (!motors_microsteps_fits(fabs(combos[i]), mres)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+bool motors_continuous_begin(float max_expected_dps, bool maintained) {
+    /* Validate the dimensioning input before any configuration change: a non-finite or
+     * negative value is an invalid request, not a hardware failure. */
+    if (!isfinite(max_expected_dps) || max_expected_dps < 0.0f) {
+        return false;
+    }
+    uint16_t m = motors_microsteps_select(max_expected_dps);
+    if (m == 0) {
+        ESP_LOGE(TAG, "continuous resolution infeasible");
+        return false;
+    }
+    if (!motors_microsteps_apply(m) || !motors_chop_apply(TMC_CHOP_STEALTH)) {
+        return false;
+    }
+    apply_generator_limits();
+    /* Session admission resets the authoritative components and marks the session. */
+    s_base_ra_dps = 0.0f;
+    s_base_dec_dps = 0.0f;
+    s_manual_ra_dps = 0.0f;
+    s_manual_dec_dps = 0.0f;
+    s_continuous_active = true;
+    s_continuous_maintained = maintained;
+    return true;
+}
+
+MotorResultCode motors_continuous_apply(float base_ra, float base_dec,
+                                        float manual_ra, float manual_dec) {
+    /* Refuse to publish a continuous velocity outside an admitted session. */
+    if (!s_continuous_active) {
+        return MOTOR_ERR_NOT_READY;
+    }
+    if (!isfinite(base_ra) || !isfinite(base_dec)
+        || !isfinite(manual_ra) || !isfinite(manual_dec)) {
+        return MOTOR_ERR_OUT_OF_RANGE;
+    }
+
+    gen_axis_snapshot_t ra_snap, dec_snap;
+    gen_hw_axis_snapshots(&ra_snap, &dec_snap);
+
+    uint16_t mres = motors_microsteps_active();
+    /* Validate the complete candidate before changing any accepted component. */
+    if (!continuous_combinations_fit(base_ra, manual_ra, continuous_timed_dps(&ra_snap), mres)
+        || !continuous_combinations_fit(base_dec, manual_dec, continuous_timed_dps(&dec_snap), mres)) {
+        return MOTOR_ERR_OUT_OF_RANGE;
+    }
+
+    /* Compute the effective velocity in double, the same representation the admission
+     * check uses, so the published velocity matches the admitted velocity (E459). */
+    const double eff_ra = (double) base_ra + (double) manual_ra;
+    const double eff_dec = (double) base_dec + (double) manual_dec;
+
+    double h = gen_hw_tick_period();
+    uint32_t quantum = motors_steps_per_pulse();
+    if (!gen_hw_load_velocity(AXIS_RA, motors_dps_to_steps_per_s(eff_ra), h, quantum)
+        || !gen_hw_load_velocity(AXIS_DEC, motors_dps_to_steps_per_s(eff_dec), h, quantum)) {
+        if (!motors_error_latched()) {
+            motors_enter_hardware_fault("continuous velocity load failed");
+        }
+        return MOTOR_ERR_HARDWARE_ERROR;
+    }
+
+    /* Commit the authoritative components only after successful admission + publication. */
+    s_base_ra_dps = base_ra;
+    s_base_dec_dps = base_dec;
+    s_manual_ra_dps = manual_ra;
+    s_manual_dec_dps = manual_dec;
+    return MOTOR_OK;
+}
+
+/* Update the base velocity, preserving the admitted manual correction (D16). */
+MotorResultCode motors_continuous_set_base(float base_ra, float base_dec) {
+    return motors_continuous_apply(base_ra, base_dec, s_manual_ra_dps, s_manual_dec_dps);
+}
+
+/* Update the manual correction, preserving the admitted base velocity (D16). */
+MotorResultCode motors_continuous_set_manual(float manual_ra, float manual_dec) {
+    return motors_continuous_apply(s_base_ra_dps, s_base_dec_dps, manual_ra, manual_dec);
+}
+
+/* Clear the admitted continuous-session components and end the session (STOP / fault /
+ * session termination). */
+void motors_continuous_reset(void) {
+    s_base_ra_dps = 0.0f;
+    s_base_dec_dps = 0.0f;
+    s_manual_ra_dps = 0.0f;
+    s_manual_dec_dps = 0.0f;
+    s_continuous_active = false;
+    s_continuous_maintained = false;
+}
+
+/* Admit a continuous session: validate the dimensioning input (a non-finite, negative or
+ * infeasible value is rejected before any side effect), wait for safe rest, select the
+ * resolution and publish the TRACKING state.  `maintained` selects the D23 lifecycle and
+ * `manual_ra`/`manual_dec` is the initial manual correction (zero for a maintained session).
+ * The complete initial candidate is validated against the dimensioning-selected resolution
+ * before any configuration or movement side effect, so an ordinary rejected initial request
+ * leaves the motor configuration, movement state and previously admitted components
+ * untouched.  The caller holds the control mutex. */
+MotorResultCode motors_continuous_start(float max_expected_dps, bool maintained,
+                                        float manual_ra, float manual_dec) {
+    if (motors_status_is_error(motors_state.status)) {
+        return MOTOR_ERR_HARDWARE_ERROR;
+    }
+    /* Reject an invalid dimensioning input before stopping the generator: an ordinary
+     * invalid request must not produce a movement or configuration side effect, and is
+     * distinguished from a hardware failure. */
+    if (!isfinite(max_expected_dps) || max_expected_dps < 0.0f) {
+        return MOTOR_ERR_OUT_OF_RANGE;
+    }
+    uint16_t m = motors_microsteps_select(max_expected_dps);
+    if (m == 0) {
+        return MOTOR_ERR_OUT_OF_RANGE;
+    }
+    /* Validate the complete initial candidate (base 0 + initial manual correction) against
+     * the dimensioning-selected resolution BEFORE any configuration or movement side
+     * effect (E456).  A rejected initial request preserves the motor configuration, the
+     * movement state and any previously admitted components. */
+    if (!isfinite(manual_ra) || !isfinite(manual_dec)
+        || !continuous_combinations_fit(0.0f, manual_ra, 0.0, m)
+        || !continuous_combinations_fit(0.0f, manual_dec, 0.0, m)) {
+        return MOTOR_ERR_OUT_OF_RANGE;
+    }
+    /* Do not replace an already-admitted continuous session or an active operation. */
+    if (s_continuous_active) {
+        return MOTOR_ERR_BUSY;
+    }
+    if (!motors_motion_admit(true, false)) {
+        return MOTOR_ERR_BUSY;
+    }
+    gen_hw_stop();
+    if (!motors_wait_generator_rest()) {
+        motors_enter_hardware_fault("continuous rest timeout");
+        return MOTOR_ERR_HARDWARE_ERROR;
+    }
+    if (!motors_continuous_begin(max_expected_dps, maintained)) {
+        return MOTOR_ERR_HARDWARE_ERROR;
+    }
+    /* Publish the initial correction; it was already validated above, so a failure here is
+     * a hardware fault, not an ordinary rejection. */
+    if (manual_ra != 0.0f || manual_dec != 0.0f) {
+        MotorResultCode rc = motors_continuous_apply(0.0f, 0.0f, manual_ra, manual_dec);
+        if (rc != MOTOR_OK) {
+            return rc;
+        }
+    }
+    portENTER_CRITICAL(&motors_state_lock);
+    /* An intervening fault must not be reported as a successful admission. */
+    if (motors_status_is_error(motors_state.status)) {
+        portEXIT_CRITICAL(&motors_state_lock);
+        return MOTOR_ERR_HARDWARE_ERROR;
+    }
+    motors_state.status = MOTORS_STATUS_TRACKING;
+    motors_state.tracking = TRACKING_NONE;
+    portEXIT_CRITICAL(&motors_state_lock);
+    return MOTOR_OK;
+}
+
 /* Select and apply the tracking resolution from the tracking rate plus the
  * configured per-axis guide rates (the worst speed each axis reaches during a
  * guide), with StealthChop.  Returns false on an infeasible resolution or a
@@ -235,22 +446,13 @@ static FineResult fine_correction_publish(void) {
 static bool tracking_begin(TrackingMode mode) {
     float rate = motors_get_tracking_speed(mode);
     MotorsGuideRates guides = motors_get_guide_rates();
-    float need = fmaxf(rate + guides.ra, guides.dec);
-    uint16_t m = motors_microsteps_select(need);
-    if (m == 0) {
-        ESP_LOGE(TAG, "tracking resolution infeasible for mode %d", (int) mode);
-        return false;
-    }
-    return motors_microsteps_apply(m) && motors_chop_apply(TMC_CHOP_STEALTH);
+    return motors_continuous_begin(fmaxf(rate + guides.ra, guides.dec), true);
 }
 
 /* Start the tracking velocity on RA and mark the mount as tracking. */
 static bool tracking_publish(TrackingMode mode) {
-    double h = gen_hw_tick_period();
     float rate = motors_get_tracking_speed(mode);
-    uint32_t quantum = motors_steps_per_pulse();
-    if (!gen_hw_load_velocity(AXIS_RA, motors_dps_to_steps_per_s(rate), h, quantum)
-        || !gen_hw_load_velocity(AXIS_DEC, 0.0, h, quantum)) {
+    if (motors_continuous_apply(rate, 0.0f, 0.0f, 0.0f) != MOTOR_OK) {
         return false;
     }
     portENTER_CRITICAL(&motors_state_lock);
@@ -560,23 +762,16 @@ static MotorResultCode move_axis_apply(float ra_speed, float dec_speed, bool new
         }
         /* The manual session's resolution is selected from the MoveAxis MRES-sizing
          * speed (3 deg/s, experimental), so any admissible setpoint (up to the
-         * 2 deg/s functional limit) never needs a mid-session reconfiguration. */
-        uint16_t m = motors_microsteps_select(MOTORS_MOVE_AXIS_MRES_DPS);
-        if (m == 0 || !motors_microsteps_apply(m)
-            || !motors_chop_apply(TMC_CHOP_STEALTH)) {
+         * 2 deg/s functional limit) never needs a mid-session reconfiguration.  This
+         * is a MoveAxis-initiated (non-maintained) session per D23. */
+        if (!motors_continuous_begin(MOTORS_MOVE_AXIS_MRES_DPS, false)) {
             return MOTOR_ERR_HARDWARE_ERROR;
         }
-        apply_generator_limits();
     }
 
-    double h = gen_hw_tick_period();
-    uint32_t quantum = motors_steps_per_pulse();
-    if (!gen_hw_load_velocity(AXIS_RA, motors_dps_to_steps_per_s(ra_speed), h, quantum)
-        || !gen_hw_load_velocity(AXIS_DEC, motors_dps_to_steps_per_s(dec_speed), h, quantum)) {
-        if (!motors_error_latched()) {
-            motors_enter_hardware_fault("move axis velocity load failed");
-        }
-        return MOTOR_ERR_HARDWARE_ERROR;
+    MotorResultCode rc = motors_continuous_apply(0.0f, 0.0f, ra_speed, dec_speed);
+    if (rc != MOTOR_OK) {
+        return rc;
     }
 
     portENTER_CRITICAL(&motors_state_lock);
@@ -676,6 +871,9 @@ MotorResultCode motors_motion_guide(int axis, float offset_dps, uint32_t duratio
     if (axis != AXIS_RA && axis != AXIS_DEC) {
         return MOTOR_ERR_INVALID_AXIS;
     }
+    if (!isfinite(offset_dps)) {
+        return MOTOR_ERR_OUT_OF_RANGE;
+    }
     if (!motors_control_lock()) {
         return MOTOR_ERR_HARDWARE_ERROR;
     }
@@ -687,6 +885,16 @@ MotorResultCode motors_motion_guide(int axis, float offset_dps, uint32_t duratio
     }
 
     double h = gen_hw_tick_period();
+
+    /* Quantize the candidate correction first, so the admission check below uses the
+     * exact velocity the generator will execute (no float rounding at the boundary). */
+    int64_t guide_d1;
+    double timed_dps;
+    if (!guide_quantize(offset_dps, &guide_d1, &timed_dps)) {
+        motors_control_unlock();
+        return MOTOR_ERR_OUT_OF_RANGE;
+    }
+    int64_t duration_ticks = (int64_t) llround((double) duration_ms / 1000.0 / h);
 
     /* The resolution that will carry this guide: a freshly selected one when both
      * axes are idle, otherwise the one already active (an in-flight correction on
@@ -707,23 +915,13 @@ MotorResultCode motors_motion_guide(int axis, float offset_dps, uint32_t duratio
         guide_mres = motors_microsteps_active();
     }
 
-    /* Budget check BEFORE publishing anything: the guide's composed speed must
-     * fit the resolution that will carry it.  The config path already rejects
-     * incompatible rates; this closes any remaining race and never silently
-     * limits the requested speed. */
+    /* Budget check BEFORE publishing anything: validate the four reachable
+     * combinations (B, B+M, B+P, B+M+P) with the candidate timed correction.  A rejected
+     * candidate leaves the existing correction and its remaining duration untouched. */
     {
-        MotorsStatus status;
-        TrackingMode tracking;
-        portENTER_CRITICAL(&motors_state_lock);
-        status = motors_state.status;
-        tracking = motors_state.tracking;
-        portEXIT_CRITICAL(&motors_state_lock);
-
-        float need = fabsf(offset_dps);
-        if (status == MOTORS_STATUS_TRACKING && axis == AXIS_RA) {
-            need += motors_get_tracking_speed(tracking);
-        }
-        if (guide_mres == 0 || motors_microsteps_select(need) < guide_mres) {
+        float base = (axis == AXIS_RA) ? s_base_ra_dps : s_base_dec_dps;
+        float manual = (axis == AXIS_RA) ? s_manual_ra_dps : s_manual_dec_dps;
+        if (!continuous_combinations_fit(base, manual, timed_dps, guide_mres)) {
             motors_control_unlock();
             return MOTOR_ERR_OUT_OF_RANGE;
         }
@@ -744,7 +942,7 @@ MotorResultCode motors_motion_guide(int axis, float offset_dps, uint32_t duratio
         }
     }
 
-    if (!arm_guide(axis, offset_dps, duration_ms)) {
+    if (!gen_hw_guide(axis, guide_d1, duration_ticks)) {
         motors_control_unlock();
         return MOTOR_ERR_HARDWARE_ERROR;
     }
@@ -807,6 +1005,10 @@ static void coordinator_finalize(void) {
         }
         portEXIT_CRITICAL(&motors_admission_lock);
 
+        /* The continuous session ended at the limit; tracking restore (if any)
+         * re-commits the base. */
+        motors_continuous_reset();
+
         portENTER_CRITICAL(&motors_state_lock);
         if (!motors_status_is_error(motors_state.status)) {
             motors_state.status = MOTORS_STATUS_READY;
@@ -841,10 +1043,37 @@ static void coordinator_finalize(void) {
             return;
         }
         s_fine_armed = false;
+        motors_continuous_reset();
         portENTER_CRITICAL(&motors_admission_lock);
         motors_active_op = false;
         motors_resume_tracking = TRACKING_NONE;
         portEXIT_CRITICAL(&motors_admission_lock);
+        portENTER_CRITICAL(&motors_state_lock);
+        if (!motors_status_is_error(motors_state.status)) {
+            motors_state.status = MOTORS_STATUS_READY;
+            motors_state.tracking = TRACKING_NONE;
+        }
+        portEXIT_CRITICAL(&motors_state_lock);
+        motors_control_unlock();
+        return;
+    }
+
+    /* D23: a MoveAxis-initiated (non-maintained) continuous session ends once its last
+     * correction (manual + timed) has ended, after a confirmed safe stop.  A maintained
+     * session with a temporary zero effective velocity must NOT terminate, so this branch
+     * is guarded by !s_continuous_maintained.  The session is always created with a manual
+     * correction, so this fires only once that correction was released and any surviving
+     * timed correction has expired. */
+    if (s_continuous_active && !s_continuous_maintained
+        && s_manual_ra_dps == 0.0f && s_manual_dec_dps == 0.0f
+        && !ra.guide_active && !dec.guide_active) {
+        gen_hw_stop();
+        if (!motors_wait_generator_rest()) {
+            motors_enter_hardware_fault("session end: rest timeout");
+            motors_control_unlock();
+            return;
+        }
+        motors_continuous_reset();
         portENTER_CRITICAL(&motors_state_lock);
         if (!motors_status_is_error(motors_state.status)) {
             motors_state.status = MOTORS_STATUS_READY;
