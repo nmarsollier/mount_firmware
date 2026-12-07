@@ -149,6 +149,85 @@ static double traj_peak_hz(const curve_trajectory_t *traj, uint32_t quantum) {
     return curve_q_to_double(traj->v_peak_d1) / (gen_hw_tick_period() * (double) quantum);
 }
 
+/* ── Generalized fine positioning ──────────────────────────────────────────
+ *
+ * A finite move has two phases: a primary displacement at the speed-policy
+ * resolution, then a fine correction at the finest resolution (MRES 128,
+ * quantum 2) that removes the residual between the primary's landing point and
+ * the definitive destination.  The definitive destination is fixed at admission
+ * — the closest representable position to the clamped target, on the
+ * finest-resolution grid anchored at the actual executed start — and stays
+ * invariant for the whole operation.  The correction is internal to the finite
+ * move: no separate command and no exact-position flag.  HOME (target 0,0)
+ * reaches the exact canonical origin through the same mechanism.
+ */
+typedef enum {
+    FINE_NONE,      /* the primary already reached the definitive destination */
+    FINE_PUBLISHED, /* the fine correction was published */
+    FINE_FAILED,    /* the correction could not be planned/configured/published */
+} FineResult;
+
+static int64_t s_fine_def_ra;   /* definitive destination (fixed at admission) */
+static int64_t s_fine_def_dec;
+static bool    s_fine_armed;    /* primary published; fine correction pending */
+
+/* Publish the fine correction at the finest resolution, moving the residual
+ * between the executed (primary) position and the definitive destination.  The
+ * destination is the invariant admitted at admission; it is never re-derived
+ * from the executed position here. */
+static FineResult fine_correction_publish(void) {
+    motors_refresh_position();
+    int64_t ra_res = s_fine_def_ra - motors_state.ra_steps;
+    int64_t dec_res = s_fine_def_dec - motors_state.dec_steps;
+    if (ra_res == 0 && dec_res == 0) {
+        return FINE_NONE;
+    }
+
+    const uint16_t fine_m = MOTORS_MAX_MICROSTEPS;                 /* 128 */
+    const int64_t  fine_q = (int64_t)(AXIS_CANONICAL_MICROSTEPS / fine_m);  /* 2 */
+
+    /* Size the correction velocity from the normal pulse budget with the same
+     * ~10% headroom the refined HOME used, then cap it at the profile's mechanical
+     * slew ceiling: the finest resolution has the highest pulse rate per deg/s, so
+     * the correction never runs at the absolute budget nor above max_slew_dps. */
+    float fine_v = (float)(0.9 * (double) GEN_NORMAL_PULSE_HZ
+                           * (double) mount_profile.full_step_deg
+                           / ((double) mount_profile.gear_ratio * (double) fine_m));
+    if (fine_v > mount_profile.max_slew_dps) {
+        fine_v = mount_profile.max_slew_dps;
+    }
+
+    curve_trajectory_t ra_traj, dec_traj;
+    bool planned = false;
+    int attempts = 0;
+    while (attempts++ < 4) {
+        if (!plan_finite_axis(ra_res, fine_v, &ra_traj)
+            || !plan_finite_axis(dec_res, fine_v, &dec_traj)) {
+            return FINE_FAILED;
+        }
+        if (traj_peak_hz(&ra_traj, (uint32_t) fine_q)
+                <= 0.9 * (double) GEN_NORMAL_PULSE_HZ
+            && traj_peak_hz(&dec_traj, (uint32_t) fine_q)
+                <= 0.9 * (double) GEN_NORMAL_PULSE_HZ) {
+            planned = true;
+            break;
+        }
+        fine_v *= 0.98f;   /* absorb planner tick quantization only */
+    }
+    if (!planned) {
+        return FINE_FAILED;
+    }
+    if (!motors_microsteps_apply(fine_m)) {
+        return FINE_FAILED;
+    }
+    if ((ra_res != 0 && !gen_hw_load_trajectory(AXIS_RA, &ra_traj, (uint32_t) fine_q))
+        || (dec_res != 0 && !gen_hw_load_trajectory(AXIS_DEC, &dec_traj, (uint32_t) fine_q))) {
+        motors_enter_hardware_fault("fine correction trajectory load failed");
+        return FINE_FAILED;
+    }
+    return FINE_PUBLISHED;
+}
+
 /* Select and apply the tracking resolution from the tracking rate plus the
  * configured per-axis guide rates (the worst speed each axis reaches during a
  * guide), with StealthChop.  Returns false on an infeasible resolution or a
@@ -222,8 +301,7 @@ static void slew_reject_restore(TrackingMode resume) {
  * home path.  Tracking is paused for the move and restored afterwards. */
 MotorResultCode motors_motion_slew(float ra_target_deg, float dec_target_deg,
                                    float ra_speed, float dec_speed,
-                                   bool relative, float ra_delta, float dec_delta,
-                                   bool home) {
+                                   bool relative, float ra_delta, float dec_delta) {
     if (motors_status_is_error(motors_state.status)) {
         return MOTOR_ERR_HARDWARE_ERROR;
     }
@@ -287,6 +365,19 @@ MotorResultCode motors_motion_slew(float ra_target_deg, float dec_target_deg,
     int64_t dec_start = motors_state.dec_steps;
     int64_t ra_dist_raw = ra_target - ra_start;
     int64_t dec_dist_raw = dec_target - dec_start;
+
+    /* Exact HOME: the canonical origin (0,0) must be reachable exactly.  An odd
+     * displacement (an odd starting position) cannot reach zero with the
+     * supported pulse quanta (finest quantum 2), so it is rejected rather than
+     * approximated. */
+    if (ra_target == 0 && dec_target == 0
+        && ((ra_dist_raw & 1) != 0 || (dec_dist_raw & 1) != 0)) {
+        ESP_LOGE(TAG, "HOME origin not representable at the finest resolution");
+        slew_reject_restore(resume);
+        motors_control_unlock();
+        return MOTOR_ERR_OUT_OF_RANGE;
+    }
+
     int64_t ra_abs = (ra_dist_raw < 0) ? -ra_dist_raw : ra_dist_raw;
     int64_t dec_abs = (dec_dist_raw < 0) ? -dec_dist_raw : dec_dist_raw;
 
@@ -299,77 +390,35 @@ MotorResultCode motors_motion_slew(float ra_target_deg, float dec_target_deg,
 
     /* The resolution is selected from the peak velocity each axis actually
      * reaches, common to both axes: a short triangular move peaks below the
-     * cruise ceiling, so it can use a finer resolution.  HOME must reach (0,0)
-     * exactly, so it refines the resolution until the quantum divides both
-     * displacements, capping its speed when a finer resolution is needed. */
+     * cruise ceiling, so it can use a finer resolution.  Exact positioning is
+     * completed afterwards by the internal fine correction, not by refining the
+     * primary move's resolution. */
     float speed_cap = mount_profile.max_slew_dps;
     float ra_v = fminf(ra_speed, speed_cap);
     float dec_v = fminf(dec_speed, speed_cap);
 
-    uint16_t m;
-    if (home) {
-        m = motors_microsteps_select((float) fmaxf(ra_v, dec_v));
-        if (m == 0) {
-            ESP_LOGE(TAG, "HOME resolution infeasible at minimum microsteps");
-            slew_reject_restore(resume);
-            motors_control_unlock();
-            return MOTOR_ERR_OUT_OF_RANGE;
-        }
-        uint32_t q = (uint32_t) AXIS_CANONICAL_MICROSTEPS / (uint32_t) m;
-        while (m < MOTORS_MAX_MICROSTEPS
-               && ((ra_dist_raw % (int64_t) q != 0)
-                   || (dec_dist_raw % (int64_t) q != 0))) {
-            m *= 2;
-            q /= 2;
-        }
-        /* Verify the definitive quantum divides both displacements.  Reaching the
-         * finest resolution does not by itself guarantee representability (odd
-         * positions would need MRES 256, which is out of scope): reject rather
-         * than silently landing off the origin. */
-        if ((ra_dist_raw % (int64_t) q != 0) || (dec_dist_raw % (int64_t) q != 0)) {
-            ESP_LOGE(TAG, "HOME origin not representable at the finest resolution");
-            slew_reject_restore(resume);
-            motors_control_unlock();
-            return MOTOR_ERR_OUT_OF_RANGE;
-        }
-    } else {
-        const double steps_per_deg = (double) AXIS_CANONICAL_MICROSTEPS
-                                     * (double) mount_profile.gear_ratio
-                                     / (double) mount_profile.full_step_deg;
-        const double accel = motors_dps_to_steps_per_s(mount_profile.slew.accel_dps2);
-        const double decel = motors_dps_to_steps_per_s(mount_profile.slew.decel_dps2);
-        const double ra_peak = curve_peak_velocity(ra_dist_raw,
-                                                   motors_dps_to_steps_per_s(ra_v),
-                                                   accel, decel);
-        const double dec_peak = curve_peak_velocity(dec_dist_raw,
-                                                    motors_dps_to_steps_per_s(dec_v),
-                                                    accel, decel);
-        m = motors_microsteps_select((float) (fmax(ra_peak, dec_peak) / steps_per_deg));
-        if (m == 0) {
-            ESP_LOGE(TAG, "slew resolution infeasible at minimum microsteps");
-            slew_reject_restore(resume);
-            motors_control_unlock();
-            return MOTOR_ERR_OUT_OF_RANGE;
-        }
-    }
-
-    /* If HOME refined past the speed-based resolution, cap the speed to a fraction
-     * of the finer resolution's pulse budget.  The 0.9 factor leaves a real-headroom
-     * margin (≈10 %) so the refined HOME does not run the generator at exactly the
-     * budget, which faults on real hardware. */
-    if (home && m != motors_microsteps_select((float) fmaxf(ra_v, dec_v))) {
-        const float cap_dps = (float)(0.9 * (double) GEN_NORMAL_PULSE_HZ
-                                      * (double) mount_profile.full_step_deg
-                                      / ((double) mount_profile.gear_ratio * (double) m));
-        ra_v = fminf(ra_v, cap_dps);
-        dec_v = fminf(dec_v, cap_dps);
+    const double steps_per_deg = (double) AXIS_CANONICAL_MICROSTEPS
+                                 * (double) mount_profile.gear_ratio
+                                 / (double) mount_profile.full_step_deg;
+    const double accel = motors_dps_to_steps_per_s(mount_profile.slew.accel_dps2);
+    const double decel = motors_dps_to_steps_per_s(mount_profile.slew.decel_dps2);
+    const double ra_peak = curve_peak_velocity(ra_dist_raw,
+                                               motors_dps_to_steps_per_s(ra_v),
+                                               accel, decel);
+    const double dec_peak = curve_peak_velocity(dec_dist_raw,
+                                                motors_dps_to_steps_per_s(dec_v),
+                                                accel, decel);
+    uint16_t m = motors_microsteps_select((float) (fmax(ra_peak, dec_peak) / steps_per_deg));
+    if (m == 0) {
+        ESP_LOGE(TAG, "slew resolution infeasible at minimum microsteps");
+        slew_reject_restore(resume);
+        motors_control_unlock();
+        return MOTOR_ERR_OUT_OF_RANGE;
     }
 
     /* Plan both definitive trajectories (after destination quantization) and
      * verify the peak pulse rate fits the budget before publishing either.  A
-     * coarser resolution is retried for a normal slew; HOME keeps its resolution
-     * (exactness) and instead reduces its speed slightly to absorb a marginal
-     * exceedance from the planner's tick quantization. */
+     * coarser resolution is retried when the definitive peak exceeds the budget. */
     curve_trajectory_t ra_traj, dec_traj;
     uint32_t quantum = 0;
     int64_t ra_dist = 0, dec_dist = 0;
@@ -390,10 +439,7 @@ MotorResultCode motors_motion_slew(float ra_target_deg, float dec_target_deg,
             planned = true;
             break;
         }
-        if (home) {
-            ra_v *= 0.98f;   /* reduce speed rather than reject a viable HOME */
-            dec_v *= 0.98f;
-        } else if (m > MOTORS_MIN_MICROSTEPS) {
+        if (m > MOTORS_MIN_MICROSTEPS) {
             m /= 2;          /* coarser resolution to fit the definitive peak */
         } else {
             break;
@@ -414,6 +460,18 @@ MotorResultCode motors_motion_slew(float ra_target_deg, float dec_target_deg,
         return MOTOR_ERR_HARDWARE_ERROR;
     }
     apply_generator_limits();
+
+    /* Definitive destination (fixed at admission): the closest representable
+     * position to the clamped target on the finest-resolution grid anchored at the
+     * actual executed start, clamped to the operational limits.  It stays
+     * invariant for the whole operation: the fine correction targets it and the
+     * final verification compares the executed position against it. */
+    const int64_t fine_q = (int64_t)(AXIS_CANONICAL_MICROSTEPS / MOTORS_MAX_MICROSTEPS);
+    s_fine_def_ra = ra_start + reachable_distance(ra_dist_raw, fine_q,
+                                                  ra_lo, ra_hi, ra_start);
+    s_fine_def_dec = dec_start + reachable_distance(dec_dist_raw, fine_q,
+                                                    dec_lo, dec_hi, dec_start);
+    s_fine_armed = true;
 
     if ((ra_dist != 0 && !gen_hw_load_trajectory(AXIS_RA, &ra_traj, quantum))
         || (dec_dist != 0 && !gen_hw_load_trajectory(AXIS_DEC, &dec_traj, quantum))) {
@@ -768,6 +826,35 @@ static void coordinator_finalize(void) {
         return;
     }
 
+    /* An unexpected limit termination during a finite move cancels the whole
+     * operation immediately (D18): stop the other axis too rather than waiting for
+     * it to finish independently, drop the pending fine correction, and return to
+     * READY with no tracking restore.  A normal completion at an admitted
+     * representable boundary destination finishes with GEN_FINISH_DESTINATION and
+     * is unaffected. */
+    if ((ra.finite && ra.finish == GEN_FINISH_LIMIT)
+        || (dec.finite && dec.finish == GEN_FINISH_LIMIT)) {
+        gen_hw_stop();
+        if (!motors_wait_generator_rest()) {
+            motors_enter_hardware_fault("limit termination: rest timeout");
+            motors_control_unlock();
+            return;
+        }
+        s_fine_armed = false;
+        portENTER_CRITICAL(&motors_admission_lock);
+        motors_active_op = false;
+        motors_resume_tracking = TRACKING_NONE;
+        portEXIT_CRITICAL(&motors_admission_lock);
+        portENTER_CRITICAL(&motors_state_lock);
+        if (!motors_status_is_error(motors_state.status)) {
+            motors_state.status = MOTORS_STATUS_READY;
+            motors_state.tracking = TRACKING_NONE;
+        }
+        portEXIT_CRITICAL(&motors_state_lock);
+        motors_control_unlock();
+        return;
+    }
+
     if (ra.running || dec.running) {
         /* TEMPORARY stuck detection: a finite trajectory should never stay running
          * this long.  Log the generator state once per minute of continuous
@@ -812,19 +899,64 @@ static void coordinator_finalize(void) {
     portENTER_CRITICAL(&motors_admission_lock);
     active = motors_active_op;
     resume = motors_resume_tracking;
+    portEXIT_CRITICAL(&motors_admission_lock);
+
+    /* Finite-operation completion only: publish the fine correction and verify the
+     * executed position against the definitive destination.  A STOP, fault or limit
+     * termination already cleared `active` (the executed position may legitimately
+     * differ from the destination), and a MoveAxis session completion never sets it,
+     * so neither runs a fine correction nor a position verification. */
+    if (active) {
+        if (s_fine_armed) {
+            s_fine_armed = false;
+            FineResult fr = fine_correction_publish();
+            if (fr == FINE_PUBLISHED) {
+                motors_control_unlock();
+                return;   /* fine correction now running; the coordinator is re-notified */
+            }
+            if (fr == FINE_FAILED) {
+                /* Failed fine correction is failed positioning, never success.  A
+                 * hardware step that failed has already latched the fault; a planning
+                 * or configuration failure latches it here.  No tracking restore. */
+                if (!motors_error_latched()) {
+                    motors_enter_hardware_fault("fine correction failed");
+                }
+                motors_control_unlock();
+                return;
+            }
+            /* FINE_NONE: the primary already reached the definitive destination. */
+        }
+
+        /* Final verification against the definitive destination, only after a normal
+         * completion.  A mismatch is a fault, never a silent success. */
+        motors_refresh_position();
+        if (motors_state.ra_steps != s_fine_def_ra
+            || motors_state.dec_steps != s_fine_def_dec) {
+            motors_enter_hardware_fault("final position verification failed");
+            motors_control_unlock();
+            return;
+        }
+    } else {
+        /* A cancelled finite move or a MoveAxis session: drop any stale
+         * fine-correction state; the tracking restore below still runs. */
+        s_fine_armed = false;
+    }
+
+    portENTER_CRITICAL(&motors_admission_lock);
     motors_active_op = false;
     motors_resume_tracking = TRACKING_NONE;
     portEXIT_CRITICAL(&motors_admission_lock);
 
     if (resume != TRACKING_NONE) {
-        /* Restore tracking after the operation.  A failure here is a fault,
-         * never a silent success. */
+        /* Restore tracking after the operation (finite or MoveAxis).  A failure here
+         * is a fault, never a silent success. */
         if (!tracking_begin(resume) || !tracking_publish(resume)) {
             if (!motors_error_latched()) {
                 motors_enter_hardware_fault("tracking restore failed");
             }
         }
     } else if (active) {
+        /* Finite operation with no tracking to restore → READY. */
         portENTER_CRITICAL(&motors_state_lock);
         if (!motors_status_is_error(motors_state.status)) {
             motors_state.status = MOTORS_STATUS_READY;

@@ -20,7 +20,7 @@ EXPECTED = {
             "max_slew": 4.0,
             "ra_hard": (-100.0, 100.0), "dec_hard": (-135.0, 50.0)},
     "monturita": {"gear": 4.0, "full_step_deg": 1.8,
-                  "dir_positive": (1, 0),
+                  "dir_positive": (0, 1),
                   "max_slew": 10.0,
                   "ra_hard": (-180.0, 180.0), "dec_hard": (-180.0, 180.0)},
 }
@@ -47,8 +47,11 @@ class ProfileContractTests(unittest.TestCase):
 
     def test_dir_polarity_matches_declared(self):
         for axis in (0, 1):
-            self.assertEqual(self.h.lib.host_dir_positive_level(axis),
-                             self.exp["dir_positive"][axis])
+            actual = self.h.lib.host_dir_positive_level(axis)
+            expected = self.exp["dir_positive"][axis]
+            self.assertEqual(actual, expected,
+                             f"profile={PROFILE} axis={axis} DIR polarity mismatch: "
+                             f"expected {expected}, actual {actual}")
 
     def test_max_speeds_match_declared(self):
         self.assertAlmostEqual(self.h.lib.host_max_slew_dps(),

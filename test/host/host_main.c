@@ -14,6 +14,7 @@
 #include "motors_internal.h"
 #include "motion/slew_ramp.h"
 #include "host_internal.h"
+#include "esp_timer.h"
 
 /* ── Module globals normally defined by motors_init.c / mount_init.c ── */
 
@@ -190,6 +191,13 @@ float host_deg_per_step(void) {
     return motors_get_deg_per_microstep();
 }
 
+/* Non-mutating degrees -> canonical-steps conversion (the exact firmware
+ * conversion, without touching the executed position), for tests that compute
+ * expected destinations without disturbing the mount under test. */
+int64_t host_deg_to_steps(float deg) {
+    return motors_deg_to_steps(deg);
+}
+
 /* Mount geometry (0 = German equatorial, 1 = fork), from the compiled profile. */
 int host_geometry(void) {
     return (int) mount_profile.geometry;
@@ -320,6 +328,16 @@ int host_guide_truncated(void) { return motors_current_state().guide_truncated ?
 int host_position_uncertain(void) { return motors_current_state().position_uncertain ? 1 : 0; }
 int host_has_hardware_fault(void) { return motors_has_hardware_fault() ? 1 : 0; }
 int host_fault_reason(void) { return (int) gen_hw_fault_reason(); }
+/* Active generator fault latch (s_fault), distinct from the captured reason: the
+ * reason survives gen_hw_clear_fault(), the active latch does not.  A test can thus
+ * tell whether fault_reason is current (gen_fault == 1) or historical (gen_fault == 0). */
+int host_gen_fault(void) { return gen_hw_fault() ? 1 : 0; }
+
+/* Test-only: fast-forward the simulated clock by `us` microseconds, injecting a
+ * deterministic emission delay into the production gen_timer_isr path (E448). */
+void host_advance_us(int64_t us) {
+    host_time_advance_us((uint64_t) us);
+}
 float host_ra_speed(void) { return motors_current_state().ra_speed; }
 float host_dec_speed(void) { return motors_current_state().dec_speed; }
 
@@ -344,14 +362,14 @@ int host_saved_tracking(void) {
  * tracking pause/resume, admission), so a test can drive a coarse/fine slew. */
 int host_enqueue_slew(float ra_target_deg, float dec_target_deg, float speed_dps) {
     return motors_motion_slew(ra_target_deg, dec_target_deg, speed_dps, speed_dps,
-                              false, 0.0f, 0.0f, false) == MOTOR_OK ? 1 : 0;
+                              false, 0.0f, 0.0f) == MOTOR_OK ? 1 : 0;
 }
 
 /* Admit an absolute SLEW with independent per-axis speeds. */
 int host_enqueue_slew_rates(float ra_target_deg, float dec_target_deg,
                             float ra_speed, float dec_speed) {
     return motors_motion_slew(ra_target_deg, dec_target_deg, ra_speed, dec_speed,
-                              false, 0.0f, 0.0f, false) == MOTOR_OK ? 1 : 0;
+                              false, 0.0f, 0.0f) == MOTOR_OK ? 1 : 0;
 }
 
 /* Real slew producer — drives the production admission path. */
@@ -418,4 +436,14 @@ void host_set_ra_max_limit(float deg) {
     portENTER_CRITICAL(&motors_state_lock);
     motors_state.limits.ra_max = deg;
     portEXIT_CRITICAL(&motors_state_lock);
+}
+
+/* Test-only: change the generator's RA max limit directly (without touching
+ * motors_state.limits), so a test can inject an unexpected limit termination into a
+ * running finite move.  The production setter stops the mount and re-applies both
+ * axes together, so it cannot produce this mid-flight condition. */
+void host_gen_set_ra_max_limit(float deg) {
+    gen_hw_set_limits(AXIS_RA,
+                      motors_deg_to_steps(motors_state.limits.ra_min),
+                      motors_deg_to_steps(deg));
 }

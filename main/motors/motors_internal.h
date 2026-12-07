@@ -68,12 +68,12 @@ bool motors_guide_admit(void);
 /* ── Direct motion functions (called by the producers) ───────────────────── */
 
 /* Start a discrete operation (GoTo / relative / HOME): pause tracking, select
- * the resolution, plan and publish the finite trajectories.  Exclusive, and
- * refused while admission is closed. */
+ * the resolution, plan and publish the primary finite trajectories.  Exact
+ * positioning is completed afterwards by an internal fine correction at the
+ * finest resolution.  Exclusive, and refused while admission is closed. */
 MotorResultCode motors_motion_slew(float ra_target_deg, float dec_target_deg,
                                    float ra_speed, float dec_speed,
-                                   bool relative, float ra_delta, float dec_delta,
-                                   bool home);
+                                   bool relative, float ra_delta, float dec_delta);
 
 /* Start or stop continuous tracking.  Refused while admission is closed or a
  * discrete operation is active. */

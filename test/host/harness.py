@@ -73,6 +73,8 @@ class Harness:
         self._bind("host_position_uncertain", C.c_int, [])
         self._bind("host_has_hardware_fault", C.c_int, [])
         self._bind("host_fault_reason", C.c_int, [])
+        self._bind("host_gen_fault", C.c_int, [])
+        self._bind("host_advance_us", None, [C.c_int64])
         self._bind("host_ra_speed", C.c_float, [])
         self._bind("host_dec_speed", C.c_float, [])
         self._bind("host_manual_move", C.c_int, [])
@@ -95,6 +97,7 @@ class Harness:
         self._bind("host_set_dec_steps", None, [C.c_int64])
         self._bind("host_home", C.c_int, [])
         self._bind("host_set_ra_max_limit", None, [C.c_float])
+        self._bind("host_gen_set_ra_max_limit", None, [C.c_float])
         self._bind("host_step_count", C.c_int, [])
         self._bind("host_step_get", None, [C.c_int, C.POINTER(HostStep)])
         self._bind("host_dir_positive_level", C.c_int, [C.c_int])
@@ -103,6 +106,7 @@ class Harness:
         self._bind("host_slew_accel_dps2", C.c_float, [])
         self._bind("host_slew_decel_dps2", C.c_float, [])
         self._bind("host_deg_per_step", C.c_float, [])
+        self._bind("host_deg_to_steps", C.c_int64, [C.c_float])
         self._bind("host_geometry", C.c_int, [])
         self._bind("host_canonical_microsteps", C.c_int, [])
         self._bind("host_microsteps_select", C.c_int, [C.c_float])
@@ -179,9 +183,29 @@ class Harness:
             time.sleep(0.01)
         raise AssertionError(f"timeout waiting for {desc} (last={last!r})")
 
+    def state_summary(self):
+        """One-line snapshot of the observed execution state, for timeout diagnostics.
+
+        `fault` is the motors-layer fault latch; `gen_fault` is the active generator
+        fault latch; `fault_reason` is the captured generator reason (current only when
+        `gen_fault` is 1 — the capture survives gen_hw_clear_fault(), the latch does not).
+        """
+        return (f"status={self.lib.host_status()} "
+                f"ra_steps={self.lib.host_ra_steps()} "
+                f"dec_steps={self.lib.host_dec_steps()} "
+                f"mres={self.lib.host_microsteps_active()} "
+                f"fault={self.lib.host_has_hardware_fault()} "
+                f"gen_fault={self.lib.host_gen_fault()} "
+                f"fault_reason={self.lib.host_fault_reason()} "
+                f"uncertain={self.lib.host_position_uncertain()} "
+                f"tracking={self.lib.host_tracking()}")
+
     def wait_status(self, status, timeout=5.0):
-        return self.wait_until(lambda: self.lib.host_status() == status,
-                               timeout, f"status={status}")
+        try:
+            return self.wait_until(lambda: self.lib.host_status() == status,
+                                   timeout, f"status={status}")
+        except AssertionError as e:
+            raise AssertionError(f"{e}; observed {self.state_summary()}") from None
 
     def wait_idle_status(self, timeout=5.0):
         """Wait until status is READY or TRACKING (motion loop quiescent)."""

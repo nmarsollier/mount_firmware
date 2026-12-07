@@ -6,8 +6,8 @@ profile:
 
 - **NRM-HA** — German equatorial (meridian flip, pier side east/west).
 - **BFT** — equatorial fork (no flip, pier side unknown).
-- **Monturita** — German equatorial (same design and wiring as NRM-HA, coarse
-  reduction for development on the bench).
+- **Monturita** — German equatorial (same board design as NRM-HA, opposite DIR
+  polarity from a motor replacement; coarse reduction for development on the bench).
 
 Which tests run is decided by the capabilities the connected mount declares via
 `CAPABILITIES` — a test states its requirements with `@pytest.mark.requires(...)`

@@ -16,7 +16,7 @@ static MotorResultCode motors_slew_axis_impl(float ra_delta_deg, float dec_delta
         return MOTOR_ERR_PARKED;
     }
     return motors_motion_slew(0.0f, 0.0f, ra_speed, dec_speed, true,
-                              ra_delta_deg, dec_delta_deg, false);
+                              ra_delta_deg, dec_delta_deg);
 }
 
 /* Relative RA slew, rejected when the destination is outside the axis limits. */

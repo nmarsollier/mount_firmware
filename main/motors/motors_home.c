@@ -17,5 +17,5 @@ MotorResultCode motors_home(void) {
     }
 
     float speed = motors_get_slewing_speed(0);
-    return motors_motion_slew(0.0f, 0.0f, speed, speed, false, 0.0f, 0.0f, true);
+    return motors_motion_slew(0.0f, 0.0f, speed, speed, false, 0.0f, 0.0f);
 }

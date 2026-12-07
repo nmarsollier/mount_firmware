@@ -1,9 +1,9 @@
 """Host tests — HOME lands exactly on the origin from any reachable position.
 
-HOME requests the slew ceiling and then refines the resolution until the quantum
-divides both axis displacements.  A position that is a multiple of 2 but not of
-the nominal HOME quantum (e.g. 2, 6, 10) forces a refinement; an odd position is
-not representable even at MRES 128 and must be rejected, not silently quantized.
+HOME requests the slew ceiling; the primary displacement is followed by an internal
+fine correction at the finest resolution (MRES 128) that removes the residual, so the
+origin is reached exactly.  An odd position is not representable even at MRES 128 and
+must be rejected, not silently quantized.
 """
 import unittest
 

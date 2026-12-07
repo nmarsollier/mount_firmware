@@ -25,5 +25,5 @@ MotorResultCode motors_slew_to_angle(float ra_deg, float dec_deg, int speed_rate
     }
 
     float speed = motors_get_slewing_speed(speed_rate);
-    return motors_motion_slew(ra_deg, dec_deg, speed, speed, false, 0.0f, 0.0f, false);
+    return motors_motion_slew(ra_deg, dec_deg, speed, speed, false, 0.0f, 0.0f);
 }
