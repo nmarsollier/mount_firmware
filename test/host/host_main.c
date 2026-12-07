@@ -240,6 +240,7 @@ int host_canonical_microsteps(void) {
 /* Speed ceilings — read from the compiled profile so the contract test can
  * check the per-mount max speeds against the declared values. */
 float host_max_slew_dps(void) { return mount_profile.max_slew_dps; }
+float host_max_continuous_dps(void) { return mount_profile.max_continuous_dps; }
 
 /* Mechanical scale floats — for tests that must reproduce the selector's STEP
  * rate exactly (float precision matters at the pulse-budget boundary). */
@@ -280,6 +281,7 @@ typedef struct {
     float full_step_deg;
     float gear_ratio;
     float max_slew_dps;
+    float max_continuous_dps;
     float slew_accel_dps2;
     float slew_decel_dps2;
     float slew_gentle_distance_deg;
@@ -303,6 +305,7 @@ const ProfileSnapshot *host_profile_snapshot(void) {
     s.full_step_deg = p->full_step_deg;
     s.gear_ratio = p->gear_ratio;
     s.max_slew_dps = p->max_slew_dps;
+    s.max_continuous_dps = p->max_continuous_dps;
     s.slew_accel_dps2 = p->slew.accel_dps2;
     s.slew_decel_dps2 = p->slew.decel_dps2;
     s.slew_gentle_distance_deg = p->slew.gentle_distance_deg;

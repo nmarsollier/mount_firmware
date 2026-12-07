@@ -566,15 +566,15 @@ when permitted; firmware safe if gateway never reconnects; D02/D03 autonomy pres
 `{2,4,8,16,32,64,128}`. Finest MRES 128 (quantum 2); coarsest 2 (quantum 128). Pulse
 angle = `full_step_deg·3600 / (gear_ratio·MRES)` arcsec.
 
-| MRES | quantum | NRM-HA (0.9°,300:1) | BFT (1.8°,500:1) | Monturita (1.8°,4:1) |
+| MRES | quantum | NRM-HA (0.9°,300:1) | BFT (0.9°,500:1) | Monturita (1.8°,4:1) |
 |---|---|---|---|---|
-| 2 | 128 | 5.4″ | 6.48″ | 810″ |
-| 4 | 64 | 2.7″ | 3.24″ | 405″ |
-| 8 | 32 | 1.35″ | 1.62″ | 202.5″ |
-| 16 | 16 | 0.675″ | 0.81″ | 101.25″ |
-| 32 | 8 | 0.34″ | 0.405″ | 50.6″ |
-| 64 | 4 | 0.17″ | 0.20″ | 25.3″ |
-| 128 | 2 | 0.084″ | 0.10″ | 12.7″ |
+| 2 | 128 | 5.4″ | 3.24″ | 810″ |
+| 4 | 64 | 2.7″ | 1.62″ | 405″ |
+| 8 | 32 | 1.35″ | 0.81″ | 202.5″ |
+| 16 | 16 | 0.675″ | 0.405″ | 101.25″ |
+| 32 | 8 | 0.34″ | 0.202″ | 50.6″ |
+| 64 | 4 | 0.17″ | 0.101″ | 25.3″ |
+| 128 | 2 | 0.084″ | 0.0506″ | 12.7″ |
 
 Arbitrary destination may not be exactly representable; firmware selects the closest
 reachable position inside the allowed domain (fine correction), relative to the actual
@@ -2112,6 +2112,110 @@ open.
 **Closure recommendation:** proceed to ASTRO01.7.5. The approved development sequence
 ASTRO01 → AST01 → AST02 → AST04 → AST05 is preserved; AST03 is excluded; MA08 remains a
 dependency of AST05.
+
+### K.3.17 ASTRO01.7.5.1 — MOUNT v3 migration analysis [analysis complete; no implementation]
+
+The coordinated MOUNT v2 → MOUNT v3 migration is analyzed in
+`docs/ASTRO01_7_5_MOUNT_V3_MIGRATION_ANALYSIS.md`. Key findings:
+
+- **Shared PROTO01 infra is reused unchanged** (CSV grammar, framing, line assembly,
+  session identity + idempotency); the change is confined to the mount command catalog and
+  the per-command handlers.
+- **Both firmware and gateway already share the CSV transport** for all four devices
+  (discriminated by `device_type`/`device_id`); the accessories are untouched (D37).
+- **Full v2→v3 command mapping** and **v3 command → production `motors_*` entry point**
+  established. Five incomplete internal contracts identified: an explicit-value
+  `CONFIG_LIMITS` setter, an explicit `TRACKING_STOP`, `operation_id` threading into
+  `SLEW_TO`, the STATE component accessors (`tracking_maintained`, per-axis
+  `move_axis_*_active` / `pulse_guide_*_active`, exact `at_home`), and the `max_continuous_dps`
+  capability value.
+- **Result-code mapping** (`MotorResultCode` → v3 0/1/2/3/4/10/11/12/13) established,
+  including the F10 `INTERNAL` resolution.
+- **Blocker:** `max_continuous_dps` has no authoritative definition (§18.1 of the analysis);
+  owner decision required (new per-profile field with a conservative 2.0 dps initial value
+  vs. a non-conservative derived pulse-budget ceiling). Cutover staging (§18.8) is a
+  scheduling decision. No production implementation begins before owner approval.
+
+**E482–E487 registered (§18 of the analysis):**
+
+- **E482 (confirmed defect, pending implementation):** the proposed two-call
+  `motors_continuous_start` + `motors_continuous_set_base` is not atomic; a rejected base
+  velocity would leave a session established. Requires a single `motors_tracking_start`
+  entry; `TRACKING_UPDATE` needs a TRACKING-state guard (the §9/E472 D28 gap).
+- **E483 (proposed decision):** a single `motors_state_snapshot()` accessor for the 18 STATE
+  fields, with a coherent reference-velocity source (E370/E376 effective B+M+P).
+- **E484 (analysis correction, applied):** `MOVE_AXIS_RENEW` is one wire request; no second
+  scheduler; latency limitations and safe expiry documented.
+- **E485 (analysis correction, applied):** astronomical rates stay in Go; only duplicated
+  mechanical fallbacks are removed.
+- **E486 (analysis correction, applied):** the no-double-renewal guarantee is the idempotency
+  replay, not the absolute deadline; the cacheable set is all 14 write commands.
+- **E487 (proposed decision):** the invalidation hook co-locates with the DTR-deassert
+  `proto_session_reset()` (`proto_init.c:17`), not a new HANDSHAKE or a watchdog.
+
+### K.3.18 ASTRO01.7.5.2 — BFT motor correction and experimental continuous limit [owner-confirmed; implemented]
+
+**BFT motor step (owner-confirmed physical hardware correction):** the BFT mount physically
+uses 0.9-degree stepper motors on both axes; the prior 1.8-degree configuration is obsolete.
+`main/profiles/profile_bft.c` `full_step_deg` corrected `1.8f` → `0.9f`; reduction (500:1),
+geometry, `max_slew_dps`, accel/decel, limits, GPIO/DIR and IRUN/IHOLD are unchanged. The
+resulting BFT mechanical scale is 400 full steps/rev, 200 000 full steps/mount-rev,
+~555.555556 full steps/deg and ~142 222.222 canonical units/deg (256 canonical units per
+full step). No production code branches on the step angle — every conversion
+(`axis_deg_per_step`, `motors_microsteps_fits`, the finite planner's `steps_per_deg`, the
+fine-correction velocity) derives from `mount_profile.full_step_deg`/`gear_ratio`, so the
+dynamic MRES selector re-dimensions automatically (BFT `select(3.0 deg/s)` = MRES8 ≈
+13 333 STEP/s against the 20 000 Hz budget).
+
+**Persistent-reference assessment:** no migration is required — persisted NVS values are in
+degrees (operational limits via `motors_limits_save`, bit-cast floats) or are unitless
+(`config_rev`); the canonical position counters are RAM-only and re-referenced via
+SET_HOME. The scale change does not reinterpret any persisted canonical position.
+
+**Experimental `max_continuous_dps` (owner-confirmed):** a per-profile
+`MountProfile.max_continuous_dps` field (2.5 deg/s for NRM-HA, BFT and Monturita), profile-owned
+and independently configurable — no shared global constant, no runtime config command, no
+persistence. It is an experimental ceiling, **not** a physically validated maximum safe
+velocity; MoveAxis functional limit (2.0), StealthChop, fixed per-session MRES/chopper and
+D22 combinations are unchanged.
+
+**E488 — continuous-velocity semantics (comment corrected):** `max_continuous_dps` is the
+maximum **admitted** continuous velocity — it bounds the absolute value of each approved D22
+combination (`B`, `B+M`, `B+P`, `B+M+P`) independently on both axes. It is **not** a bound on
+the dimensioning input `max_expected_dps`, which may exceed it (3.0 deg/s MoveAxis sizing vs
+2.5 deg/s ceiling) to reserve pulse-generation capacity margin. The `mount_profile.h` comment
+is corrected; the 3.0 deg/s dimensioning parameter is not rejected, and this distinction is
+preserved during MOUNT v3 continuous-admission implementation.
+
+**E489 — host profile snapshot layout (ctypes struct corrected):** the added
+`float max_continuous_dps` in the C `ProfileSnapshot` (`test/host/host_main.c`) misaligned the
+mirroring Python `ctypes.Structure` in `test/host/test_profile_validate.py`, which lacked the
+field. `("max_continuous_dps", C.c_float)` is inserted in the exact field order; no snapshot
+mechanism is duplicated.
+
+**Physical-evidence clarification:** the owner previously bench-tested several stepper motors
+in StealthChop; some were unstable at or below ~3 deg/s, others exceeded it. The 2.5 deg/s
+experimental value is based on that favorable prior experience, but the current StepperOnline
+0.9° motors have **not** yet undergone those bench tests. The 2.5 deg/s per-profile
+configuration is preserved; no runtime configuration, automatic chopper switching, StallGuard
+monitoring or additional acceleration mechanism is introduced. The ceiling is **not**
+described as production-enforced or CAPS-exposed until the corresponding MOUNT v3
+implementation exists.
+
+**Files modified:** `main/profiles/mount_profile.h` + `profile_{nrm_ha,bft,monturita}.c`;
+`test/proto/profiles.py` (BFT `full_step_deg` 0.9), `test/host/test_profile_contract.py`
+(BFT 0.9 + `max_continuous_dps` oracle), `test/host/host_main.c` (profile snapshot +
+`host_max_continuous_dps`), `test/host/harness.py` (binding); docs (this file,
+`PRODUCT_AND_ARCHITECTURE.md`, `Plan_Global_Mount_Firmware.md`, the migration analysis).
+
+**Deferred physical bench validation (pending):** StealthChop resonance bands, direct-start
+velocity limits, progressive velocity changes, direction reversals, loss of synchronism,
+stalls and vibration (notably motors vibrating without rotating while STEP pulses continue),
+position repeatability, and operation under representative load — both axes, all three
+profiles. Successful pulse generation is **not** evidence of physical movement. No
+StallGuard, automatic chopper switching, new acceleration mechanisms or other speculative
+safety features are introduced here; the final per-profile continuous limits come from bench
+evidence.
 
 ### K.4 Test impact and additions [Pending owner validation]
 

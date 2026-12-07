@@ -11,9 +11,10 @@ const MountProfile mount_profile = {
     .geometry = GEOMETRY_FORK,
     .ra_reference_offset_deg = 0.0f,
 
-    .full_step_deg = 1.8f,
+    .full_step_deg = 0.9f,
     .gear_ratio = 500.0f,
     .max_slew_dps = 4.0f,
+    .max_continuous_dps = 2.5f,
 
     .axes = {
         [AXIS_RA] = {

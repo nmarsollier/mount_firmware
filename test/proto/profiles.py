@@ -47,7 +47,7 @@ BFT = {
     "build_profile": "bft",
     "geometry": "fork",
     "gear_ratio": 500.0,
-    "full_step_deg": 1.8,
+    "full_step_deg": 0.9,
     "canonical_microsteps": 256,
     # max_slew_dps 4 °/s → 4/6, 2, 3, 4 (the firmware prints 4/6 as "0.667").
     "slew_speeds_dps": [0.667, 2.0, 3.0, 4.0],

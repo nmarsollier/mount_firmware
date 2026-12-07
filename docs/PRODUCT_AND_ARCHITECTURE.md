@@ -118,9 +118,10 @@ Reference implementation: `main/profiles/profile_*.c` of the inspected snapshot.
 | ID | `nrm-ha` | `bft` | `monturita` |
 | Geometry | German | Equatorial fork | German |
 | Total reduction | 300:1 | 500:1 | 4:1 |
-| Motor step | 0.9° | 1.8° | 1.8° |
+| Motor step | 0.9° | 0.9° | 1.8° |
 | Max GoTo | 6°/s | 4°/s | 10°/s |
 | Max manual | 1°/s | 1°/s | 4°/s |
+| Max continuous (experimental) | 2.5°/s | 2.5°/s | 2.5°/s |
 | Acceleration / deceleration | 2°/s² | 2°/s² | 2°/s² |
 | Reference RA offset | 90° | 0° | 90° |
 | RA mechanical limits | [-180°,180°] | [-100°,100°] | [-180°,180°] |
@@ -131,9 +132,12 @@ Reference implementation: `main/profiles/profile_*.c` of the inspected snapshot.
 | IRUN / IHOLD (register, not amps) | 16 / 8 | 14 / 10 | 12 / 7 |
 
 These values are reference implementation, not authorization to change them nor a
-mechanical-safety certification. A future BFT migration to a 0.9° motor requires
-updating and validating its profile. Physical hardware is not inferred from code
-alone.
+mechanical-safety certification. The BFT 0.9° motor step is owner-confirmed physical
+hardware information (the BFT already uses 0.9° stepper motors on both axes; the prior
+1.8° configuration is obsolete). The `max_continuous_dps` ceiling is an experimental,
+profile-owned configurable value (2.5°/s for all three profiles), **not** a physically
+validated maximum safe velocity — the final per-profile limit will be established from
+physical bench evidence. Physical hardware is not inferred from code alone.
 
 NRM-HA is the light mount; BFM is the mount dedicated to the BFT 250/1000 mm
 Newtonian (reported 22 kg optical assembly). Monturita is a low-reduction

@@ -123,6 +123,7 @@ class Harness:
         self._bind("host_dir_level_read", C.c_int, [C.c_int])
         self._bind("host_dir_level_set", None, [C.c_int, C.c_int])
         self._bind("host_max_slew_dps", C.c_float, [])
+        self._bind("host_max_continuous_dps", C.c_float, [])
         self._bind("host_slew_accel_dps2", C.c_float, [])
         self._bind("host_slew_decel_dps2", C.c_float, [])
         self._bind("host_deg_per_step", C.c_float, [])

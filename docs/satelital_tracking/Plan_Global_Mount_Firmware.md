@@ -156,7 +156,7 @@ La referencia técnica activa es `ref02_microstepping_report.md`. Este plan defi
 - Microstepping seleccionado antes de cada trayectoria/sesión, constante durante ella; límites conservadores. GoTo termina en destino representable cercano; HOME debe alcanzar el cero sin redefinirlo.
 - STOP inmediato cancela curva y deuda, confirma inhibición y cierre del pulso activo. No agregar parada suave como comando nuevo.
 - Conservar inicialmente cola, admisión, generaciones, protocolo y perfiles. No ampliar funcionalidades ni introducir abstracciones especulativas.
-- Motores futuros NRM-HA/BFT de 0,9° (StepperOnline 17HM19-1684S); validar primero con configuración física real y derivar tasas desde el perfil.
+- Motores de 0,9° (StepperOnline 17HM19-1684S) en NRM-HA y BFT (paso de motor BFT corregido a 0,9° por confirmación física del propietario); validar con configuración física real y derivar tasas desde el perfil. Pendiente: validación de banco del límite continuo experimental de 2,5°/s (resonancias StealthChop, arranque directo, inversiones, pérdida de sincronismo, vibración sin rotación, repetibilidad y carga) en ambos ejes y los tres perfiles.
 
 ### Etapas
 

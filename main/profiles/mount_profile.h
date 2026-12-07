@@ -78,6 +78,16 @@ typedef struct {
     /* Speed ceiling — shared by both axes of a mount. */
     float max_slew_dps;            /* slew and HOME speed ceiling              */
 
+    /* Experimental maximum admitted continuous velocity (deg/s), profile-owned and
+     * independently configurable per profile.  It bounds the absolute value of every
+     * admitted continuous-velocity combination (base, base+manual, base+timed,
+     * base+manual+timed, per D22) independently on each axis.  It is distinct from the
+     * continuous-motion dimensioning input (`max_expected_dps`, e.g. the 3.0 deg/s MoveAxis
+     * sizing speed), which may exceed this ceiling to reserve pulse-generation capacity
+     * margin.  NOT a physically validated maximum safe velocity (bench validation pending)
+     * and distinct from the MoveAxis functional limit (`MOTORS_MOVE_AXIS_MAX_DPS`). */
+    float max_continuous_dps;
+
     AxisProfile axes[2];           /* per-axis mechanics, indexed by AxisId    */
     SlewProfile slew;              /* acceleration / deceleration profile      */
     HardwareProfile hardware;      /* board electronics                        */
