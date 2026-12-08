@@ -15,6 +15,7 @@ MOTOR_ERR_OUT_OF_RANGE = 2
 MOTOR_ERR_HARDWARE_ERROR = 4
 MOTOR_ERR_PARKED = 5
 MOTOR_ERR_BUSY = 6
+MOTOR_ERR_POSITION_UNCERTAIN = 8
 
 STATUS_READY = 0
 STATUS_SLEWING = 1
@@ -279,7 +280,7 @@ class SlewAndTrackTests(unittest.TestCase):
         h.lib.host_update_power(0)   # power loss sets position_uncertain
         h.lib.host_update_power(1)   # recover to READY (position_uncertain persists)
         self.assertEqual(h.lib.host_status(), STATUS_READY)
-        self.assertEqual(self._sat(5.0, 0.0, 0.5, 0.0, 1.0, 1), MOTOR_ERR_OUT_OF_RANGE)
+        self.assertEqual(self._sat(5.0, 0.0, 0.5, 0.0, 1.0, 1), MOTOR_ERR_POSITION_UNCERTAIN)
 
     def test_motors_stop_during_error(self):
         # D25: the internal STOP still terminates movement while ERROR is latched, without
@@ -315,7 +316,9 @@ class SlewAndTrackTests(unittest.TestCase):
         self.assertEqual(h.lib.host_operation_id(), 42)
         self.assertEqual(h.lib.host_mount_stop(), 1)
         self.assertEqual(h.lib.host_move_axis_authorize(0, 0.5, 1), MOTOR_OK)
-        self.assertEqual(h.lib.host_operation_id(), 0, "MoveAxis from REST resets identity")
+        self.assertEqual(h.lib.host_operation_id(), 1,
+                         "MoveAxis from REST establishes its originating authorization id "
+                         "(D30/D33/E491)")
         self.assertEqual(h.lib.host_positioning_completed(), 0)
 
 

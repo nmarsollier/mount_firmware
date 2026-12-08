@@ -1,15 +1,15 @@
-"""Serial protocol client (CSV, PROTO01).
+"""Serial protocol client (CSV, MOUNT v3 — ASTRO01_AUDIT.md I.2–I.7).
 
 Three kinds of failure are separated:
-  - TransportError: could not talk to the device (serial/timeout).
+  - TransportError: could not talk to the device (serial/timeout/malformed).
   - DeviceError: the device answered with a nonzero result code.
   - AssertionError: the case assertion failed.
 
 Messages are single LF-terminated CSV lines; the client performs the mandatory
 handshake on connect and translates the numeric wire enumerations back to the
-readable names the tests assert on (the wire contract itself is covered by the
-host protocol unit tests).  ``axes`` and ``tracking_modes`` are fixed for a
-two-axis equatorial mount and are provided as constants (removed from the wire).
+readable names the tests assert on.  MOUNT v3 exposes mechanical capabilities and
+executed positions only (D31/D32): no gear reduction, full-step angle, canonical
+steps, MRES or astronomical coordinates on the wire.
 """
 from decimal import Decimal
 
@@ -34,78 +34,69 @@ class DeviceError(RuntimeError):
 NRM_VID = 0x303A
 NRM_PID = 0x4001
 
-# Wire protocol version.
-PROTO_VERSION = 2
+# Wire protocol version (MOUNT v3).
+PROTO_VERSION = 3
 
-# Maximum numeric field length (§10.2), shared with the C parser.
+# Maximum numeric field length, shared with the C parser.
 PROTO_CSV_MAX_NUM = 24
 
 # Recognized mount device ids (the three firmware profiles).
 KNOWN_DEVICE_IDS = {"nrm-ha", "bft", "monturita"}
 
-# Command ids (§5).
+# Command ids (MOUNT v3, ASTRO01_AUDIT.md I.2).
 CMD_HANDSHAKE = 0
-CMD_CAPABILITIES = 1
+CMD_CAPS = 1
 CMD_STATE = 2
 CMD_CONFIG_GET = 3
-CMD_CONFIG_SITE = 4
-CMD_CONFIG_GUIDE = 5
-CMD_CONFIG_UTC = 6
-CMD_TRACKING = 7
-CMD_MOVE_AXIS = 8
-CMD_MOVE_AXIS_BOTH = 9
-CMD_STOP = 10
-CMD_GOTO = 11
-CMD_GUIDE = 12
-CMD_HOME = 13
-CMD_PARK = 14
-CMD_UNPARK = 15
-CMD_SYNC = 16
+CMD_CONFIG_LIMITS = 4
+CMD_SLEW_TO = 5
+CMD_TRACKING_START = 6
+CMD_TRACKING_UPDATE = 7
+CMD_TRACKING_STOP = 8
+CMD_SLEW_AND_TRACK = 9
+CMD_MOVE_AXIS = 10
+CMD_MOVE_AXIS_RENEW = 11
+CMD_PULSE_GUIDE = 12
+CMD_STOP = 13
+CMD_SET_HOME = 14
+CMD_PARK = 15
+CMD_UNPARK = 16
 CMD_RESET = 17
-CMD_MOVE = 18
-CMD_LIMITS = 19
-CMD_QUERY_SIDE = 20
 
-# Result-code names (§8), used for readable DeviceError messages.
+# Result-code names (MOUNT v3, ASTRO01_AUDIT.md I.5), used for readable DeviceError messages.
 RESULT_NAMES = {
     0: "ok", 1: "invalid_request", 2: "handshake_required", 3: "incompatible_protocol",
-    10: "time_not_synced", 11: "target_unreachable", 12: "meridian_flip_unsupported",
-    13: "error_state", 14: "not_ready", 15: "guide_rate_zero", 16: "duration_out_of_range",
-    17: "degrees_zero", 18: "out_of_range", 19: "parked", 20: "busy",
-    21: "invalid_axis", 22: "sync_unsupported", 23: "guide_rate_too_high",
+    4: "internal",
+    10: "out_of_range", 11: "invalid_state", 12: "position_uncertain",
+    13: "invalid_authorization",
 }
 
-# Named result-code constants (mirror RESULT_NAMES) so a test asserts the stable
-# numeric code rather than a human-readable message.
-RESULT_BUSY = 20
+# Named result-code constants so a test asserts the stable numeric code.
+RESULT_INVALID_REQUEST = 1
+RESULT_HANDSHAKE_REQUIRED = 2
+RESULT_INCOMPATIBLE_PROTOCOL = 3
+RESULT_INTERNAL = 4
+RESULT_OUT_OF_RANGE = 10
+RESULT_INVALID_STATE = 11
+RESULT_POSITION_UNCERTAIN = 12
+RESULT_INVALID_AUTHORIZATION = 13
 
 # Wire enum → readable name (and the reverse for request fields).
 STATE_NAMES = {0: "ready", 1: "slewing", 2: "tracking", 3: "parked", 4: "error"}
-TRACKING_NAMES = {0: "none", 1: "sidereal", 2: "lunar", 3: "solar"}
-TRACKING_CODES = {v: k for k, v in TRACKING_NAMES.items()}
 GEOMETRY_NAMES = {0: "german", 1: "fork"}
-PIER_NAMES = {0: "east", 1: "west", 2: "unknown"}
+TERM_NAMES = {0: "none", 1: "completed", 2: "stopped", 3: "limit", 4: "fault"}
 
 AXIS_CODES = {"ra": 0, "dec": 1}
-DIRECTION_CODES = {"north": 0, "south": 1, "east": 2, "west": 3}
-SIDE_CODES = {"auto": 0, "east": 1, "west": 2}
-SCOPE_CODES = {"all": 0, "manual": 1}
-LIMIT_PARAM_CODES = {"set_home": 0, "set_ra_left": 1, "set_ra_right": 2,
-                     "set_dec_left": 3, "set_dec_right": 4, "clear_limits": 5}
 
 # Success-field count per command (the response is cmd,id,result + this many).
 RESPONSE_FIELDS = {
-    CMD_HANDSHAKE: 5, CMD_CAPABILITIES: 27, CMD_STATE: 27,
-    CMD_CONFIG_GET: 7, CMD_CONFIG_SITE: 1, CMD_CONFIG_GUIDE: 1, CMD_CONFIG_UTC: 1,
-    CMD_TRACKING: 0, CMD_MOVE_AXIS: 0, CMD_MOVE_AXIS_BOTH: 0,
-    CMD_STOP: 0, CMD_GOTO: 0, CMD_GUIDE: 0, CMD_HOME: 0, CMD_PARK: 0,
-    CMD_UNPARK: 0, CMD_SYNC: 0, CMD_RESET: 0, CMD_MOVE: 0, CMD_LIMITS: 0,
-    CMD_QUERY_SIDE: 1,
+    CMD_HANDSHAKE: 5, CMD_CAPS: 15, CMD_STATE: 18,
+    CMD_CONFIG_GET: 5, CMD_CONFIG_LIMITS: 1,
+    CMD_SLEW_TO: 0, CMD_TRACKING_START: 0, CMD_TRACKING_UPDATE: 0,
+    CMD_TRACKING_STOP: 0, CMD_SLEW_AND_TRACK: 0,
+    CMD_MOVE_AXIS: 0, CMD_MOVE_AXIS_RENEW: 2, CMD_PULSE_GUIDE: 0,
+    CMD_STOP: 0, CMD_SET_HOME: 0, CMD_PARK: 0, CMD_UNPARK: 0, CMD_RESET: 0,
 }
-
-# Fixed identity constants (a two-axis equatorial mount; removed from the wire).
-AXES = ["ra", "dec"]
-TRACKING_MODES = ["none", "sidereal", "lunar", "solar"]
 
 
 def detect_serial_port():
@@ -139,7 +130,7 @@ def detect_flash_port():
 
 
 class ProtoClient:
-    """Client of the mount CSV protocol over the CDC-ACM serial port."""
+    """Client of the MOUNT v3 CSV protocol over the CDC-ACM serial port."""
 
     def __init__(self, port, timeout=2.0, baudrate=115200):
         self.port = port
@@ -154,6 +145,11 @@ class ProtoClient:
         self._firmware_version = ""
         self._proto = PROTO_VERSION
         self._handshake()
+
+    @property
+    def boot_id(self):
+        """Boot identity from HANDSHAKE (STATE and HANDSHAKE carry it; CAPS does not)."""
+        return self._boot_id
 
     # ── framing ──────────────────────────────────────────────────
     def _send_line(self, line):
@@ -179,7 +175,6 @@ class ProtoClient:
         elif isinstance(v, float):
             s = repr(v)  # shortest round-trip
             if "e" in s or "E" in s:
-                # Expand exponent notation losslessly (the wire forbids exponents).
                 s = format(Decimal(s), "f")
         else:
             s = str(v)
@@ -188,6 +183,11 @@ class ProtoClient:
         return s
 
     def _request(self, cmd, *fields):
+        _, f = self._request_id(cmd, *fields)
+        return f
+
+    def _request_id(self, cmd, *fields):
+        """Issue a request and return (transaction_id, success_fields)."""
         rid = self._next_id()
         parts = [str(cmd), str(rid)] + [self._fmt(f) for f in fields]
         self._send_line(",".join(parts))
@@ -215,13 +215,18 @@ class ProtoClient:
             raise TransportError(f"no arity registered for command {cmd}")
         if len(r) != 3 + expected:
             raise TransportError(f"response arity {len(r)} != {3 + expected}: {resp!r}")
-        return r[3:]
+        return rid, r[3:]
 
     def _handshake(self):
         rid = self._next_id()
         self._send_line(f"{CMD_HANDSHAKE},{rid},{PROTO_VERSION}")
         resp = self._read_line()
         r = resp.split(",")
+        # Incompatible protocol: 0,<id>,3,<proto> (4 fields).
+        if len(r) == 4 and int(r[0]) == CMD_HANDSHAKE and int(r[2]) == 3:
+            raise TransportError(
+                f"incompatible protocol: firmware supports proto {r[3]!r}, "
+                f"this client speaks proto {PROTO_VERSION}")
         if len(r) != 8:
             raise TransportError(f"handshake arity {len(r)} != 8: {resp!r}")
         if int(r[0]) != CMD_HANDSHAKE or int(r[1]) != rid or int(r[2]) != 0:
@@ -242,49 +247,31 @@ class ProtoClient:
         self._firmware_version = r[6]
         self._boot_id = boot_id
 
-    # ── message families ─────────────────────────────────────────
-    def capabilities(self):
-        f = self._request(CMD_CAPABILITIES)
-        flags = int(f[26])
+    # ── reads ─────────────────────────────────────────────────────
+    def caps(self):
+        f = self._request(CMD_CAPS)
         return {
             "proto": self._proto,
             "device_type": self._device_type,
             "device_id": self._device_id,
-            "name": f[0],
             "firmware_version": self._firmware_version,
             "boot_id": self._boot_id,
-            "axes": AXES,
+            "name": f[0],
             "geometry": GEOMETRY_NAMES[int(f[1])],
-            "gear_ratio": float(f[2]),
-            "full_step_deg": float(f[3]),
-            "canonical_microsteps": int(f[4]),
-            "slew_speeds_dps": [float(x) for x in f[5:9]],
-            "move_axis_speeds_dps": [float(x) for x in f[9:14]],
-            "move_axis_max_dps": float(f[14]),
-            "slew": {
-                "accel_dps2": float(f[15]),
-                "decel_dps2": float(f[16]),
-                "gentle_distance_deg": float(f[17]),
-            },
+            "ra_reference_offset_deg": float(f[2]),
             "mechanical_limits_deg": {
-                "ra_min": float(f[18]), "ra_max": float(f[19]),
-                "dec_min": float(f[20]), "dec_max": float(f[21]),
+                "ra_min": float(f[3]), "ra_max": float(f[4]),
+                "dec_min": float(f[5]), "dec_max": float(f[6]),
             },
             "default_limits_deg": {
-                "ra_min": float(f[22]), "ra_max": float(f[23]),
-                "dec_min": float(f[24]), "dec_max": float(f[25]),
+                "ra_min": float(f[7]), "ra_max": float(f[8]),
+                "dec_min": float(f[9]), "dec_max": float(f[10]),
             },
-            "tracking_modes": TRACKING_MODES,
-            "caps": {
-                "guide": bool(flags & (1 << 0)),
-                "home": bool(flags & (1 << 1)),
-                "park": bool(flags & (1 << 2)),
-                "unpark": bool(flags & (1 << 3)),
-                "move_axis": bool(flags & (1 << 4)),
-                "slew": bool(flags & (1 << 5)),
-                "tracking": bool(flags & (1 << 6)),
-                "sync": bool(flags & (1 << 7)),
-                "meridian_flip": bool(flags & (1 << 8)),
+            "max_slew_dps": float(f[11]),
+            "max_continuous_dps": float(f[12]),
+            "slew": {
+                "accel_dps2": float(f[13]),
+                "decel_dps2": float(f[14]),
             },
         }
 
@@ -292,117 +279,87 @@ class ProtoClient:
         f = self._request(CMD_STATE)
         return {
             "state": STATE_NAMES[int(f[0])],
-            "tracking": TRACKING_NAMES[int(f[1])],
-            "boot_id": int(f[2]),
-            "ra_steps": int(f[3]),
-            "dec_steps": int(f[4]),
-            "ra_axis_deg": float(f[5]),
-            "dec_axis_deg": float(f[6]),
-            "ra": float(f[7]),
-            "dec": float(f[8]),
-            "lst": float(f[9]),
-            "pier_side": PIER_NAMES[int(f[10])],
-            "ra_speed_dps": float(f[11]),
-            "dec_speed_dps": float(f[12]),
-            "microsteps": int(f[13]),
-            "guiding": bool(int(f[14])),
-            "guide_truncated": bool(int(f[15])),
-            "at_home": bool(int(f[16])),
-            "at_park": bool(int(f[17])),
-            "position_uncertain": bool(int(f[18])),
-            "power": bool(int(f[19])),
-            "time_valid": bool(int(f[20])),
-            "limits": {
-                "ra_min": float(f[21]), "ra_max": float(f[22]),
-                "dec_min": float(f[23]), "dec_max": float(f[24]),
-            },
-            "config_rev": int(f[25]),
-            "uptime_ms": int(f[26]),
+            "ra_deg": float(f[1]),
+            "dec_deg": float(f[2]),
+            "tracking_maintained": bool(int(f[3])),
+            "move_axis_ra_active": bool(int(f[4])),
+            "move_axis_dec_active": bool(int(f[5])),
+            "pulse_guide_ra_active": bool(int(f[6])),
+            "pulse_guide_dec_active": bool(int(f[7])),
+            "at_home": bool(int(f[8])),
+            "position_uncertain": bool(int(f[9])),
+            "power": bool(int(f[10])),
+            "operation_id": int(f[11]),
+            "positioning_completed": bool(int(f[12])),
+            "termination_reason": TERM_NAMES[int(f[13])],
+            "config_rev": int(f[14]),
+            "boot_id": int(f[15]),
+            "ra_velocity_dps": float(f[16]),
+            "dec_velocity_dps": float(f[17]),
         }
 
     def config_get(self):
         f = self._request(CMD_CONFIG_GET)
         return {
             "config_rev": int(f[0]),
-            "utc": f[6],
-            "config": {
-                "lat": float(f[1]),
-                "lon": float(f[2]),
-                "elevation": int(f[3]),
-                "guide_rate_ra": float(f[4]),
-                "guide_rate_dec": float(f[5]),
+            "limits": {
+                "ra_min": float(f[1]), "ra_max": float(f[2]),
+                "dec_min": float(f[3]), "dec_max": float(f[4]),
             },
         }
 
-    def config_set(self, **fields):
-        """Write site / guide rates / UTC (each group is one atomic command)."""
-        site = {k: fields[k] for k in ("lat", "lon", "elevation") if k in fields}
-        guide = {k: fields[k] for k in ("guide_rate_ra", "guide_rate_dec") if k in fields}
+    # ── config ────────────────────────────────────────────────────
+    def config_limits(self, ra_min, ra_max, dec_min, dec_max):
+        f = self._request(CMD_CONFIG_LIMITS, ra_min, ra_max, dec_min, dec_max)
+        return int(f[0])   # config_rev
 
-        if site:
-            cur = self.config_get()["config"]
-            self._request(CMD_CONFIG_SITE,
-                          site.get("lat", cur["lat"]),
-                          site.get("lon", cur["lon"]),
-                          site.get("elevation", cur["elevation"]))
-        if guide:
-            cur = self.config_get()["config"]
-            self._request(CMD_CONFIG_GUIDE,
-                          guide.get("guide_rate_ra", cur["guide_rate_ra"]),
-                          guide.get("guide_rate_dec", cur["guide_rate_dec"]))
-        if "utc" in fields:
-            self._request(CMD_CONFIG_UTC, fields["utc"])
+    # ── finite positioning ────────────────────────────────────────
+    def slew_to(self, ra_deg, dec_deg):
+        self._request(CMD_SLEW_TO, ra_deg, dec_deg)
 
-        return self.config_get()
+    def slew_and_track(self, ra_deg, dec_deg, tra_dps, tdec_dps, max_expected_dps):
+        self._request(CMD_SLEW_AND_TRACK, ra_deg, dec_deg, tra_dps, tdec_dps,
+                      max_expected_dps)
 
-    def control(self, **fields):
-        """Continuous-motion setters: tracking and/or manual axis rates."""
-        if "tracking" in fields:
-            self._request(CMD_TRACKING,
-                          TRACKING_CODES.get(fields["tracking"], 99))
-        has_ra = "manual_ra_dps" in fields
-        has_dec = "manual_dec_dps" in fields
-        if has_ra and has_dec:
-            self._request(CMD_MOVE_AXIS_BOTH, fields["manual_ra_dps"], fields["manual_dec_dps"])
-        elif has_ra:
-            self._request(CMD_MOVE_AXIS, 0, fields["manual_ra_dps"])
-        elif has_dec:
-            self._request(CMD_MOVE_AXIS, 1, fields["manual_dec_dps"])
+    # ── tracking ─────────────────────────────────────────────────
+    def tracking_start(self, ra_dps, dec_dps, max_expected_dps):
+        self._request(CMD_TRACKING_START, ra_dps, dec_dps, max_expected_dps)
 
-    def action(self, name, **params):
-        """Issue an action command (stop/goto/guide/home/park/unpark/sync/reset/move/limits)."""
-        if name == "stop":
-            self._request(CMD_STOP, SCOPE_CODES.get(params.get("scope", "all"), 0))
-        elif name == "goto":
-            self._request(CMD_GOTO, params["ra"], params["dec"],
-                          params.get("speed", 4),
-                          SIDE_CODES.get(params.get("side", "auto"), 3))
-        elif name == "guide":
-            self._request(CMD_GUIDE,
-                          DIRECTION_CODES.get(params.get("direction"), 99),
-                          params["duration_ms"])
-        elif name == "home":
-            self._request(CMD_HOME)
-        elif name == "park":
-            self._request(CMD_PARK)
-        elif name == "unpark":
-            self._request(CMD_UNPARK)
-        elif name == "sync":
-            self._request(CMD_SYNC, params["ra"], params["dec"])
-        elif name == "reset":
-            self._request(CMD_RESET)
-        elif name == "move":
-            self._request(CMD_MOVE, AXIS_CODES.get(params["axis"], 2),
-                          params["degrees"], params.get("speed", 4))
-        elif name == "limits":
-            self._request(CMD_LIMITS, LIMIT_PARAM_CODES[params["param"]])
-        else:
-            raise DeviceError(f"unknown action {name}")
+    def tracking_update(self, ra_dps, dec_dps):
+        self._request(CMD_TRACKING_UPDATE, ra_dps, dec_dps)
 
-    def query_side(self, ra, dec):
-        """Predict the destination pier side (QUERY_SIDE), read-only."""
-        f = self._request(CMD_QUERY_SIDE, ra, dec)
-        return PIER_NAMES[int(f[0])]
+    def tracking_stop(self):
+        self._request(CMD_TRACKING_STOP)
+
+    # ── manual (renewable) motion ─────────────────────────────────
+    def move_axis(self, axis, velocity_dps):
+        """Issue MOVE_AXIS and return the admitted authorization transaction id (D30)."""
+        rid, _ = self._request_id(CMD_MOVE_AXIS, AXIS_CODES[axis], velocity_dps)
+        return rid
+
+    def move_axis_renew(self, ra_auth_id, dec_auth_id):
+        f = self._request(CMD_MOVE_AXIS_RENEW, ra_auth_id, dec_auth_id)
+        return {"ra_outcome": int(f[0]), "dec_outcome": int(f[1])}
+
+    # ── timed correction ──────────────────────────────────────────
+    def pulse_guide(self, axis, velocity_dps, duration_ms):
+        self._request(CMD_PULSE_GUIDE, AXIS_CODES[axis], velocity_dps, duration_ms)
+
+    # ── control / interlock ───────────────────────────────────────
+    def stop(self):
+        self._request(CMD_STOP)
+
+    def set_home(self):
+        self._request(CMD_SET_HOME)
+
+    def park(self):
+        self._request(CMD_PARK)
+
+    def unpark(self):
+        self._request(CMD_UNPARK)
+
+    def reset(self):
+        self._request(CMD_RESET)
 
     def raw_line(self, line):
         """Send a raw CSV line and return {"cmd","id","result","arity"} from a

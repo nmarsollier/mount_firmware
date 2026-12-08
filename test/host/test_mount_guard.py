@@ -111,10 +111,13 @@ class MountGuardTests(unittest.TestCase):
         h = self.h
         # Zero is a valid "guiding disabled" value.
         self.assertEqual(h.lib.host_set_guide_rate_dec(0.0), 1)
+        # PULSE_GUIDE requires an active TRACKING session (D28/E501).
+        self.assertEqual(h.lib.host_mount_tracking(TRACKING_SIDEREAL), 1)
+        h.wait_status(STATUS_TRACKING)
 
-        # North (DEC axis) is rejected before enqueueing.
+        # North (DEC axis) is rejected before enqueueing (guide rate zero).
         self.assertEqual(h.lib.host_mount_guide(NORTH, 500), 0)
-        self.assertEqual(h.lib.host_status(), STATUS_READY)
+        self.assertEqual(h.lib.host_status(), STATUS_TRACKING)
 
         # East (RA axis) still works — its rate is untouched.
         self.assertEqual(h.lib.host_mount_guide(EAST, 200), 1)

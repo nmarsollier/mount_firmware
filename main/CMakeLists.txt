@@ -17,7 +17,6 @@ if(CONFIG_TINYUSB_CDC_ENABLED)
         "proto/proto_config.c"
         "proto/proto_control.c"
         "proto/proto_action.c"
-        "proto/proto_query.c"
         )
 endif()
 

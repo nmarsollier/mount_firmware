@@ -1,15 +1,17 @@
 #!/usr/bin/env python3
-"""Smoke-test the mount serial protocol (CSV) over USB CDC-ACM.
+"""Smoke-test the mount serial protocol (CSV, MOUNT v3) over USB CDC-ACM.
 
 Usage:
     pip install pyserial
     python3 smoke.py /dev/cu.usbmodemXXXX
 
-Exercises: handshake, CAPABILITIES, STATE, CONFIG (read + write), CONTROL,
-ACTION (stop/guide/sync).
+Exercises: handshake, CAPS, STATE, CONFIG_GET, TRACKING_START/STOP, MOVE_AXIS +
+MOVE_AXIS_RENEW, PULSE_GUIDE (during tracking), STOP, PARK/UNPARK and SLEW_TO.  Read-only
+against the mount's limits and HOME: it never redefines HOME or changes limits.
 """
 
 import sys
+import time
 
 from client import ProtoClient, detect_serial_port, DeviceError
 
@@ -27,35 +29,42 @@ def main():
         sys.exit(1)
     c = ProtoClient(port)
 
-    caps = c.capabilities()
-    check("capabilities axes", caps["axes"] == ["ra", "dec"])
-    check("capabilities sync unsupported", caps["caps"]["sync"] is False)
-    boot_id = caps["boot_id"]
+    caps = c.caps()
+    check("capabilities name", isinstance(caps["name"], str) and caps["name"])
+    check("capabilities geometry", caps["geometry"] in ("german", "fork"))
+    check("capabilities continuous ceiling", caps["max_continuous_dps"] > 0)
 
     state = c.state()
-    check("state boot_id", state["boot_id"] == boot_id)
-    check("state has steps", isinstance(state["ra_steps"], int))
+    check("state boot_id", state["boot_id"] == caps["boot_id"])
+    check("state has mechanical position", isinstance(state["ra_deg"], float))
     check("state has power", "power" in state)
+    check("state has at_home", isinstance(state["at_home"], bool))
 
-    check("config has site", "lat" in c.config_get()["config"])
+    check("config_get has limits", "limits" in c.config_get())
 
-    c.config_set(lat=-32.89, lon=-68.83, elevation=750, utc="2026-10-08T12:00:00Z")
-    cfg = c.config_get()
-    check("config persisted", abs(cfg["config"]["lat"] + 32.89) < 0.01)
-    check("time valid after utc", c.state()["time_valid"] is True)
+    c.tracking_start(0.004, 0.0, 1.0)
+    check("tracking active", c.state()["state"] == "tracking")
+    check("tracking maintained", c.state()["tracking_maintained"] is True)
+    c.pulse_guide("ra", 0.5, 200)
+    time.sleep(0.3)
+    c.tracking_stop()
+    check("tracking stopped", c.state()["state"] == "ready")
 
-    c.control(tracking="sidereal")
-    check("tracking active", c.state()["tracking"] == "sidereal")
+    auth = c.move_axis("ra", 0.5)
+    check("move_axis authorized", auth > 0)
+    time.sleep(0.1)
+    c.move_axis_renew(auth, 0)
+    c.move_axis("ra", 0.0)
+    c.stop()
 
-    c.control(manual_ra_dps=0.5)
-    c.action("stop")
-    c.action("guide", direction="east", duration_ms=200)
+    c.slew_to(2.0, 0.0)
+    time.sleep(2.0)
+    c.stop()
 
-    try:
-        c.action("sync", ra=1.0, dec=-33.0)
-        check("sync rejected", False)
-    except DeviceError:
-        check("sync rejected", True)
+    c.park()
+    check("parked", c.state()["state"] == "parked")
+    c.unpark()
+    check("unparked", c.state()["state"] != "parked")
 
     print("\nAll smoke checks passed.")
 

@@ -241,13 +241,16 @@ static FineResult fine_correction_publish(void) {
  * can be updated independently without replacing the other.
  */
 
+/* Admitted continuous-session components.  Guarded by motors_state_lock so the asynchronous
+ * fault path (which holds motors_state_lock, not the control mutex) can clear them atomically
+ * with the ERROR latch, and so the STATE snapshot can read them coherently (E483). */
 static float s_base_ra_dps, s_base_dec_dps;      /* admitted base velocities (deg/s) */
 static float s_manual_ra_dps, s_manual_dec_dps;  /* admitted manual corrections (deg/s) */
 static bool  s_continuous_active;                 /* a continuous session is admitted */
 static bool  s_continuous_maintained;             /* D23: true = maintained, false = MoveAxis-initiated */
 
-/* Renewable MoveAxis authorization (D24/D30), per axis.  Guarded by motors_control_lock,
- * like the admitted manual components.  `id == 0` means no renewable authorization. */
+/* Renewable MoveAxis authorization (D24/D30), per axis.  Guarded by motors_state_lock, like
+ * the admitted manual components.  `id == 0` means no renewable authorization. */
 static motors_move_axis_auth_t s_auth[2];         /* [AXIS_RA], [AXIS_DEC] */
 
 /* Principal operation lifecycle (D33/E375), internal; wire projection deferred to MOUNT v3.
@@ -257,12 +260,22 @@ static bool     s_positioning_completed;
 static motors_termination_reason_t s_termination_reason;
 
 /* Establish the principal operation identity and reset the positioning outcome (D33/E375),
- * under motors_state_lock (E478). */
-static void lifecycle_set_operation(uint32_t operation_id) {
-    portENTER_CRITICAL(&motors_state_lock);
+ * assuming motors_state_lock is held.  All three lifecycle fields always describe the same
+ * (newly admitted) operation: operation_id is written, positioning_completed is cleared, and the
+ * termination outcome is FAULT when ERROR was already latched (an admitted-then-faulted
+ * operation) or NONE otherwise (a clean admission). */
+static void lifecycle_set_operation_locked(uint32_t operation_id) {
     s_operation_id = operation_id;
     s_positioning_completed = false;
-    s_termination_reason = MOTORS_TERM_NONE;
+    s_termination_reason = motors_status_is_error(motors_state.status)
+                           ? MOTORS_TERM_FAULT : MOTORS_TERM_NONE;
+}
+
+/* Establish the principal operation identity and reset the positioning outcome (D33/E375),
+ * under motors_state_lock.  A rejected admission never calls this. */
+static void lifecycle_set_operation(uint32_t operation_id) {
+    portENTER_CRITICAL(&motors_state_lock);
+    lifecycle_set_operation_locked(operation_id);
     portEXIT_CRITICAL(&motors_state_lock);
 }
 
@@ -302,6 +315,12 @@ static bool continuous_combinations_fit(float base, float manual, double timed,
         b + m + timed,
     };
     for (int i = 0; i < 4; i++) {
+        /* Mechanical continuous ceiling (E488): every combination's absolute velocity must
+         * not exceed the profile's admitted continuous ceiling, independently of the pulse
+         * budget. */
+        if (fabs(combos[i]) > (double) mount_profile.max_continuous_dps) {
+            return false;
+        }
         if (!motors_microsteps_fits(fabs(combos[i]), mres)) {
             return false;
         }
@@ -324,20 +343,33 @@ bool motors_continuous_begin(float max_expected_dps, bool maintained) {
         return false;
     }
     apply_generator_limits();
-    /* Session admission resets the authoritative components and marks the session. */
+    /* Session admission resets the authoritative components and marks the session (E483: the
+     * components are guarded by motors_state_lock, and the ERROR check is atomic with the
+     * establishment so a session is never admitted under a latched ERROR). */
+    portENTER_CRITICAL(&motors_state_lock);
+    if (motors_status_is_error(motors_state.status)) {
+        portEXIT_CRITICAL(&motors_state_lock);
+        return false;
+    }
     s_base_ra_dps = 0.0f;
     s_base_dec_dps = 0.0f;
     s_manual_ra_dps = 0.0f;
     s_manual_dec_dps = 0.0f;
     s_continuous_active = true;
     s_continuous_maintained = maintained;
+    portEXIT_CRITICAL(&motors_state_lock);
     return true;
 }
 
 MotorResultCode motors_continuous_apply(float base_ra, float base_dec,
                                         float manual_ra, float manual_dec) {
-    /* Refuse to publish a continuous velocity outside an admitted session. */
-    if (!s_continuous_active) {
+    /* Refuse to publish a continuous velocity outside an admitted session (E483: read under
+     * the state lock so the check is coherent with a concurrent fault cleanup). */
+    bool active;
+    portENTER_CRITICAL(&motors_state_lock);
+    active = s_continuous_active;
+    portEXIT_CRITICAL(&motors_state_lock);
+    if (!active) {
         return MOTOR_ERR_NOT_READY;
     }
     if (!isfinite(base_ra) || !isfinite(base_dec)
@@ -370,27 +402,51 @@ MotorResultCode motors_continuous_apply(float base_ra, float base_dec,
         return MOTOR_ERR_HARDWARE_ERROR;
     }
 
-    /* Commit the authoritative components only after successful admission + publication. */
+    /* Commit the authoritative components only after successful admission + publication, and
+     * atomically with a concurrent fault cleanup (E483): if a fault cleared the session or
+     * latched ERROR while the velocity was being published, the stale components are not
+     * committed. */
+    portENTER_CRITICAL(&motors_state_lock);
+    if (motors_status_is_error(motors_state.status)) {
+        portEXIT_CRITICAL(&motors_state_lock);
+        return MOTOR_ERR_HARDWARE_ERROR;
+    }
+    if (!s_continuous_active) {
+        portEXIT_CRITICAL(&motors_state_lock);
+        return MOTOR_ERR_NOT_READY;
+    }
     s_base_ra_dps = base_ra;
     s_base_dec_dps = base_dec;
     s_manual_ra_dps = manual_ra;
     s_manual_dec_dps = manual_dec;
+    portEXIT_CRITICAL(&motors_state_lock);
     return MOTOR_OK;
 }
 
 /* Update the base velocity, preserving the admitted manual correction (D16). */
 MotorResultCode motors_continuous_set_base(float base_ra, float base_dec) {
-    return motors_continuous_apply(base_ra, base_dec, s_manual_ra_dps, s_manual_dec_dps);
+    float manual_ra, manual_dec;
+    portENTER_CRITICAL(&motors_state_lock);
+    manual_ra = s_manual_ra_dps;
+    manual_dec = s_manual_dec_dps;
+    portEXIT_CRITICAL(&motors_state_lock);
+    return motors_continuous_apply(base_ra, base_dec, manual_ra, manual_dec);
 }
 
 /* Update the manual correction, preserving the admitted base velocity (D16). */
 MotorResultCode motors_continuous_set_manual(float manual_ra, float manual_dec) {
-    return motors_continuous_apply(s_base_ra_dps, s_base_dec_dps, manual_ra, manual_dec);
+    float base_ra, base_dec;
+    portENTER_CRITICAL(&motors_state_lock);
+    base_ra = s_base_ra_dps;
+    base_dec = s_base_dec_dps;
+    portEXIT_CRITICAL(&motors_state_lock);
+    return motors_continuous_apply(base_ra, base_dec, manual_ra, manual_dec);
 }
 
-/* Clear the admitted continuous-session components and end the session (STOP / fault /
- * session termination). */
-void motors_continuous_reset(void) {
+/* Clear the continuous-session components, assuming motors_state_lock is held.  Used by the
+ * asynchronous fault path (which already holds motors_state_lock) and by the control-locked
+ * reset below. */
+void motors_continuous_reset_locked(void) {
     s_base_ra_dps = 0.0f;
     s_base_dec_dps = 0.0f;
     s_manual_ra_dps = 0.0f;
@@ -404,6 +460,14 @@ void motors_continuous_reset(void) {
     s_auth[AXIS_DEC].deadline_us = 0;
 }
 
+/* Clear the admitted continuous-session components and end the session (STOP / fault /
+ * session termination).  Acquires motors_state_lock. */
+void motors_continuous_reset(void) {
+    portENTER_CRITICAL(&motors_state_lock);
+    motors_continuous_reset_locked();
+    portEXIT_CRITICAL(&motors_state_lock);
+}
+
 /* ── Renewable MoveAxis authorization (D24/D30) ──────────────────────────── */
 
 /* Establish or replace a renewable manual correction on one axis and its authorization,
@@ -414,8 +478,24 @@ MotorResultCode motors_move_axis_authorize(int axis, float velocity_dps, uint32_
     if (motors_status_is_error(motors_state.status)) {
         return MOTOR_ERR_HARDWARE_ERROR;
     }
+    /* PARKED blocks manual movement (D28); never establish motion from PARKED. */
+    if (motors_status_is_parked(motors_state.status)) {
+        return MOTOR_ERR_PARKED;
+    }
     if (axis != AXIS_RA && axis != AXIS_DEC) {
         return MOTOR_ERR_INVALID_AXIS;
+    }
+    /* E522: enforce the MoveAxis functional ceiling (MOTORS_MOVE_AXIS_MAX_DPS) before any
+     * admission or publication side effect.  It is distinct from the profile's mechanical
+     * continuous ceiling (max_continuous_dps) and the MRES dimensioning speed
+     * (MOTORS_MOVE_AXIS_MRES_DPS); a manual correction above the ceiling is rejected, never
+     * silently clamped, and never replaces an already-admitted correction or authorization.
+     * The boundary is inclusive (±MOTORS_MOVE_AXIS_MAX_DPS admitted); cancellation
+     * (velocity 0) is always admissible. */
+    if (!isfinite(velocity_dps)
+        || velocity_dps > MOTORS_MOVE_AXIS_MAX_DPS
+        || velocity_dps < -MOTORS_MOVE_AXIS_MAX_DPS) {
+        return MOTOR_ERR_OUT_OF_RANGE;
     }
     /* E466: a nonzero velocity through the authorized entry point requires a valid nonzero
      * authorization id; reject before any movement, session, configuration or authorization
@@ -434,14 +514,19 @@ MotorResultCode motors_move_axis_authorize(int axis, float velocity_dps, uint32_
     }
 
     /* The candidate manual components: this axis's velocity, the other axis preserved. */
-    float manual_ra = (axis == AXIS_RA) ? velocity_dps : s_manual_ra_dps;
-    float manual_dec = (axis == AXIS_DEC) ? velocity_dps : s_manual_dec_dps;
+    float manual_ra, manual_dec;
+    bool active;
+    portENTER_CRITICAL(&motors_state_lock);
+    manual_ra = (axis == AXIS_RA) ? velocity_dps : s_manual_ra_dps;
+    manual_dec = (axis == AXIS_DEC) ? velocity_dps : s_manual_dec_dps;
+    active = s_continuous_active;
+    portEXIT_CRITICAL(&motors_state_lock);
 
     if (velocity_dps == 0.0f) {
         /* Cancellation: remove this axis's manual component first, then invalidate its
          * authorization (safe ordering, E469).  A redundant zero with no session is a
          * no-operation. */
-        if (s_continuous_active) {
+        if (active) {
             MotorResultCode rc = motors_continuous_set_manual(manual_ra, manual_dec);
             if (rc != MOTOR_OK) {
                 /* The failure is a publication fault (already latched by
@@ -451,22 +536,24 @@ MotorResultCode motors_move_axis_authorize(int axis, float velocity_dps, uint32_
                 return rc;
             }
         }
+        portENTER_CRITICAL(&motors_state_lock);
         s_auth[axis].id = 0;
         s_auth[axis].deadline_us = 0;
+        portEXIT_CRITICAL(&motors_state_lock);
         motors_control_unlock();
         return MOTOR_OK;
     }
 
     /* Non-zero: establish/replace the session and manual component first. */
     MotorResultCode rc;
-    if (!s_continuous_active) {
+    if (!active) {
         /* Atomic initial-session admission (ASTRO01.7.2): a rejected initial candidate is
          * rejected before any side effect, and no authorization is established.  A
-         * MoveAxis-initiated session is a principal operation (no v2 transaction id, E480). */
-        rc = motors_continuous_start(MOTORS_MOVE_AXIS_MRES_DPS, false, manual_ra, manual_dec);
-        if (rc == MOTOR_OK) {
-            lifecycle_set_operation(0);
-        }
+         * MoveAxis-initiated session is a principal operation whose operation_id is the
+         * originating MoveAxis transaction id (D30/D33); the identity is committed atomically
+         * inside motors_continuous_start. */
+        rc = motors_continuous_start(MOTORS_MOVE_AXIS_MRES_DPS, false, 0.0f, 0.0f,
+                                     manual_ra, manual_dec, auth_id);
     } else {
         rc = motors_continuous_set_manual(manual_ra, manual_dec);
     }
@@ -475,10 +562,24 @@ MotorResultCode motors_move_axis_authorize(int axis, float velocity_dps, uint32_
         return rc;   /* rejected candidate: previous authorization, deadline, components preserved */
     }
 
-    /* Establish/replace the authorization only after successful admission + publication. */
+    /* Establish/replace the authorization atomically with a final validity check (E483): a
+     * fault that cleared the session between the manual publication and here must not be
+     * followed by a stale authorization. */
+    portENTER_CRITICAL(&motors_state_lock);
+    if (motors_status_is_error(motors_state.status)) {
+        portEXIT_CRITICAL(&motors_state_lock);
+        motors_control_unlock();
+        return MOTOR_ERR_HARDWARE_ERROR;
+    }
+    if (!s_continuous_active) {
+        portEXIT_CRITICAL(&motors_state_lock);
+        motors_control_unlock();
+        return MOTOR_ERR_NOT_READY;
+    }
     s_auth[axis].id = auth_id;
     s_auth[axis].deadline_us = esp_timer_get_time()
                                + (int64_t) MOTORS_MOVE_AXIS_AUTH_MS * 1000;
+    portEXIT_CRITICAL(&motors_state_lock);
 
     motors_control_unlock();
     return MOTOR_OK;
@@ -516,16 +617,17 @@ MotorResultCode motors_move_axis_renew(int axis, uint32_t auth_id) {
     /* Check the actual monotonic time, not just the stored id, so a matching id whose
      * deadline has elapsed is rejected even before the coordinator processes expiry (E460). */
     int64_t now = esp_timer_get_time();
-    if (s_auth[axis].id != auth_id || s_auth[axis].deadline_us <= now) {
-        motors_control_unlock();
-        return MOTOR_ERR_INVALID_AUTHORIZATION;
+    bool valid;
+    portENTER_CRITICAL(&motors_state_lock);
+    valid = (s_auth[axis].id == auth_id && s_auth[axis].deadline_us > now);
+    if (valid) {
+        /* Valid renewal: a new absolute deadline.  No velocity republish, no session restart,
+         * no MRES/chopper change. */
+        s_auth[axis].deadline_us = now + (int64_t) MOTORS_MOVE_AXIS_AUTH_MS * 1000;
     }
-
-    /* Valid renewal: a new absolute deadline.  No velocity republish, no session restart,
-     * no MRES/chopper change. */
-    s_auth[axis].deadline_us = now + (int64_t) MOTORS_MOVE_AXIS_AUTH_MS * 1000;
+    portEXIT_CRITICAL(&motors_state_lock);
     motors_control_unlock();
-    return MOTOR_OK;
+    return valid ? MOTOR_OK : MOTOR_ERR_INVALID_AUTHORIZATION;
 }
 
 /* Remove the manual component of every expired renewable authorization (called by the
@@ -540,22 +642,26 @@ void motors_move_axis_expire_check(void) {
     int64_t now = esp_timer_get_time();
     /* A nonzero manual component with no renewable authorization (id == 0) is never
      * expired (E461). */
-    bool ra_expired = (s_auth[AXIS_RA].id != 0
-                       && s_auth[AXIS_RA].deadline_us <= now
-                       && s_manual_ra_dps != 0.0f);
-    bool dec_expired = (s_auth[AXIS_DEC].id != 0
-                        && s_auth[AXIS_DEC].deadline_us <= now
-                        && s_manual_dec_dps != 0.0f);
-
+    bool ra_expired, dec_expired;
+    float new_manual_ra, new_manual_dec;
+    portENTER_CRITICAL(&motors_state_lock);
+    ra_expired = (s_auth[AXIS_RA].id != 0
+                  && s_auth[AXIS_RA].deadline_us <= now
+                  && s_manual_ra_dps != 0.0f);
+    dec_expired = (s_auth[AXIS_DEC].id != 0
+                   && s_auth[AXIS_DEC].deadline_us <= now
+                   && s_manual_dec_dps != 0.0f);
     if (!ra_expired && !dec_expired) {
+        portEXIT_CRITICAL(&motors_state_lock);
         motors_control_unlock();
         return;
     }
+    new_manual_ra = ra_expired ? 0.0f : s_manual_ra_dps;
+    new_manual_dec = dec_expired ? 0.0f : s_manual_dec_dps;
+    portEXIT_CRITICAL(&motors_state_lock);
 
     /* Remove only the expired manual components in one candidate update, preserving the
      * other axis, both base components and any timed correction. */
-    float new_manual_ra = ra_expired ? 0.0f : s_manual_ra_dps;
-    float new_manual_dec = dec_expired ? 0.0f : s_manual_dec_dps;
     MotorResultCode rc = motors_continuous_set_manual(new_manual_ra, new_manual_dec);
     if (rc != MOTOR_OK) {
         /* A failed expiry publication is never silently ignored (E464). */
@@ -567,6 +673,7 @@ void motors_move_axis_expire_check(void) {
     }
 
     /* Invalidate the expired authorizations only after a successful removal. */
+    portENTER_CRITICAL(&motors_state_lock);
     if (ra_expired) {
         s_auth[AXIS_RA].id = 0;
         s_auth[AXIS_RA].deadline_us = 0;
@@ -575,6 +682,7 @@ void motors_move_axis_expire_check(void) {
         s_auth[AXIS_DEC].id = 0;
         s_auth[AXIS_DEC].deadline_us = 0;
     }
+    portEXIT_CRITICAL(&motors_state_lock);
 
     motors_control_unlock();
 }
@@ -588,18 +696,24 @@ void motors_invalidate_move_axis_authorizations(void) {
     }
 
     /* Determine which axes actually hold renewable authorizations (E467). */
-    bool ra_auth = (s_auth[AXIS_RA].id != 0);
-    bool dec_auth = (s_auth[AXIS_DEC].id != 0);
+    bool ra_auth, dec_auth, active;
+    float new_manual_ra, new_manual_dec;
+    portENTER_CRITICAL(&motors_state_lock);
+    ra_auth = (s_auth[AXIS_RA].id != 0);
+    dec_auth = (s_auth[AXIS_DEC].id != 0);
+    active = s_continuous_active;
     if (!ra_auth && !dec_auth) {
+        portEXIT_CRITICAL(&motors_state_lock);
         motors_control_unlock();
         return;   /* no renewable authorization: a no-operation */
     }
+    new_manual_ra = ra_auth ? 0.0f : s_manual_ra_dps;
+    new_manual_dec = dec_auth ? 0.0f : s_manual_dec_dps;
+    portEXIT_CRITICAL(&motors_state_lock);
 
     /* Remove only the associated manual components (a single candidate update), then
      * invalidate their authorization records (safe ordering, E469). */
-    float new_manual_ra = ra_auth ? 0.0f : s_manual_ra_dps;
-    float new_manual_dec = dec_auth ? 0.0f : s_manual_dec_dps;
-    if (s_continuous_active) {
+    if (active) {
         MotorResultCode rc = motors_continuous_set_manual(new_manual_ra, new_manual_dec);
         if (rc != MOTOR_OK) {
             if (!motors_error_latched()) {
@@ -610,6 +724,7 @@ void motors_invalidate_move_axis_authorizations(void) {
         }
     }
 
+    portENTER_CRITICAL(&motors_state_lock);
     if (ra_auth) {
         s_auth[AXIS_RA].id = 0;
         s_auth[AXIS_RA].deadline_us = 0;
@@ -618,6 +733,7 @@ void motors_invalidate_move_axis_authorizations(void) {
         s_auth[AXIS_DEC].id = 0;
         s_auth[AXIS_DEC].deadline_us = 0;
     }
+    portEXIT_CRITICAL(&motors_state_lock);
 
     motors_control_unlock();
 }
@@ -627,11 +743,10 @@ uint32_t motors_move_axis_auth_id(int axis) {
     if (axis != AXIS_RA && axis != AXIS_DEC) {
         return 0;
     }
-    if (!motors_control_lock()) {
-        return 0;
-    }
-    uint32_t id = s_auth[axis].id;
-    motors_control_unlock();
+    uint32_t id;
+    portENTER_CRITICAL(&motors_state_lock);
+    id = s_auth[axis].id;
+    portEXIT_CRITICAL(&motors_state_lock);
     return id;
 }
 
@@ -639,24 +754,25 @@ int64_t motors_move_axis_auth_deadline(int axis) {
     if (axis != AXIS_RA && axis != AXIS_DEC) {
         return 0;
     }
-    if (!motors_control_lock()) {
-        return 0;
-    }
-    int64_t deadline_us = s_auth[axis].deadline_us;
-    motors_control_unlock();
+    int64_t deadline_us;
+    portENTER_CRITICAL(&motors_state_lock);
+    deadline_us = s_auth[axis].deadline_us;
+    portEXIT_CRITICAL(&motors_state_lock);
     return deadline_us;
 }
 
 /* Admit a continuous session: validate the dimensioning input (a non-finite, negative or
  * infeasible value is rejected before any side effect), wait for safe rest, select the
- * resolution and publish the TRACKING state.  `maintained` selects the D23 lifecycle and
- * `manual_ra`/`manual_dec` is the initial manual correction (zero for a maintained session).
+ * resolution and publish the complete initial candidate (base + manual) in one atomic step —
+ * no intermediate zero-base session (E478/E479).  `maintained` selects the D23 lifecycle.
  * The complete initial candidate is validated against the dimensioning-selected resolution
  * before any configuration or movement side effect, so an ordinary rejected initial request
  * leaves the motor configuration, movement state and previously admitted components
  * untouched.  The caller holds the control mutex. */
 MotorResultCode motors_continuous_start(float max_expected_dps, bool maintained,
-                                        float manual_ra, float manual_dec) {
+                                        float base_ra, float base_dec,
+                                        float manual_ra, float manual_dec,
+                                        uint32_t operation_id) {
     if (motors_status_is_error(motors_state.status)) {
         return MOTOR_ERR_HARDWARE_ERROR;
     }
@@ -670,17 +786,22 @@ MotorResultCode motors_continuous_start(float max_expected_dps, bool maintained,
     if (m == 0) {
         return MOTOR_ERR_OUT_OF_RANGE;
     }
-    /* Validate the complete initial candidate (base 0 + initial manual correction) against
-     * the dimensioning-selected resolution BEFORE any configuration or movement side
+    /* Validate the complete initial candidate (base + manual) against the
+     * dimensioning-selected resolution BEFORE any configuration or movement side
      * effect (E456).  A rejected initial request preserves the motor configuration, the
      * movement state and any previously admitted components. */
-    if (!isfinite(manual_ra) || !isfinite(manual_dec)
-        || !continuous_combinations_fit(0.0f, manual_ra, 0.0, m)
-        || !continuous_combinations_fit(0.0f, manual_dec, 0.0, m)) {
+    if (!isfinite(base_ra) || !isfinite(base_dec)
+        || !isfinite(manual_ra) || !isfinite(manual_dec)
+        || !continuous_combinations_fit(base_ra, manual_ra, 0.0, m)
+        || !continuous_combinations_fit(base_dec, manual_dec, 0.0, m)) {
         return MOTOR_ERR_OUT_OF_RANGE;
     }
     /* Do not replace an already-admitted continuous session or an active operation. */
-    if (s_continuous_active) {
+    bool active;
+    portENTER_CRITICAL(&motors_state_lock);
+    active = s_continuous_active;
+    portEXIT_CRITICAL(&motors_state_lock);
+    if (active) {
         return MOTOR_ERR_BUSY;
     }
     if (!motors_motion_admit(true, false)) {
@@ -694,22 +815,29 @@ MotorResultCode motors_continuous_start(float max_expected_dps, bool maintained,
     if (!motors_continuous_begin(max_expected_dps, maintained)) {
         return MOTOR_ERR_HARDWARE_ERROR;
     }
-    /* Publish the initial correction; it was already validated above, so a failure here is
-     * a hardware fault, not an ordinary rejection. */
-    if (manual_ra != 0.0f || manual_dec != 0.0f) {
-        MotorResultCode rc = motors_continuous_apply(0.0f, 0.0f, manual_ra, manual_dec);
-        if (rc != MOTOR_OK) {
-            return rc;
-        }
+    /* Publish the complete initial candidate (base + manual) in one step; it was already
+     * validated above, so a failure here is a hardware fault, not an ordinary rejection.  A
+     * failed publication resets the partially admitted session (E482). */
+    MotorResultCode rc = motors_continuous_apply(base_ra, base_dec, manual_ra, manual_dec);
+    if (rc != MOTOR_OK) {
+        motors_continuous_reset();
+        return rc;
     }
     portENTER_CRITICAL(&motors_state_lock);
     /* An intervening fault must not be reported as a successful admission. */
     if (motors_status_is_error(motors_state.status)) {
         portEXIT_CRITICAL(&motors_state_lock);
+        motors_continuous_reset();
         return MOTOR_ERR_HARDWARE_ERROR;
     }
     motors_state.status = MOTORS_STATUS_TRACKING;
     motors_state.tracking = TRACKING_NONE;
+    /* Commit the principal identity atomically with the admission (E478/E479): operation_id
+     * 0 means the coordinator's composite tracking establishment, which never re-commits the
+     * already-published composite identity. */
+    if (operation_id != 0) {
+        lifecycle_set_operation_locked(operation_id);
+    }
     portEXIT_CRITICAL(&motors_state_lock);
     return MOTOR_OK;
 }
@@ -745,14 +873,18 @@ static bool tracking_publish(TrackingMode mode) {
 }
 
 /* Establish the explicitly requested maintained tracking session (D17/D29).  The caller
- * holds the control mutex; the generator is already at rest after finite positioning. */
-static bool tracking_establish(float ra_dps, float dec_dps, float max_expected_dps) {
-    if (motors_continuous_start(max_expected_dps, true, 0.0f, 0.0f) != MOTOR_OK) {
+ * holds the control mutex; the generator is already at rest after finite positioning.  The
+ * session is established and the base velocity published in one atomic step (E478/E479: no
+ * intermediate zero-base session); `operation_id` 0 means the coordinator's composite
+ * tracking establishment (the composite identity was already committed). */
+static bool tracking_establish(float ra_dps, float dec_dps, float max_expected_dps,
+                               uint32_t operation_id) {
+    if (motors_continuous_start(max_expected_dps, true, ra_dps, dec_dps, 0.0f, 0.0f,
+                                operation_id) != MOTOR_OK) {
         return false;
     }
-    if (motors_continuous_set_base(ra_dps, dec_dps) != MOTOR_OK) {
-        return false;
-    }
+    /* Re-check ERROR before publishing the legacy reference velocities (E478/E479): a fault
+     * after the admission must not leave ra_speed/dec_speed stale beside ERROR. */
     portENTER_CRITICAL(&motors_state_lock);
     if (motors_status_is_error(motors_state.status)) {
         portEXIT_CRITICAL(&motors_state_lock);
@@ -966,8 +1098,10 @@ static MotorResultCode slew_body(float ra_target_deg, float dec_target_deg,
     }
 
     portENTER_CRITICAL(&motors_state_lock);
-    motors_state.ra_speed = ra_speed;
-    motors_state.dec_speed = dec_speed;
+    /* Admitted signed cruise reference (E370/E376): the direction of the planned displacement
+     * signs the cruise velocity; a non-moving axis reports 0 (DEF-07 sign-loss fix). */
+    motors_state.ra_speed = (ra_dist < 0) ? -ra_v : ((ra_dist > 0) ? ra_v : 0.0f);
+    motors_state.dec_speed = (dec_dist < 0) ? -dec_v : ((dec_dist > 0) ? dec_v : 0.0f);
     portEXIT_CRITICAL(&motors_state_lock);
 
     /* A new principal finite operation owns the lifecycle, established only after successful
@@ -1047,7 +1181,7 @@ MotorResultCode motors_slew_and_track(float ra_axis_deg, float dec_axis_deg,
     /* DEF-01: position uncertainty refuses normal movement (SAFE-002). */
     if (motors_state.position_uncertain) {
         motors_control_unlock();
-        return MOTOR_ERR_OUT_OF_RANGE;
+        return MOTOR_ERR_POSITION_UNCERTAIN;
     }
     /* Validate the destination against the current operational limits under the mutex. */
     if (!motors_is_valid_ra(ra_axis_deg) || !motors_is_valid_dec(dec_axis_deg)) {
@@ -1066,6 +1200,13 @@ MotorResultCode motors_slew_and_track(float ra_axis_deg, float dec_axis_deg,
         return rc;
     }
 
+    /* Commit the principal operation identity immediately after successful admission, before
+     * the fault re-check, so an asynchronous fault between admission and identity cannot leave
+     * operation_id stale (E478/E479).  The corrected lifecycle_set_operation writes all three
+     * fields under state_lock, so a fault latched in the window yields termination FAULT with
+     * this operation's identity. */
+    lifecycle_set_operation(operation_id);
+
     /* An asynchronous fault that invalidated the operation after primary publication must not
      * be followed by stale pending intent or a lifecycle reset to NONE (E477/E479). */
     if (motors_has_hardware_fault() || motors_status_is_error(motors_state.status)) {
@@ -1073,8 +1214,8 @@ MotorResultCode motors_slew_and_track(float ra_axis_deg, float dec_axis_deg,
         return MOTOR_ERR_HARDWARE_ERROR;
     }
 
-    /* Establish the pending tracking intent and the principal operation identity atomically
-     * with the successful admission. */
+    /* Establish the pending tracking intent atomically with the successful admission (only
+     * when no fault intervened). */
     portENTER_CRITICAL(&motors_admission_lock);
     motors_slew_and_track_pending = true;
     motors_slew_and_track_ra_dps = tracking_ra_dps;
@@ -1082,10 +1223,218 @@ MotorResultCode motors_slew_and_track(float ra_axis_deg, float dec_axis_deg,
     motors_slew_and_track_max_dps = max_expected_dps;
     portEXIT_CRITICAL(&motors_admission_lock);
 
+    motors_control_unlock();
+    return MOTOR_OK;
+}
+
+/* Admit the absolute mechanical finite positioning operation (SLEW_TO, D14/E358): the
+ * firmware owns the finite velocity (`max_slew_dps`); `operation_id` is the originating
+ * transaction id (D33).  Reuses the shared finite body under a single control-mutex
+ * acquisition. */
+MotorResultCode motors_slew_to(float ra_axis_deg, float dec_axis_deg, uint32_t operation_id) {
+    if (!motors_control_lock()) {
+        return MOTOR_ERR_HARDWARE_ERROR;
+    }
+    if (motors_status_is_error(motors_state.status)) {
+        motors_control_unlock();
+        return MOTOR_ERR_HARDWARE_ERROR;
+    }
+    if (motors_status_is_parked(motors_state.status)) {
+        motors_control_unlock();
+        return MOTOR_ERR_PARKED;
+    }
+    /* SLEW_TO requires REST (D28). */
+    if (motors_state.status == MOTORS_STATUS_TRACKING) {
+        motors_control_unlock();
+        return MOTOR_ERR_BUSY;
+    }
+    if (motors_state.position_uncertain) {
+        motors_control_unlock();
+        return MOTOR_ERR_POSITION_UNCERTAIN;
+    }
+    if (!motors_is_valid_ra(ra_axis_deg) || !motors_is_valid_dec(dec_axis_deg)) {
+        motors_control_unlock();
+        return MOTOR_ERR_OUT_OF_RANGE;
+    }
+
+    MotorResultCode rc = slew_body(ra_axis_deg, dec_axis_deg,
+                                   mount_profile.max_slew_dps, mount_profile.max_slew_dps,
+                                   false, 0.0f, 0.0f);
+    if (rc != MOTOR_OK) {
+        motors_control_unlock();
+        return rc;
+    }
+    /* Commit the principal operation identity immediately after successful admission, before
+     * the fault re-check (E478/E479), so a fault in the window cannot leave operation_id
+     * stale; the corrected lifecycle_set_operation yields FAULT with this identity. */
     lifecycle_set_operation(operation_id);
+    if (motors_has_hardware_fault() || motors_status_is_error(motors_state.status)) {
+        motors_control_unlock();
+        return MOTOR_ERR_HARDWARE_ERROR;
+    }
 
     motors_control_unlock();
     return MOTOR_OK;
+}
+
+/* Admit a maintained continuous tracking session (TRACKING_START, D29): the complete
+ * candidate (dimensioning + signed base velocities) is validated before any side effect;
+ * `operation_id` is the originating transaction id (D33).  Reuses the SlewAndTrack
+ * tracking-establishment mechanism (tracking_establish). */
+MotorResultCode motors_tracking_start(float ra_dps, float dec_dps,
+                                      float max_expected_dps, uint32_t operation_id) {
+    if (!tracking_params_valid(ra_dps, dec_dps, max_expected_dps)) {
+        return MOTOR_ERR_OUT_OF_RANGE;
+    }
+    if (!motors_control_lock()) {
+        return MOTOR_ERR_HARDWARE_ERROR;
+    }
+    if (motors_status_is_error(motors_state.status)) {
+        motors_control_unlock();
+        return MOTOR_ERR_HARDWARE_ERROR;
+    }
+    if (motors_status_is_parked(motors_state.status)) {
+        motors_control_unlock();
+        return MOTOR_ERR_PARKED;
+    }
+    /* TRACKING_START requires REST (D28). */
+    if (motors_state.status == MOTORS_STATUS_TRACKING) {
+        motors_control_unlock();
+        return MOTOR_ERR_BUSY;
+    }
+    if (motors_state.position_uncertain) {
+        motors_control_unlock();
+        return MOTOR_ERR_POSITION_UNCERTAIN;
+    }
+
+    /* The identity is committed atomically with the admission inside motors_continuous_start
+     * (via tracking_establish) — no separate identity publication that a fault could skip. */
+    if (!tracking_establish(ra_dps, dec_dps, max_expected_dps, operation_id)) {
+        motors_control_unlock();
+        return MOTOR_ERR_HARDWARE_ERROR;
+    }
+
+    motors_control_unlock();
+    return MOTOR_OK;
+}
+
+/* Hot-update the base velocities of the active tracking session (TRACKING_UPDATE).  Refused
+ * unless TRACKING; never changes MRES/chopper or starts a new session (D28). */
+MotorResultCode motors_tracking_update(float ra_dps, float dec_dps) {
+    if (!motors_control_lock()) {
+        return MOTOR_ERR_HARDWARE_ERROR;
+    }
+    if (motors_state.status != MOTORS_STATUS_TRACKING) {
+        motors_control_unlock();
+        return MOTOR_ERR_NOT_READY;
+    }
+    MotorResultCode rc = motors_continuous_set_base(ra_dps, dec_dps);
+    motors_control_unlock();
+    return rc;
+}
+
+/* Terminate the active tracking session (TRACKING_STOP, D20): stop, confirm rest, close the
+ * session and return to REST.  Refused unless TRACKING. */
+MotorResultCode motors_tracking_stop(void) {
+    if (!motors_control_lock()) {
+        return MOTOR_ERR_HARDWARE_ERROR;
+    }
+    if (motors_state.status != MOTORS_STATUS_TRACKING) {
+        motors_control_unlock();
+        return MOTOR_ERR_NOT_READY;
+    }
+    gen_hw_stop();
+    if (!motors_wait_generator_rest()) {
+        motors_enter_hardware_fault("tracking stop rest timeout");
+        motors_control_unlock();
+        return MOTOR_ERR_HARDWARE_ERROR;
+    }
+    motors_continuous_reset();
+    motors_mark_termination_reason(MOTORS_TERM_STOPPED);
+    portENTER_CRITICAL(&motors_state_lock);
+    if (!motors_status_is_error(motors_state.status)) {
+        motors_state.status = MOTORS_STATUS_READY;
+        motors_state.tracking = TRACKING_NONE;
+    }
+    portEXIT_CRITICAL(&motors_state_lock);
+    motors_control_unlock();
+    return MOTOR_OK;
+}
+
+/* One coherent motors-level snapshot for the STATE response (E483).  The generator, the
+ * continuous-session components and the published state + lifecycle are read in a single
+ * pass under the existing locks; the caller serializes the returned copy afterwards (no lock
+ * is held across serialization). */
+bool motors_state_snapshot(motors_state_snapshot_t *out) {
+    if (out == NULL) {
+        return false;
+    }
+    /* Capture the generator, the continuous components and the published state + lifecycle
+     * under a single state-lock boundary (nested under the control mutex), so the fault path —
+     * which holds state_lock then the generator's s_lock — cannot interleave between them
+     * (E483).  Lock order: control → state → generator. */
+    if (!motors_control_lock()) {
+        return false;   /* cannot capture the continuous components coherently */
+    }
+
+    gen_axis_snapshot_t ra, dec;
+    float base_ra, base_dec, man_ra, man_dec;
+    bool cont_active, maintained;
+    MotorsStatus status;
+    bool uncertain;
+    float ra_speed, dec_speed;
+    uint32_t op_id;
+    bool pos_done;
+    motors_termination_reason_t term;
+
+    portENTER_CRITICAL(&motors_state_lock);
+    gen_hw_axis_snapshots(&ra, &dec);   /* generator s_lock, nested under state_lock */
+    base_ra = s_base_ra_dps;
+    base_dec = s_base_dec_dps;
+    man_ra = s_manual_ra_dps;
+    man_dec = s_manual_dec_dps;
+    cont_active = s_continuous_active;
+    maintained = s_continuous_maintained;
+    status = motors_state.status;
+    uncertain = motors_state.position_uncertain;
+    ra_speed = motors_state.ra_speed;
+    dec_speed = motors_state.dec_speed;
+    op_id = s_operation_id;
+    pos_done = s_positioning_completed;
+    term = s_termination_reason;
+    portEXIT_CRITICAL(&motors_state_lock);
+
+    motors_control_unlock();
+
+    out->status = status;
+    out->ra_steps = ra.executed;
+    out->dec_steps = dec.executed;
+    out->position_uncertain = uncertain;
+    out->tracking_maintained = cont_active && maintained;
+    out->move_axis_ra_active = man_ra != 0.0f;
+    out->move_axis_dec_active = man_dec != 0.0f;
+    out->pulse_guide_ra_active = ra.guide_active;
+    out->pulse_guide_dec_active = dec.guide_active;
+    out->at_home = !uncertain && ra.executed == 0 && dec.executed == 0;
+    out->power = motors_has_power();   /* atomic bool */
+    out->operation_id = op_id;
+    out->positioning_completed = pos_done;
+    out->termination_reason = term;
+
+    if (cont_active && status == MOTORS_STATUS_TRACKING) {
+        out->ra_velocity_dps = (float)((double) base_ra + (double) man_ra
+                                       + continuous_timed_dps(&ra));
+        out->dec_velocity_dps = (float)((double) base_dec + (double) man_dec
+                                        + continuous_timed_dps(&dec));
+    } else if (status == MOTORS_STATUS_SLEWING) {
+        /* Finite positioning: the admitted signed cruise reference (E370/E376). */
+        out->ra_velocity_dps = ra_speed;
+        out->dec_velocity_dps = dec_speed;
+    } else {
+        out->ra_velocity_dps = 0.0f;
+        out->dec_velocity_dps = 0.0f;
+    }
+    return true;
 }
 
 /* ── Principal operation lifecycle observability (D33/E375) ───────────────── */
@@ -1117,11 +1466,19 @@ motors_termination_reason_t motors_termination_reason(void) {
  * termination event owns the outcome: an ordinary STOPPED/LIMIT/COMPLETED publication must
  * not overwrite a FAULT that already invalidated the operation, and a later safety observation
  * must not rewrite an already-completed outcome (E478/E382). */
-void motors_mark_termination_reason(motors_termination_reason_t reason) {
-    portENTER_CRITICAL(&motors_state_lock);
+/* Record a principal-operation termination reason, assuming motors_state_lock is held.  The
+ * first termination event owns the outcome: an ordinary STOPPED/LIMIT/COMPLETED publication must
+ * not overwrite a FAULT that already invalidated the operation, and a later safety observation
+ * must not rewrite an already-completed outcome (E478/E382). */
+void motors_mark_termination_reason_locked(motors_termination_reason_t reason) {
     if (s_termination_reason == MOTORS_TERM_NONE) {
         s_termination_reason = reason;
     }
+}
+
+void motors_mark_termination_reason(motors_termination_reason_t reason) {
+    portENTER_CRITICAL(&motors_state_lock);
+    motors_mark_termination_reason_locked(reason);
     portEXIT_CRITICAL(&motors_state_lock);
 }
 
@@ -1633,7 +1990,7 @@ static void coordinator_finalize(void) {
          * positioning-completed outcome is published only after the full composite succeeds
          * (E477); a failure is a fault, never an ordinary success, and leaves
          * positioning_completed false. */
-        if (tracking_establish(track_ra, track_dec, track_max)) {
+        if (tracking_establish(track_ra, track_dec, track_max, 0)) {
             lifecycle_mark_positioning_completed();
         } else if (!motors_error_latched()) {
             motors_enter_hardware_fault("SlewAndTrack tracking establish failed");

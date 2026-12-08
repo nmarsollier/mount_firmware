@@ -340,6 +340,16 @@ int host_tracking(void) { return (int) motors_current_state().tracking; }
 int host_guiding(void) { return motors_current_state().guiding ? 1 : 0; }
 int host_guide_truncated(void) { return motors_current_state().guide_truncated ? 1 : 0; }
 int host_position_uncertain(void) { return motors_current_state().position_uncertain ? 1 : 0; }
+
+/* Continuous-session component observability (E482): the v3 snapshot's tracking-maintained
+ * flag.  Returns -1 when the snapshot cannot be captured coherently (control mutex unavailable). */
+int host_tracking_maintained(void) {
+    motors_state_snapshot_t snap;
+    if (!motors_state_snapshot(&snap)) {
+        return -1;
+    }
+    return snap.tracking_maintained ? 1 : 0;
+}
 int host_has_hardware_fault(void) { return motors_has_hardware_fault() ? 1 : 0; }
 int host_fault_reason(void) { return (int) gen_hw_fault_reason(); }
 /* Active generator fault latch (s_fault), distinct from the captured reason: the
@@ -399,7 +409,7 @@ int host_continuous_begin(float max_expected_dps) {
     if (!motors_control_lock()) {
         return 0;
     }
-    MotorResultCode rc = motors_continuous_start(max_expected_dps, true, 0.0f, 0.0f);
+    MotorResultCode rc = motors_continuous_start(max_expected_dps, true, 0.0f, 0.0f, 0.0f, 0.0f, 0);
     motors_control_unlock();
     return rc == MOTOR_OK ? 1 : 0;
 }
@@ -411,7 +421,8 @@ int host_continuous_begin_moveaxis(float max_expected_dps, float manual_ra, floa
     if (!motors_control_lock()) {
         return MOTOR_ERR_HARDWARE_ERROR;
     }
-    MotorResultCode rc = motors_continuous_start(max_expected_dps, false, manual_ra, manual_dec);
+    MotorResultCode rc = motors_continuous_start(max_expected_dps, false, 0.0f, 0.0f,
+                                                 manual_ra, manual_dec, 0);
     motors_control_unlock();
     return (int) rc;
 }
@@ -513,6 +524,14 @@ int host_enter_hardware_fault(void) {
     motors_enter_hardware_fault("test-injected fault");
     return 1;
 }
+
+/* Test-only: latch only the generator ERROR (s_error) so a subsequent velocity load is rejected
+ * without putting the motors layer into ERROR.  This exercises a failed initial publication after
+ * a successful session establishment (E482): the session is established, then the base/manual
+ * velocity load is rejected by the generator. */
+void host_gen_enter_error(void) {
+    gen_hw_enter_error();
+}
 int64_t host_ra_steps(void) { return motors_current_state().ra_steps; }
 int64_t host_dec_steps(void) { return motors_current_state().dec_steps; }
 
@@ -550,6 +569,17 @@ void host_set_dec_steps(int64_t steps) {
 /* Drive HOME through the production producer. */
 int host_home(void) {
     return motors_home() == MOTOR_OK ? 1 : 0;
+}
+
+/* Drive SET_HOME (re-reference the current position) through the production entry point. */
+int host_set_home(void) {
+    return (int) motors_set_current_as_home();
+}
+
+/* Establish a maintained tracking session through the production entry point (TRACKING_START). */
+int host_tracking_start(float ra_dps, float dec_dps, float max_expected_dps,
+                        unsigned int operation_id) {
+    return (int) motors_tracking_start(ra_dps, dec_dps, max_expected_dps, operation_id);
 }
 
 /* Test-only: shrink the RA max operational limit in place, without the STOP the

@@ -1,126 +1,87 @@
-"""GUI — Autoguiding and fine corrections (ACTION guide)."""
-import time
+"""GUI — timed corrections (PULSE_GUIDE, MOUNT v3).
 
+PULSE_GUIDE is the signed-velocity timed correction on one axis, admitted while a maintained
+tracking session is active (D28).  Celestial direction (north/south/east/west) and guide-rate
+configuration moved to the gateway (D34); the firmware executes the explicit signed velocity.
+The per-axis active indicator (``pulse_guide_*_active``) replaces the removed ``guiding`` flag.
+"""
 import pytest
 
-from client import DeviceError
-from conftest import move_dec_off_pole, setup_site_time, wait_not_moving
-
-DIRS = {0: "north", 1: "south", 2: "east", 3: "west"}
+from client import DeviceError, RESULT_INVALID_STATE, RESULT_OUT_OF_RANGE
+from conftest import wait_until
 
 
 @pytest.fixture(autouse=True)
 def _quiet(proto):
     yield
-    proto.action("stop")
-    proto.control(tracking="none")
+    proto.stop()   # a failed STOP must not be silently ignored
 
 
-@pytest.mark.parametrize("direction", [0, 1, 2, 3])
-def test_pulse_guide_directions(proto, direction):
-    """ACTION guide accepts the four celestial directions."""
-    move_dec_off_pole(proto)          # N/S guide is invalid at the pole on a fork
-    proto.action("guide", direction=DIRS[direction], duration_ms=100)
-    assert proto.state()["guiding"] in (True, False)
+def _tracking(proto):
+    proto.tracking_start(0.004, 0.0, 1.0)
+    assert proto.state()["state"] == "tracking"
+
+
+@pytest.mark.parametrize("axis", ["ra", "dec"])
+def test_pulse_guide_axis(proto, axis):
+    """A signed timed correction on either axis is accepted during tracking."""
+    _tracking(proto)
+    proto.pulse_guide(axis, 0.5, 100)
+    st = proto.state()
+    assert st["state"] == "tracking", "timed correction must not end the session"
+    proto.tracking_stop()
+
+
+@pytest.mark.parametrize("velocity", [0.5, -0.5])
+def test_pulse_guide_signed_velocity(proto, velocity):
+    """Positive and negative signed velocities are both accepted (direction = sign)."""
+    _tracking(proto)
+    proto.pulse_guide("ra", velocity, 100)
+    assert proto.state()["state"] == "tracking"
+    proto.tracking_stop()
 
 
 def test_pulse_duration_controls_correction(proto):
-    """A pulse of valid duration ends (guiding becomes false)."""
-    move_dec_off_pole(proto)
-    proto.action("guide", direction="north", duration_ms=300)
-    time.sleep(0.5)
-    assert proto.state()["guiding"] is False
+    """A timed correction of valid duration ends (the axis becomes inactive again)."""
+    _tracking(proto)
+    proto.pulse_guide("ra", 0.5, 300)
+    wait_until(lambda: proto.state(),
+               lambda st: st["pulse_guide_ra_active"] is False,
+               2.0, "timed correction to end")
+    assert proto.state()["state"] == "tracking"
+    proto.tracking_stop()
 
 
-def test_set_guide_rates(proto):
-    """Change the guide rates via CONFIG and read them back."""
-    proto.config_set(guide_rate_ra=0.001, guide_rate_dec=0.001)
-    cfg = proto.config_get()["config"]
-    assert cfg["guide_rate_ra"] > 0
-    assert cfg["guide_rate_dec"] > 0
+def test_pulse_guide_ra_and_dec(proto):
+    """Simultaneous signed corrections on both axes are accepted."""
+    _tracking(proto)
+    proto.pulse_guide("ra", 0.5, 200)
+    proto.pulse_guide("dec", -0.5, 200)
+    st = proto.state()
+    assert st["state"] == "tracking"
+    proto.tracking_stop()
 
 
-def test_guide_ra_and_dec(proto):
-    """Guide simultaneously in RA and DEC (both axes accepted)."""
-    move_dec_off_pole(proto)
-    proto.action("guide", direction="north", duration_ms=200)
-    proto.action("guide", direction="east", duration_ms=200)
+def test_guide_when_parked_rejected(proto):
+    """PULSE_GUIDE while parked is rejected (INVALID_STATE)."""
+    proto.park()
+    with pytest.raises(DeviceError) as exc:
+        proto.pulse_guide("ra", 0.5, 100)
+    assert exc.value.code == RESULT_INVALID_STATE
+    proto.unpark()
 
 
-def test_guide_when_parked(proto):
-    """ACTION guide while parked is rejected."""
-    proto.action("park")
-    with pytest.raises(DeviceError):
-        proto.action("guide", direction="north", duration_ms=100)
-    proto.action("unpark")
+def test_guide_without_tracking_rejected(proto):
+    """PULSE_GUIDE requires an active tracking session (D28)."""
+    with pytest.raises(DeviceError) as exc:
+        proto.pulse_guide("ra", 0.5, 100)
+    assert exc.value.code == RESULT_INVALID_STATE
 
 
-def test_guide_rate_negative_rejected(proto):
-    """A negative guide rate is rejected and the stored rate is unchanged."""
-    cfg = proto.config_get()["config"]
-    with pytest.raises(DeviceError):
-        proto.config_set(guide_rate_ra=-0.1)
-    assert proto.config_get()["config"]["guide_rate_ra"] == cfg["guide_rate_ra"]
-
-
-def test_guide_rate_above_ceiling_rejected(proto):
-    """A guide rate above 1 deg/s is rejected (gateway contract is 0..1)."""
-    with pytest.raises(DeviceError):
-        proto.config_set(guide_rate_ra=1.5)
-
-
-def test_guide_rate_zero_disables_axis_but_not_other(proto):
-    """Zero is an explicit per-axis 'guiding disabled'; the other axis works."""
-    proto.config_set(guide_rate_dec=0.0)
-    try:
-        with pytest.raises(DeviceError):
-            proto.action("guide", direction="north", duration_ms=100)
-        proto.action("guide", direction="east", duration_ms=100)
-    finally:
-        proto.config_set(guide_rate_dec=0.001)
-
-
-def test_config_atomicity_on_invalid_guide_rate(proto):
-    """An invalid guide-rate pair changes neither axis (the pair is atomic)."""
-    cfg = proto.config_get()["config"]
-    with pytest.raises(DeviceError):
-        proto.config_set(guide_rate_ra=-0.5, guide_rate_dec=0.5)
-    after = proto.config_get()["config"]
-    assert after["guide_rate_ra"] == cfg["guide_rate_ra"], "invalid pair must not apply ra"
-    assert after["guide_rate_dec"] == cfg["guide_rate_dec"], "invalid pair must not apply dec"
-
-
-def test_config_atomicity_on_invalid_utc(proto):
-    """An invalid UTC is rejected and does not bump the config revision."""
-    before = proto.config_get()
-    with pytest.raises(DeviceError):
-        proto.config_set(utc="invalid")
-    after = proto.config_get()
-    assert after["config_rev"] == before["config_rev"], \
-        "invalid UTC must not bump the config revision"
-
-
-def test_config_wrong_type_rejected(proto):
-    """A present field with the wrong JSON type is an error, not an absence."""
-    cfg = proto.config_get()["config"]
-    with pytest.raises(DeviceError):
-        proto.config_set(lat="north")   # string where a number is required
-    after = proto.config_get()["config"]
-    assert after["lat"] == cfg["lat"], "a mistyped lat must not be silently ignored"
-
-
-@pytest.mark.geometry("fork")
-def test_guide_at_pole_rejected(proto):
-    """A N/S guide at the celestial pole is rejected without moving; E/W is
-    allowed as a mechanical rotation (fork)."""
-    setup_site_time(proto)
-    proto.action("home")
-    wait_not_moving(proto)
-
-    proto.config_set(guide_rate_dec=0.5)
-    with pytest.raises(DeviceError):
-        proto.action("guide", direction="north", duration_ms=100)
-    with pytest.raises(DeviceError):
-        proto.action("guide", direction="south", duration_ms=100)
-    proto.action("guide", direction="east", duration_ms=100)
-    proto.action("guide", direction="west", duration_ms=100)
+def test_guide_velocity_above_ceiling_rejected(proto):
+    """A signed velocity above the continuous ceiling is rejected (OUT_OF_RANGE)."""
+    _tracking(proto)
+    with pytest.raises(DeviceError) as exc:
+        proto.pulse_guide("ra", 3.0, 100)
+    assert exc.value.code == RESULT_OUT_OF_RANGE
+    proto.tracking_stop()

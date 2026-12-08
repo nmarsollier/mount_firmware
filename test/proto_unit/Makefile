@@ -24,7 +24,7 @@ DISPATCH_SRCS := $(PURE_SRCS) \
                  $(PROTO)/proto_frame.c \
                  $(PROTO)/proto_capabilities.c $(PROTO)/proto_state.c \
                  $(PROTO)/proto_config.c $(PROTO)/proto_control.c \
-                 $(PROTO)/proto_action.c $(PROTO)/proto_query.c \
+                 $(PROTO)/proto_action.c \
                  stubs.c
 
 .PHONY: test clean

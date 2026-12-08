@@ -177,35 +177,47 @@ void motors_limits_save(void) {
  * (and, where applicable, the persistence) has completed.
  */
 
-/* Re-establish HOME at the current position and clear position uncertainty. */
-bool motors_set_current_as_home(void) {
+/* Re-establish HOME at the current position and clear position uncertainty.  Requires REST
+ * (D28/C.6): never implicitly stop an active operation to establish a new reference, and
+ * never unpark or re-reference from PARKED. */
+MotorResultCode motors_set_current_as_home(void) {
     if (!motors_control_lock()) {
-        return false;
+        return MOTOR_ERR_HARDWARE_ERROR;
     }
-    if (motors_stop_and_wait() != MOTOR_OK) {
-        /* Never re-zero the counters if the stop did not confirm rest — the
-         * motion task may still be running and would clobber the reference. */
+    /* SET_HOME requires REST; a latched ERROR, SLEWING, TRACKING or PARKED is refused. */
+    if (motors_state.status != MOTORS_STATUS_READY) {
         motors_control_unlock();
-        return false;
+        return MOTOR_ERR_NOT_READY;
+    }
+    MotorResultCode rc = motors_stop_and_wait();
+    if (rc != MOTOR_OK) {
+        /* Never re-zero the counters if the stop did not confirm rest — the
+         * motion task may still be running and would clobber the reference.
+         * Preserve the failure class (invalid state vs internal failure). */
+        motors_control_unlock();
+        return rc;
     }
     portENTER_CRITICAL(&motors_state_lock);
-    if (motors_state.status != MOTORS_STATUS_ERROR) {
-        motors_state.ra_steps  = 0;
-        motors_state.dec_steps = 0;
-        motors_state.status = MOTORS_STATUS_READY;
-        /* The operator just re-established the physical origin, so the counters
-         * are trustworthy again — but only clear uncertainty when no concurrent
-         * ERROR invalidated the reference. */
-        motors_state.position_uncertain = false;
+    if (motors_state.status == MOTORS_STATUS_ERROR) {
+        /* A concurrent ERROR invalidates the reference — never re-reference after a fault. */
+        portEXIT_CRITICAL(&motors_state_lock);
+        motors_control_unlock();
+        return MOTOR_ERR_HARDWARE_ERROR;
     }
+    motors_state.ra_steps  = 0;
+    motors_state.dec_steps = 0;
+    motors_state.position_uncertain = false;
     portEXIT_CRITICAL(&motors_state_lock);
     /* The generator is the authority over position: re-reference it too. */
     gen_hw_set_executed(AXIS_RA, 0);
     gen_hw_set_executed(AXIS_DEC, 0);
     motors_limits_save();
-    bool ok = motors_admission_open();
+    if (!motors_admission_open()) {
+        motors_control_unlock();
+        return MOTOR_ERR_HARDWARE_ERROR;
+    }
     motors_control_unlock();
-    return ok;
+    return MOTOR_OK;
 }
 
 /* Set the RA left limit at the current position. */
@@ -304,4 +316,22 @@ bool motors_limits_reset(void) {
     bool ok = motors_admission_open();
     motors_control_unlock();
     return ok;
+}
+
+/* Set explicit operational limits from a complete four-limit candidate (CONFIG_LIMITS,
+ * C.6).  Requires REST; validates finite, ordered and within the per-axis mechanical
+ * envelope before applying or persisting anything (atomic rejection).  Returns
+ * MOTOR_ERR_NOT_READY when not at rest and MOTOR_ERR_OUT_OF_RANGE on an invalid candidate.
+ * The generator limits are re-applied at the next motion (no motion runs at REST). */
+MotorResultCode motors_set_limits(float ra_min, float ra_max, float dec_min, float dec_max) {
+    if (!motors_control_lock()) {
+        return MOTOR_ERR_HARDWARE_ERROR;
+    }
+    if (motors_state.status != MOTORS_STATUS_READY) {
+        motors_control_unlock();
+        return MOTOR_ERR_NOT_READY;
+    }
+    bool ok = apply_limits_if_valid(ra_min, ra_max, dec_min, dec_max);
+    motors_control_unlock();
+    return ok ? MOTOR_OK : MOTOR_ERR_OUT_OF_RANGE;
 }

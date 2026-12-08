@@ -160,7 +160,8 @@ typedef enum {
     MOTOR_ERR_HARDWARE_ERROR = 4,
     MOTOR_ERR_PARKED = 5,
     MOTOR_ERR_BUSY = 6,
-    MOTOR_ERR_INVALID_AUTHORIZATION = 7
+    MOTOR_ERR_INVALID_AUTHORIZATION = 7,
+    MOTOR_ERR_POSITION_UNCERTAIN = 8
 } MotorResultCode;
 
 /*
@@ -369,9 +370,12 @@ void motors_limits_load(void);
 /* Persist current limits to NVS. */
 void motors_limits_save(void);
 
-/* Set the current physical position as the new origin (home).  Returns false
- * (and changes nothing) if the mount could not be stopped first. */
-bool motors_set_current_as_home(void);
+/* Set the current physical position as the new origin (home).  Requires REST (D28/C.6):
+ * returns MOTOR_ERR_NOT_READY during SLEWING/TRACKING/PARKED, never implicitly stopping an
+ * active operation to re-reference it.  A failed stop returns its own result code
+ * (MOTOR_ERR_NOT_READY / MOTOR_ERR_HARDWARE_ERROR), distinguishing invalid state from
+ * internal failure. */
+MotorResultCode motors_set_current_as_home(void);
 
 /* Set axis limits from the current physical position.  Each returns false
  * (and changes nothing) when the new limit would make the config invalid
@@ -383,4 +387,85 @@ bool motors_set_current_as_dec_right_limit(void);
 
 /* Reset limits to factory defaults and persist. */
 bool motors_limits_reset(void);
+
+/* ── MOUNT v3 principal operations (D17/D27/D33) ─────────────────────────── */
+
+/* Principal-operation termination reason (D33/E375); internal wire projection deferred. */
+typedef enum {
+    MOTORS_TERM_NONE = 0,
+    MOTORS_TERM_COMPLETED,
+    MOTORS_TERM_STOPPED,
+    MOTORS_TERM_LIMIT,
+    MOTORS_TERM_FAULT,
+} motors_termination_reason_t;
+
+/* Absolute mechanical finite positioning (SLEW_TO, D14/E358): no gateway speed
+ * parameter — the firmware uses `max_slew_dps`.  `operation_id` is the originating
+ * transaction id (D33).  Refused unless REST and with a valid reference. */
+MotorResultCode motors_slew_to(float ra_axis_deg, float dec_axis_deg, uint32_t operation_id);
+
+/* Composite finite positioning + maintained tracking (SLEW_AND_TRACK, D17). */
+MotorResultCode motors_slew_and_track(float ra_axis_deg, float dec_axis_deg,
+                                      float tracking_ra_dps, float tracking_dec_dps,
+                                      float max_expected_dps, uint32_t operation_id);
+
+/* Start a maintained continuous tracking session (TRACKING_START, D29).  The complete
+ * candidate (dimensioning + signed base velocities) is validated before any side effect. */
+MotorResultCode motors_tracking_start(float ra_dps, float dec_dps,
+                                      float max_expected_dps, uint32_t operation_id);
+
+/* Hot-update the base velocities of the active tracking session (TRACKING_UPDATE, D16/D22).
+ * Refused unless TRACKING; never changes MRES/chopper or starts a new session. */
+MotorResultCode motors_tracking_update(float ra_dps, float dec_dps);
+
+/* Terminate the active tracking session (TRACKING_STOP, D20): stop, confirm rest, close the
+ * session and return to REST.  Refused unless TRACKING. */
+MotorResultCode motors_tracking_stop(void);
+
+/* Renewable MoveAxis authorization (D24/D30). */
+MotorResultCode motors_move_axis_authorize(int axis, float velocity_dps, uint32_t auth_id);
+MotorResultCode motors_move_axis_renew(int axis, uint32_t auth_id);
+
+/* Selectively invalidate renewable manual authorizations and remove only their manual
+ * components (communication-session replacement, E467).  Preserves base tracking, unrelated
+ * manual components and timed corrections.  Latches a hardware fault if the removal
+ * publication fails. */
+void motors_invalidate_move_axis_authorizations(void);
+
+/* Explicit operational-limit configuration (CONFIG_LIMITS, C.6): validate the complete
+ * four-limit candidate, persist and apply atomically.  Refused unless REST. */
+MotorResultCode motors_set_limits(float ra_min, float ra_max, float dec_min, float dec_max);
+
+/* ── Coherent STATE snapshot (D32/E483) ───────────────────────────────────── */
+
+/* One coherent motors-level snapshot for the 18-field STATE response.  Captured in a single
+ * pass under the existing locks; the caller serializes the returned copy afterwards. */
+typedef struct {
+    MotorsStatus status;
+    int64_t ra_steps;
+    int64_t dec_steps;
+    bool position_uncertain;
+    bool tracking_maintained;
+    bool move_axis_ra_active;
+    bool move_axis_dec_active;
+    bool pulse_guide_ra_active;
+    bool pulse_guide_dec_active;
+    bool at_home;
+    bool power;
+    uint32_t operation_id;
+    bool positioning_completed;
+    motors_termination_reason_t termination_reason;
+    float ra_velocity_dps;   /* admitted commanded reference (E370/E376), signed */
+    float dec_velocity_dps;
+} motors_state_snapshot_t;
+
+/* Captured in a single pass under the existing locks; the caller serializes the returned
+ * copy afterwards.  Returns false when the continuous-session components cannot be captured
+ * coherently (the control mutex is unavailable), so the caller never substitutes
+ * zero-valued components. */
+bool motors_state_snapshot(motors_state_snapshot_t *out);
+/* Principal-operation lifecycle observability (D33/E375). */
+uint32_t motors_operation_id(void);
+bool motors_positioning_completed(void);
+motors_termination_reason_t motors_termination_reason(void);
 

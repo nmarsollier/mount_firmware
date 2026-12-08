@@ -24,7 +24,7 @@ MountResult mount_limits_set(const char *action) {
     }
 
     if (strcmp(action, "set_home") == 0) {
-        if (!motors_set_current_as_home()) {
+        if (motors_set_current_as_home() != MOTOR_OK) {
             return mount_result_error("Stop failed");
         }
     } else if (strcmp(action, "set_ra_left") == 0) {

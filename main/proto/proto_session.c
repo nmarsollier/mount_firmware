@@ -12,6 +12,8 @@
  */
 #include "proto_internal.h"
 
+#include <stdio.h>
+
 #include "esp_log.h"
 #include "esp_random.h"
 #include "nvs.h"
@@ -32,8 +34,8 @@ typedef struct {
     uint32_t id;
     uint8_t cmd;
     uint8_t nargs;
-    double args[4];
-    uint8_t result;
+    double args[PROTO_IDEM_MAX_ARGS];
+    char response[PROTO_RESPONSE_BUF_SIZE];  /* complete recorded response line */
 } proto_seen_slot_t;
 
 static proto_seen_slot_t s_seen[PROTO_SEEN_IDS];
@@ -111,8 +113,8 @@ static bool args_equal(const double *a, const double *b, uint8_t n) {
 
 proto_idem_result_t proto_action_lookup(uint32_t id, uint8_t cmd,
                                         const double *args, uint8_t nargs,
-                                        uint8_t *result_out) {
-    if (id == 0) {
+                                        const char **response_out) {
+    if (id == 0 || nargs > PROTO_IDEM_MAX_ARGS) {
         return PROTO_IDEM_MISS;
     }
 
@@ -121,8 +123,8 @@ proto_idem_result_t proto_action_lookup(uint32_t id, uint8_t cmd,
         if (s_seen[i].id == id) {
             if (s_seen[i].cmd == cmd && s_seen[i].nargs == nargs
                 && args_equal(s_seen[i].args, args, nargs)) {
-                if (result_out != NULL) {
-                    *result_out = s_seen[i].result;
+                if (response_out != NULL) {
+                    *response_out = s_seen[i].response;
                 }
                 portEXIT_CRITICAL(&s_seen_lock);
                 return PROTO_IDEM_REPLAY;
@@ -152,8 +154,8 @@ bool proto_id_collides(uint32_t id, uint8_t cmd) {
 }
 
 void proto_action_record(uint32_t id, uint8_t cmd,
-                         const double *args, uint8_t nargs, uint8_t result) {
-    if (id == 0) {
+                         const double *args, uint8_t nargs, const char *response) {
+    if (id == 0 || nargs > PROTO_IDEM_MAX_ARGS) {
         return;
     }
 
@@ -167,7 +169,7 @@ void proto_action_record(uint32_t id, uint8_t cmd,
             for (uint8_t j = 0; j < nargs; j++) {
                 s_seen[i].args[j] = args[j];
             }
-            s_seen[i].result = result;
+            snprintf(s_seen[i].response, sizeof(s_seen[i].response), "%s", response);
             portEXIT_CRITICAL(&s_seen_lock);
             return;
         }
@@ -180,7 +182,7 @@ void proto_action_record(uint32_t id, uint8_t cmd,
     for (uint8_t j = 0; j < nargs; j++) {
         slot->args[j] = args[j];
     }
-    slot->result = result;
+    snprintf(slot->response, sizeof(slot->response), "%s", response);
     s_seen_next = (s_seen_next + 1) % PROTO_SEEN_IDS;
     if (s_seen_len < PROTO_SEEN_IDS) {
         s_seen_len++;

@@ -23,6 +23,8 @@ STATUS_READY = 0
 STATUS_TRACKING = 2
 STATUS_ERROR = 4
 
+TERM_LIMIT = 3
+
 AUTH_MS = 250
 
 
@@ -204,6 +206,54 @@ class MoveAxisAuthorizationTests(unittest.TestCase):
         self.assertEqual(self._auth_deadline(0), deadline0, "deadline preserved")
         self.assertEqual(self._renew(0, 42), MOTOR_OK, "previous authorization still valid")
 
+    # ── MoveAxis functional ceiling (E522) ───────────────────────────────────
+
+    MOVE_AXIS_MAX_DPS = 2.0
+
+    def test_ceiling_admits_signed_within_range(self):
+        # Both signs within the functional ceiling are admitted.
+        self.assertEqual(self._authorize(0, +1.5, 42), MOTOR_OK)
+        self.assertEqual(self._authorize(0, 0.0, 0), MOTOR_OK)
+        self.assertEqual(self._authorize(0, -1.5, 43), MOTOR_OK)
+        self.assertEqual(self._authorize(0, 0.0, 0), MOTOR_OK)
+
+    def test_ceiling_inclusive_boundary(self):
+        # The boundary ±2.0 deg/s is inclusive (admitted, not rejected).
+        self.assertEqual(self._authorize(0, +2.0, 42), MOTOR_OK)
+        self.assertEqual(self._authorize(0, 0.0, 0), MOTOR_OK)
+        self.assertEqual(self._authorize(0, -2.0, 43), MOTOR_OK)
+        self.assertEqual(self._authorize(0, 0.0, 0), MOTOR_OK)
+
+    def test_ceiling_rejects_immediately_above(self):
+        # Values immediately above the ceiling are OUT_OF_RANGE, on both signs, with no side
+        # effect (no session, no authorization, no movement).
+        h = self.h
+        self.assertEqual(self._authorize(0, 2.01, 42), MOTOR_ERR_OUT_OF_RANGE)
+        self.assertEqual(self._authorize(0, -2.01, 42), MOTOR_ERR_OUT_OF_RANGE)
+        self.assertEqual(self._auth_id(0), 0, "no authorization established")
+        self.assertEqual(h.lib.host_ra_steps(), 0, "no movement")
+
+    def test_ceiling_rejected_replacement_preserves_authorization(self):
+        # A rejected above-ceiling replacement preserves the existing authorization, its
+        # deadline and its renewability (E522: rejection must not modify existing valid motion
+        # or authorization).
+        h = self.h
+        self.assertEqual(self._authorize(0, 1.0, 42), MOTOR_OK)
+        deadline0 = self._auth_deadline(0)
+        self.assertEqual(self._authorize(0, 2.5, 43), MOTOR_ERR_OUT_OF_RANGE)
+        self.assertEqual(self._auth_id(0), 42, "auth id preserved")
+        self.assertEqual(self._auth_deadline(0), deadline0, "deadline preserved")
+        self.assertEqual(self._renew(0, 42), MOTOR_OK, "previous authorization still valid")
+
+    def test_ceiling_rejects_nonfinite(self):
+        # A non-finite velocity is OUT_OF_RANGE before any side effect (finite-value
+        # validation preserved).
+        h = self.h
+        self.assertEqual(self._authorize(0, float("nan"), 42), MOTOR_ERR_OUT_OF_RANGE)
+        self.assertEqual(self._authorize(0, float("inf"), 42), MOTOR_ERR_OUT_OF_RANGE)
+        self.assertEqual(self._auth_id(0), 0, "no authorization established")
+        self.assertEqual(h.lib.host_ra_steps(), 0, "no movement")
+
     # ── independent axes ────────────────────────────────────────────────────
 
     def test_independent_axis_renewal_outcomes(self):
@@ -303,19 +353,35 @@ class MoveAxisAuthorizationTests(unittest.TestCase):
         self.assertEqual(h.lib.host_status(), STATUS_ERROR, "fault latched")
         self.assertEqual(self._renew(0, 42), MOTOR_ERR_INVALID_AUTHORIZATION)
 
+    def test_fault_clears_admitted_authorization_record(self):
+        # E483: the fault clears the admitted authorization record atomically with the ERROR
+        # latch (motors_continuous_reset_locked), not merely via the renewal ERROR check.  This
+        # discriminates the reset path from a renewal that is only rejected because status==ERROR.
+        h = self.h
+        self.assertEqual(self._authorize(0, 1.0, 42), MOTOR_OK)
+        self.assertEqual(self._auth_id(0), 42, "authorization admitted")
+        self.assertEqual(h.lib.host_enter_hardware_fault(), 1)
+        self.assertEqual(h.lib.host_status(), STATUS_ERROR)
+        self.assertEqual(self._auth_id(0), 0, "the fault cleared the authorization record")
+
     def test_unexpected_limit_invalidates_authorizations(self):
         h = self.h
-        # A fast manual velocity so RA reaches the injected limit before the 250 ms
-        # authorization expires (at 3.5 deg/s, 0.5 deg is reached in ~143 ms).
-        self.assertEqual(self._authorize(0, 3.5, 42), MOTOR_OK)
-        h.lib.host_gen_set_ra_max_limit(0.5)
+        # A fast-but-admissible manual velocity (2.0 deg/s is the MoveAxis functional
+        # ceiling, below the 2.5 deg/s continuous ceiling) so RA reaches the injected
+        # limit (0.4 deg in 200 ms) before the 250 ms authorization expires.
+        self.assertEqual(self._authorize(0, 2.0, 42), MOTOR_OK)
+        h.lib.host_gen_set_ra_max_limit(0.4)
         h.wait_status(STATUS_READY, timeout=5.0)
+        # The LIMIT termination (not lease expiry) is responsible for invalidating the
+        # authorization: expiry leaves termination_reason NONE.
+        self.assertEqual(h.lib.host_termination_reason(), TERM_LIMIT,
+                         "the injected limit must terminate the movement, not lease expiry")
         self.assertEqual(self._auth_id(0), 0)
         self.assertEqual(self._renew(0, 42), MOTOR_ERR_INVALID_AUTHORIZATION)
-        # The axis actually reached the injected limit (not merely expired at 250 ms).
+        # Proximity to the injected limit (0.4°) and below the ~0.5° expiry point.
         ra_deg = h.lib.host_ra_steps() / self._steps_per_deg()
-        self.assertGreater(ra_deg, 0.4, "RA reached the injected limit")
-        self.assertLess(ra_deg, 0.7, "RA stopped at the limit, not at the expiry point")
+        self.assertGreater(ra_deg, 0.3, "RA reached the injected limit")
+        self.assertLess(ra_deg, 0.5, "RA stopped at the limit (0.4°), not at expiry (~0.5°)")
 
     def test_session_replacement_selective_invalidation(self):
         # E467: session replacement removes only the renewable manual component, preserving

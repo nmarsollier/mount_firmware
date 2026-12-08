@@ -1,149 +1,130 @@
-"""TRK — Tracking (CONTROL family)."""
+"""TRK — Tracking start, update and stop (MOUNT v3).
+
+Astronomical mode selection and celestial RA stability belong to Go; mechanical execution
+(admitted signed velocity, displacement, termination) remains the firmware's responsibility.
+"""
 import time
 
 import pytest
 
-from conftest import (axis_position, require_coarse_resolution,
-                      require_fine_resolution, wait_tracking)
-
-# Tracking mode mapping: 0=sidereal, 1=lunar, 2=solar (deg/s)
-MODES = {0: "sidereal", 1: "lunar", 2: "solar"}
-RATES = {0: 0.004178074, 1: 0.004025576, 2: 0.004166667}
-
-
-def _ra_wrap_diff(a, b):
-    d = abs(a - b)
-    return min(d, 24.0 - d)
+from client import DeviceError, RESULT_OUT_OF_RANGE
+from conftest import wait_until
 
 
 @pytest.fixture(autouse=True)
-def _no_tracking(proto):
+def _quiet(proto):
     yield
-    proto.control(tracking="none")
+    proto.stop()   # a failed STOP must not be silently ignored
 
 
-def test_disable_tracking(proto):
-    """tracking=none disables tracking."""
-    proto.control(tracking="sidereal")
-    wait_tracking(proto, "sidereal")
-    proto.control(tracking="none")
-    wait_tracking(proto, "none")
-    assert proto.state()["tracking"] == "none"
+def test_tracking_start_establishes_maintained_session(proto):
+    proto.tracking_start(0.004, 0.0, 1.0)
+    st = proto.state()
+    assert st["state"] == "tracking"
+    assert st["tracking_maintained"] is True
+    proto.tracking_stop()
+    assert proto.state()["state"] == "ready"
 
 
-def test_reactivate_tracking(proto):
-    """Reactivating after a pause keeps the selection."""
-    proto.control(tracking="sidereal")
-    wait_tracking(proto, "sidereal")
-    proto.control(tracking="none")
-    wait_tracking(proto, "none")
-    proto.control(tracking="sidereal")
-    wait_tracking(proto, "sidereal")
-    assert proto.state()["tracking"] == "sidereal"
+def test_tracking_update_changes_base(proto):
+    proto.tracking_start(0.004, 0.0, 1.0)
+    proto.tracking_update(0.008, 0.0)
+    st = proto.state()
+    assert st["state"] == "tracking"
+    assert abs(st["ra_velocity_dps"] - 0.008) < 0.001
+    proto.tracking_stop()
 
 
-@pytest.mark.parametrize("rate", [0, 1, 2])
-def test_change_tracking_rate(proto, rate):
-    """Switch between sidereal (0), lunar (1) and solar (2)."""
-    proto.control(tracking=MODES[rate])
-    wait_tracking(proto, MODES[rate])
-    assert proto.state()["tracking"] == MODES[rate]
+def test_tracking_stop_returns_to_ready(proto):
+    proto.tracking_start(0.004, 0.0, 1.0)
+    proto.tracking_stop()
+    st = proto.state()
+    assert st["state"] == "ready"
+    assert st["tracking_maintained"] is False
 
 
-def test_tracking_order_idempotent(proto):
-    """Repeating the same order accumulates no errors."""
-    for _ in range(5):
-        proto.control(tracking="sidereal")
-        assert proto.state()["tracking"] == "sidereal"
-    proto.control(tracking="none")
-    wait_tracking(proto, "none")
+def test_tracking_restart_after_stop(proto):
+    proto.tracking_start(0.004, 0.0, 1.0)
+    proto.tracking_stop()
+    assert proto.state()["state"] == "ready"
+    proto.tracking_start(0.004, 0.0, 1.0)
+    assert proto.state()["state"] == "tracking"
+    proto.tracking_stop()
 
 
-def test_tracking_keeps_ra_stable(proto):
-    """Tracking compensates sidereal drift: RA stays put, unlike at rest."""
-    proto.control(tracking="none")
-    wait_tracking(proto, "none")
-    ra0 = proto.state()["ra"]
-    time.sleep(3.0)
-    ra1 = proto.state()["ra"]
-    drift_off = _ra_wrap_diff(ra0, ra1)
+def _assert_displacement(proto, velocity, window):
+    """Assert the executed displacement matches `velocity * window` within ±3% (E510).
 
-    proto.control(tracking="sidereal")
-    wait_tracking(proto, "sidereal")
-    ra2 = proto.state()["ra"]
-    time.sleep(3.0)
-    ra3 = proto.state()["ra"]
-    drift_on = _ra_wrap_diff(ra2, ra3)
-
-    assert drift_off > 0.0003, f"baseline drift too small: {drift_off:.6f} h"
-    assert drift_on < drift_off * 0.25, \
-        f"tracking did not hold RA: off={drift_off:.6f} on={drift_on:.6f}"
+    Uses an absolute-error form so negative (signed) velocities have the same bounds.
+    """
+    proto.tracking_start(velocity, 0.0, 1.0)
+    start = proto.state()["ra_deg"]
+    time.sleep(window)
+    end = proto.state()["ra_deg"]
+    proto.tracking_stop()
+    delta = end - start
+    expected = velocity * window
+    assert abs(delta - expected) <= 0.03 * abs(expected), \
+        f"RA displaced {delta:.6f}°, expected ~{expected:.6f}° (±3%)"
 
 
-def test_tracking_prolonged_with_queries(proto):
-    """Sustained tracking with interleaved queries does not degrade state."""
-    proto.control(tracking="sidereal")
-    for _ in range(10):
-        assert proto.state()["tracking"] == "sidereal"
-        assert proto.state()["state"] in ("tracking", "ready")
-        time.sleep(0.5)
-    proto.control(tracking="none")
+def test_tracking_executed_displacement(proto):
+    """Tracking executes the admitted signed velocity (mechanical displacement, ±3%)."""
+    _assert_displacement(proto, 0.5, 3.0)
 
 
-@pytest.mark.parametrize("rate", [0, 1, 2])
-def test_tracking_rate_coherence(proto, caps, rate):
-    """Tracking moves the RA axis at the mode's rate (deg/s)."""
-    require_fine_resolution(caps)
-    proto.control(tracking="sidereal")
-    proto.control(tracking=MODES[rate])
-    wait_tracking(proto, MODES[rate])
-
-    t0 = axis_position(proto)
-    time.sleep(15.0)
-    t1 = axis_position(proto)
-
-    ra_change = t1["ra_deg"] - t0["ra_deg"]
-    expected = RATES[rate] * 15.0
-    assert expected * 0.97 <= ra_change <= expected * 1.03, \
-        f"rate {rate}: RA moved {ra_change:.6f}° in 15s, expected ~{expected:.6f}°"
+def test_tracking_low_velocity_displacement(proto):
+    """A low tracking velocity still produces measurable mechanical displacement (±3%)."""
+    _assert_displacement(proto, 0.02, 5.0)
 
 
-@pytest.mark.parametrize("rate", [0, 1, 2])
-def test_tracking_rate_coherence_coarse(proto, caps, rate):
-    """Same tracking-rate check over a longer window, for coarse-resolution
-    mounts whose step quantization would exceed the ±3% tolerance at 15 s."""
-    require_coarse_resolution(caps)
-    proto.control(tracking="sidereal")
-    proto.control(tracking=MODES[rate])
-    wait_tracking(proto, MODES[rate])
-
-    t0 = axis_position(proto)
-    time.sleep(30.0)
-    t1 = axis_position(proto)
-
-    ra_change = t1["ra_deg"] - t0["ra_deg"]
-    expected = RATES[rate] * 30.0
-    assert expected * 0.97 <= ra_change <= expected * 1.03, \
-        f"rate {rate}: RA moved {ra_change:.6f}° in 30s, expected ~{expected:.6f}°"
+def test_tracking_signed_velocity(proto):
+    """A negative admitted base velocity produces signed displacement (RA decreases)."""
+    _assert_displacement(proto, -0.5, 2.0)
 
 
-def test_tracking_stops_at_limit(proto):
-    """Tracking stops when the RA axis reaches its limit."""
-    from conftest import wait_not_moving
+def test_tracking_sustained_with_state_queries(proto):
+    """Tracking survives the historical ~5 s of interleaved STATE queries."""
+    proto.tracking_start(0.004, 0.0, 1.0)
+    deadline = time.monotonic() + 5.0
+    while time.monotonic() < deadline:
+        assert proto.state()["state"] == "tracking"
+        time.sleep(0.25)
+    proto.tracking_stop()
 
-    ra_limit = proto.state()["limits"]["ra_max"]
-    proto.action("home")
-    wait_not_moving(proto)
 
-    # move RA to the positive limit; manual is capped at 1.0 deg/s
-    # so this takes ~100 s.
-    proto.control(manual_ra_dps=1.0)
-    wait_not_moving(proto, timeout=130)
-    pos = axis_position(proto)
-    assert pos["ra_deg"] > ra_limit - 1.0, f"RA not near the limit: {pos['ra_deg']}"
+def test_rejected_update_preserves_session(proto):
+    """A rejected TRACKING_UPDATE preserves the active session and the admitted velocity."""
+    proto.tracking_start(0.004, 0.0, 1.0)
+    with pytest.raises(DeviceError) as exc:
+        proto.tracking_update(10.0, 0.0)   # > 2.5 deg/s ceiling
+    assert exc.value.code == RESULT_OUT_OF_RANGE
+    st = proto.state()
+    assert st["state"] == "tracking", "a rejected update must not end the session"
+    assert abs(st["ra_velocity_dps"] - 0.004) < 0.001, \
+        "a rejected update must preserve the admitted velocity"
+    proto.tracking_stop()
 
-    proto.control(tracking="sidereal")
-    time.sleep(2.0)
-    assert proto.state()["tracking"] == "none", "tracking did not stop at the limit"
-    pos2 = axis_position(proto)
-    assert pos2["ra_deg"] <= ra_limit + 0.1, f"RA passed the limit: {pos2['ra_deg']}"
+
+@pytest.mark.modify_limits
+def test_tracking_terminates_at_limit(proto):
+    """Tracking toward a narrowed operational limit terminates at REST with LIMIT (D18/E508)."""
+    cfg = proto.config_get()
+    lim = cfg["limits"]
+    pos = proto.state()["ra_deg"]
+    new_ra_max = pos + 2.0
+    assert new_ra_max < lim["ra_max"], "the test limit must genuinely narrow the envelope"
+    try:
+        proto.config_limits(lim["ra_min"], new_ra_max, lim["dec_min"], lim["dec_max"])
+        proto.tracking_start(0.5, 0.0, 1.0)   # drive RA positive toward the limit
+        wait_until(lambda: proto.state(),
+                   lambda st: st["state"] == "ready" and st["termination_reason"] == "limit",
+                   20, "tracking to terminate at the operational limit")
+        st = proto.state()
+        assert st["state"] == "ready"
+        assert st["tracking_maintained"] is False
+        assert st["termination_reason"] == "limit"
+        assert st["ra_deg"] <= new_ra_max + 0.1, f"RA passed the limit: {st['ra_deg']}"
+    finally:
+        proto.stop()
+        proto.config_limits(lim["ra_min"], lim["ra_max"], lim["dec_min"], lim["dec_max"])

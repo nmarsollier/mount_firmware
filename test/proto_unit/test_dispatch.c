@@ -1,7 +1,7 @@
 /*
- * PROTO01 dispatch unit tests — handshake, dispatch, idempotency, malformed
- * correlation, timeout recovery, response order and the complete literal
- * wire-contract for all 21 commands, over the real proto framing/dispatch/
+ * PROTO01 dispatch unit tests (MOUNT v3) — handshake, dispatch, idempotency,
+ * malformed correlation, timeout recovery, response order and the complete literal
+ * wire-contract for the 18 MOUNT v3 commands, over the real proto framing/dispatch/
  * session/handlers with the mount/motors and ESP layers stubbed (see stubs.c).
  * No hardware.
  */
@@ -21,8 +21,9 @@ static int g_failures = 0;
     } \
 } while (0)
 
-extern int g_home_calls, g_slew_calls, g_park_calls, g_unpark_calls;
-extern int g_stop_calls, g_guide_calls, g_move_calls, g_limits_calls, g_reset_calls;
+extern int g_slew_to_calls, g_slew_and_track_calls, g_tracking_start_calls;
+extern int g_tracking_stop_calls, g_move_axis_calls, g_renew_calls, g_set_home_calls;
+extern int g_park_calls, g_unpark_calls, g_stop_calls, g_reset_calls;
 extern int g_timer_create_calls;
 extern const char *stub_response(void);
 extern const char *stub_response_at(int i);
@@ -30,6 +31,10 @@ extern int stub_response_count(void);
 extern void stub_response_clear(void);
 extern void stub_set_time(int64_t us);
 extern void stub_nvs_reset(void);
+extern void stub_set_renew_results(MotorResultCode ra, MotorResultCode dec);
+extern void stub_set_slew_to_result(MotorResultCode rc);
+extern uint32_t stub_last_ra_renew_id(void);
+extern uint32_t stub_last_dec_renew_id(void);
 
 /* Feed a full LF-terminated line through the framing + dispatch and return the
  * captured (latest) response. */
@@ -44,24 +49,43 @@ static void reset_session(void) {
     proto_session_init();   /* re-read config_rev, reset handshake flag */
     proto_session_reset();  /* clear the idempotency ring */
     proto_frame_reset();
-    g_home_calls = g_slew_calls = g_park_calls = g_unpark_calls = 0;
-    g_stop_calls = g_guide_calls = g_move_calls = g_limits_calls = g_reset_calls = 0;
+    g_slew_to_calls = g_slew_and_track_calls = g_tracking_start_calls = 0;
+    g_tracking_stop_calls = g_move_axis_calls = g_renew_calls = g_set_home_calls = 0;
+    g_park_calls = g_unpark_calls = g_stop_calls = g_reset_calls = 0;
     g_timer_create_calls = 0;
+    stub_set_renew_results(MOTOR_OK, MOTOR_OK);
+    stub_set_slew_to_result(MOTOR_OK);
     stub_response_clear();
     stub_set_time(0);
+}
+
+/* ── MotorResultCode → wire result mapping (E490) ───────────────── */
+
+static void test_result_codes(void) {
+    CHECK(proto_motor_result_code(MOTOR_OK) == PROTO_RESULT_OK);
+    CHECK(proto_motor_result_code(MOTOR_ERR_INVALID_AXIS) == PROTO_RESULT_INVALID_REQUEST);
+    CHECK(proto_motor_result_code(MOTOR_ERR_OUT_OF_RANGE) == PROTO_RESULT_OUT_OF_RANGE);
+    CHECK(proto_motor_result_code(MOTOR_ERR_NOT_READY) == PROTO_RESULT_INVALID_STATE);
+    CHECK(proto_motor_result_code(MOTOR_ERR_HARDWARE_ERROR) == PROTO_RESULT_INTERNAL);
+    CHECK(proto_motor_result_code(MOTOR_ERR_PARKED) == PROTO_RESULT_INVALID_STATE);
+    CHECK(proto_motor_result_code(MOTOR_ERR_BUSY) == PROTO_RESULT_INVALID_STATE);
+    CHECK(proto_motor_result_code(MOTOR_ERR_INVALID_AUTHORIZATION)
+          == PROTO_RESULT_INVALID_AUTHORIZATION);
+    CHECK(proto_motor_result_code(MOTOR_ERR_POSITION_UNCERTAIN)
+          == PROTO_RESULT_POSITION_UNCERTAIN);
 }
 
 /* ── handshake (E168) ───────────────────────────────────────────── */
 
 static void test_handshake_compatible(void) {
     reset_session();
-    CHECK(strcmp(send("0,1,2\n"), "0,1,0,2,0,nrm-ha,0.1.0,3735928559\n") == 0);
+    CHECK(strcmp(send("0,1,3\n"), "0,1,0,3,0,nrm-ha,0.1.0,3735928559\n") == 0);
     CHECK(proto_session_handshake_done());
 }
 
 static void test_handshake_incompatible(void) {
     reset_session();
-    CHECK(strcmp(send("0,1,1\n"), "0,1,3,2\n") == 0);
+    CHECK(strcmp(send("0,1,1\n"), "0,1,3,3\n") == 0);
     CHECK(!proto_session_handshake_done());
 }
 
@@ -78,7 +102,7 @@ static void test_handshake_gate(void) {
 
 static void test_handshake_revoke(void) {
     reset_session();
-    send("0,1,2\n");
+    send("0,1,3\n");
     CHECK(proto_session_handshake_done());
     send("0,2,1\n");                       /* incompatible → revoke */
     CHECK(!proto_session_handshake_done());
@@ -87,7 +111,7 @@ static void test_handshake_revoke(void) {
 
 static void test_handshake_malformed_id_revokes(void) {
     reset_session();
-    send("0,1,2\n");
+    send("0,1,3\n");
     CHECK(proto_session_handshake_done());
     send("0,abc\n");                       /* id unparseable → revoke */
     CHECK(!proto_session_handshake_done());
@@ -96,37 +120,152 @@ static void test_handshake_malformed_id_revokes(void) {
 
 static void test_handshake_collision(void) {
     reset_session();
-    send("0,1,2\n");
-    send("13,5\n");                        /* HOME id=5 → recorded */
-    CHECK(g_home_calls == 1);
+    send("0,1,3\n");
+    send("14,5\n");                        /* SET_HOME id=5 → recorded */
+    CHECK(g_set_home_calls == 1);
     /* HANDSHAKE reusing id=5 collides → rejected and revokes (E171). */
-    CHECK(strcmp(send("0,5,2\n"), "0,5,1\n") == 0);
+    CHECK(strcmp(send("0,5,3\n"), "0,5,1\n") == 0);
     CHECK(!proto_session_handshake_done());
 }
 
-/* ── idempotency (E171) ─────────────────────────────────────────── */
+/* ── idempotency (E171/E490) ────────────────────────────────────── */
 
 static void test_idempotency_replay(void) {
     reset_session();
-    send("0,1,2\n");
-    CHECK(strcmp(send("11,5,1.500000,-33.000000,3,0\n"), "11,5,0\n") == 0);
-    CHECK(g_slew_calls == 1);
-    CHECK(strcmp(send("11,5,1.500000,-33.000000,3,0\n"), "11,5,0\n") == 0);
-    CHECK(g_slew_calls == 1);
+    send("0,1,3\n");
+    CHECK(strcmp(send("5,5,1.500000,-33.000000\n"), "5,5,0\n") == 0);
+    CHECK(g_slew_to_calls == 1);
+    CHECK(strcmp(send("5,5,1.500000,-33.000000\n"), "5,5,0\n") == 0);
+    CHECK(g_slew_to_calls == 1);
+}
+
+static void test_slew_and_track_five_arg_replay(void) {
+    /* E490: the five-argument SLEW_AND_TRACK replays exactly once and rejects a
+     * fifth-argument collision. */
+    reset_session();
+    send("0,1,3\n");
+    CHECK(strcmp(send("9,6,1.500000,-33.000000,0.500000,0.000000,1.000000\n"),
+                    "9,6,0\n") == 0);
+    CHECK(g_slew_and_track_calls == 1);
+    CHECK(strcmp(send("9,6,1.500000,-33.000000,0.500000,0.000000,1.000000\n"),
+                    "9,6,0\n") == 0);
+    CHECK(g_slew_and_track_calls == 1);   /* replay, not re-executed */
+    /* Same id, different fifth argument → collision. */
+    CHECK(strcmp(send("9,6,1.500000,-33.000000,0.500000,0.000000,2.000000\n"),
+                    "9,6,1\n") == 0);
+    CHECK(g_slew_and_track_calls == 1);
+}
+
+/* ── combined renewal outcomes (E492) ───────────────────────────── */
+
+static void test_renewal_outcomes(void) {
+    /* Both axes renewed → 0,0. */
+    reset_session();
+    send("0,1,3\n");
+    stub_set_renew_results(MOTOR_OK, MOTOR_OK);
+    CHECK(strcmp(send("11,2,42,43\n"), "11,2,0,0,0\n") == 0);
+    CHECK(g_renew_calls == 2);
+
+    /* RA accepted, DEC rejected → 0,13. */
+    reset_session();
+    send("0,1,3\n");
+    stub_set_renew_results(MOTOR_OK, MOTOR_ERR_INVALID_AUTHORIZATION);
+    CHECK(strcmp(send("11,2,42,43\n"), "11,2,0,0,13\n") == 0);
+
+    /* DEC accepted, RA rejected → 13,0. */
+    reset_session();
+    send("0,1,3\n");
+    stub_set_renew_results(MOTOR_ERR_INVALID_AUTHORIZATION, MOTOR_OK);
+    CHECK(strcmp(send("11,2,42,43\n"), "11,2,0,13,0\n") == 0);
+
+    /* Both rejected → 13,13. */
+    reset_session();
+    send("0,1,3\n");
+    stub_set_renew_results(MOTOR_ERR_INVALID_AUTHORIZATION, MOTOR_ERR_INVALID_AUTHORIZATION);
+    CHECK(strcmp(send("11,2,42,43\n"), "11,2,0,13,13\n") == 0);
+}
+
+static void test_renewal_zero_id_noop(void) {
+    /* Zero-id renewal forwards both zero ids and maps OK → 0,0. */
+    reset_session();
+    send("0,1,3\n");
+    CHECK(strcmp(send("11,2,0,0\n"), "11,2,0,0,0\n") == 0);
+    CHECK(g_renew_calls == 2);
+}
+
+static void test_renewal_id_forwarding(void) {
+    /* The handler forwards the original per-axis authorization ids verbatim. */
+    reset_session();
+    send("0,1,3\n");
+    stub_set_renew_results(MOTOR_OK, MOTOR_OK);
+    CHECK(strcmp(send("11,2,42,43\n"), "11,2,0,0,0\n") == 0);
+    CHECK(stub_last_ra_renew_id() == 42);
+    CHECK(stub_last_dec_renew_id() == 43);
+
+    /* Zero ids are forwarded as zero (not replaced). */
+    CHECK(strcmp(send("11,3,0,0\n"), "11,3,0,0,0\n") == 0);
+    CHECK(stub_last_ra_renew_id() == 0);
+    CHECK(stub_last_dec_renew_id() == 0);
+}
+
+static void test_renewal_internal_failure(void) {
+    /* An internal failure is a command-level INTERNAL response, never a per-axis 13. */
+    reset_session();
+    send("0,1,3\n");
+    stub_set_renew_results(MOTOR_ERR_HARDWARE_ERROR, MOTOR_OK);  /* RA fails */
+    CHECK(strcmp(send("11,2,42,43\n"), "11,2,4\n") == 0);
+
+    reset_session();
+    send("0,1,3\n");
+    stub_set_renew_results(MOTOR_OK, MOTOR_ERR_HARDWARE_ERROR);  /* DEC fails */
+    CHECK(strcmp(send("11,2,42,43\n"), "11,2,4\n") == 0);
+}
+
+static void test_renewal_internal_replay(void) {
+    /* An identical INTERNAL response replays without additional motor calls. */
+    reset_session();
+    send("0,1,3\n");
+    stub_set_renew_results(MOTOR_ERR_HARDWARE_ERROR, MOTOR_OK);
+    CHECK(strcmp(send("11,2,42,43\n"), "11,2,4\n") == 0);
+    int calls = g_renew_calls;
+    CHECK(strcmp(send("11,2,42,43\n"), "11,2,4\n") == 0);
+    CHECK(g_renew_calls == calls);  /* not re-executed */
+}
+
+static void test_renewal_replay(void) {
+    /* An identical renewal replays the recorded response without re-executing. */
+    reset_session();
+    send("0,1,3\n");
+    stub_set_renew_results(MOTOR_OK, MOTOR_OK);
+    CHECK(strcmp(send("11,2,42,43\n"), "11,2,0,0,0\n") == 0);
+    CHECK(g_renew_calls == 2);
+    CHECK(strcmp(send("11,2,42,43\n"), "11,2,0,0,0\n") == 0);
+    CHECK(g_renew_calls == 2);   /* not re-executed */
+}
+
+static void test_renewal_collision(void) {
+    /* Same id with different args → INVALID_REQUEST, no re-execution. */
+    reset_session();
+    send("0,1,3\n");
+    stub_set_renew_results(MOTOR_OK, MOTOR_OK);
+    send("11,2,42,43\n");
+    CHECK(g_renew_calls == 2);
+    CHECK(strcmp(send("11,2,44,43\n"), "11,2,1\n") == 0);
+    CHECK(g_renew_calls == 2);
 }
 
 static void test_idempotency_collision(void) {
     reset_session();
-    send("0,1,2\n");
-    send("11,6,1.500000,-33.000000,3,0\n");
-    CHECK(g_slew_calls == 1);
-    CHECK(strcmp(send("11,6,2.500000,-40.000000,4,0\n"), "11,6,1\n") == 0);
-    CHECK(g_slew_calls == 1);
+    send("0,1,3\n");
+    send("5,7,1.500000,-33.000000\n");
+    CHECK(g_slew_to_calls == 1);
+    CHECK(strcmp(send("5,7,2.500000,-40.000000\n"), "5,7,1\n") == 0);
+    CHECK(g_slew_to_calls == 1);
 }
 
 static void test_reset_idempotency(void) {
     reset_session();
-    send("0,1,2\n");
+    send("0,1,3\n");
     CHECK(strcmp(send("17,2\n"), "17,2,0\n") == 0);
     CHECK(g_timer_create_calls == 1);
     CHECK(strcmp(send("17,2\n"), "17,2,0\n") == 0); /* replay */
@@ -135,9 +274,9 @@ static void test_reset_idempotency(void) {
 
 static void test_dispatch_collision_outside_cache(void) {
     reset_session();
-    send("0,1,2\n");
-    send("13,7\n");
-    CHECK(g_home_calls == 1);
+    send("0,1,3\n");
+    send("14,7\n");
+    CHECK(g_set_home_calls == 1);
     CHECK(strcmp(send("2,7\n"), "2,7,1\n") == 0); /* read reusing cached id */
 }
 
@@ -145,17 +284,17 @@ static void test_dispatch_collision_outside_cache(void) {
 
 static void test_payload_field_errors(void) {
     reset_session();
-    send("0,1,2\n");
+    send("0,1,3\n");
     /* Empty payload field and excessive field still correlate cmd/id. */
-    CHECK(strcmp(send("11,2,1.5,,3,0\n"), "11,2,1\n") == 0);
-    CHECK(strcmp(send("7,3,1,99\n"), "7,3,1\n") == 0);
+    CHECK(strcmp(send("5,2,1.5,,0\n"), "5,2,1\n") == 0);
+    CHECK(strcmp(send("7,3,1,0,99\n"), "7,3,1\n") == 0); /* extra field → INVALID_REQUEST */
 }
 
 static void test_field_array_overflow(void) {
     reset_session();
-    send("0,1,2\n");
+    send("0,1,3\n");
     /* More fields than PROTO_CSV_MAX_FIELDS: cmd/id still recovered (E173). */
-    CHECK(strcmp(send("11,2,1.5,-33,3,0,1,2,3,4,5,6\n"), "11,2,1\n") == 0);
+    CHECK(strcmp(send("5,2,1.5,-33,0,1,2,3,4,5,6\n"), "5,2,1\n") == 0);
 }
 
 static void test_frame_bad_cr_correlation(void) {
@@ -175,46 +314,56 @@ static void test_malformed_unrecoverable(void) {
 
 static void test_timeout_recovery(void) {
     reset_session();
-    send("0,1,2\n");
+    send("0,1,3\n");
 
     proto_feed((const uint8_t *) "0", 1);
-    CHECK(g_home_calls == 0);
+    CHECK(g_set_home_calls == 0);
 
     stub_set_time(2 * 1000 * 1000);
     stub_response_clear();
-    /* The discarded continuation is itself a complete valid HOME command; it
+    /* The discarded continuation is itself a complete valid SET_HOME command; it
      * must never be executed (E178). */
-    proto_feed((const uint8_t *) "13,2\n", 5);
-    CHECK(g_home_calls == 0);
+    proto_feed((const uint8_t *) "14,2\n", 5);
+    CHECK(g_set_home_calls == 0);
     CHECK(stub_response_count() == 0);
 
-    proto_feed((const uint8_t *) "13,3\n", 5);
-    CHECK(g_home_calls == 1);
-    CHECK(strcmp(stub_response_at(0), "13,3,0\n") == 0);
+    proto_feed((const uint8_t *) "14,3\n", 5);
+    CHECK(g_set_home_calls == 1);
+    CHECK(strcmp(stub_response_at(0), "14,3,0\n") == 0);
 }
 
 /* ── response count and order (E179) ────────────────────────────── */
 
 static void test_response_order(void) {
     reset_session();
-    const char *batch = "0,1,2\n13,2\n14,3\n";
+    const char *batch = "0,1,3\n14,2\n15,3\n";
     proto_feed((const uint8_t *) batch, strlen(batch));
     CHECK(stub_response_count() == 3);
-    CHECK(strcmp(stub_response_at(0), "0,1,0,2,0,nrm-ha,0.1.0,3735928559\n") == 0);
-    CHECK(strcmp(stub_response_at(1), "13,2,0\n") == 0);
-    CHECK(strcmp(stub_response_at(2), "14,3,0\n") == 0);
+    CHECK(strcmp(stub_response_at(0), "0,1,0,3,0,nrm-ha,0.1.0,3735928559\n") == 0);
+    CHECK(strcmp(stub_response_at(1), "14,2,0\n") == 0);
+    CHECK(strcmp(stub_response_at(2), "15,3,0\n") == 0);
 }
 
 /* ── rejection side effects (E180) ──────────────────────────────── */
 
 static void test_rejection_side_effects(void) {
     reset_session();
-    send("0,1,2\n");
-    CHECK(strcmp(send("11,2,25.000000,-33.000000,3,0\n"), "11,2,18\n") == 0);
-    CHECK(g_slew_calls == 0); /* out-of-range goto is not executed */
+    send("0,1,3\n");
+    /* The handler delegates mechanical admission to the motor op; a controlled
+     * OUT_OF_RANGE result maps to 10. */
+    stub_set_slew_to_result(MOTOR_ERR_OUT_OF_RANGE);
+    CHECK(strcmp(send("5,2,250.000000,-33.000000\n"), "5,2,10\n") == 0);
+    CHECK(g_slew_to_calls == 1);
 }
 
-/* ── complete wire contract (E180) ──────────────────────────────── */
+static void test_malformed_not_executed(void) {
+    reset_session();
+    send("0,1,3\n");
+    CHECK(strcmp(send("5,2,1.5,abc\n"), "5,2,1\n") == 0);  /* non-numeric dec */
+    CHECK(g_slew_to_calls == 0);  /* malformed request never invokes the motor op */
+}
+
+/* ── complete wire contract (18 commands, MOUNT v3) ─────────────── */
 
 typedef struct {
     const char *name;
@@ -223,38 +372,35 @@ typedef struct {
 } wire_case_t;
 
 static const wire_case_t k_wire_cases[] = {
-    { "CAPABILITIES", "1,2\n",
-      "1,2,0,NRM-HA,0,300.0000,0.9000,256,1.000000,2.000000,3.000000,4.000000,"
-      "0.008356,0.033425,0.133698,0.534793,1.069587,2.000000,2.0000,2.0000,8.0000,"
-      "-180.0000,180.0000,-180.0000,180.0000,-100.0000,100.0000,-150.0000,150.0000,383\n" },
+    { "CAPS", "1,2\n",
+      "1,2,0,NRM-HA,0,90.000000,-180.000000,180.000000,-180.000000,180.000000,"
+      "-100.000000,100.000000,-150.000000,150.000000,6.000000000,2.500000000,"
+      "2.000000,2.000000\n" },
     { "STATE", "2,2\n",
-      "2,2,0,0,0,3735928559,0,0,0.000000,0.000000,1.500000,-33.000000,3.000000,0,"
-      "0.000000,0.000000,128,0,0,1,0,0,1,1,-100.0000,100.0000,-150.0000,150.0000,0,0\n" },
+      "2,2,0,0,0.000000,0.000000,0,0,0,0,0,1,0,1,0,0,0,0,3735928559,0.000000000,"
+      "0.000000000\n" },
     { "CONFIG_GET", "3,2\n",
-      "3,2,0,0,-32.500000,-68.500000,750,0.250000,0.250000,1970-01-01T00:00:00Z\n" },
-    { "CONFIG_SITE", "4,2,-32.5,-68.5,750\n", "4,2,0,1\n" },
-    { "CONFIG_GUIDE", "5,2,0.25,0.25\n", "5,2,0,1\n" },
-    { "CONFIG_UTC", "6,2,2026-01-01T00:00:00Z\n", "6,2,0,1970-01-01T00:00:00Z\n" },
-    { "TRACKING", "7,2,1\n", "7,2,0\n" },
-    { "MOVE_AXIS", "8,2,0,1.0\n", "8,2,0\n" },
-    { "MOVE_AXIS_BOTH", "9,2,0.5,-0.5\n", "9,2,0\n" },
-    { "STOP", "10,2,0\n", "10,2,0\n" },
-    { "GOTO", "11,2,1.5,-33.0,3,0\n", "11,2,0\n" },
-    { "GUIDE", "12,2,0,500\n", "12,2,0\n" },
-    { "HOME", "13,2\n", "13,2,0\n" },
-    { "PARK", "14,2\n", "14,2,0\n" },
-    { "UNPARK", "15,2\n", "15,2,0\n" },
-    { "SYNC", "16,2,1.5,-33.0\n", "16,2,22\n" },
+      "3,2,0,0,-100.000000,100.000000,-150.000000,150.000000\n" },
+    { "CONFIG_LIMITS", "4,2,-100,100,-150,150\n", "4,2,0,1\n" },
+    { "SLEW_TO", "5,2,1.5,-33.0\n", "5,2,0\n" },
+    { "TRACKING_START", "6,2,0.5,0.0,1.0\n", "6,2,0\n" },
+    { "TRACKING_UPDATE", "7,2,0.5,0.0\n", "7,2,0\n" },
+    { "TRACKING_STOP", "8,2\n", "8,2,0\n" },
+    { "SLEW_AND_TRACK", "9,2,1.5,-33.0,0.5,0.0,1.0\n", "9,2,0\n" },
+    { "MOVE_AXIS", "10,2,0,1.0\n", "10,2,0\n" },
+    { "MOVE_AXIS_RENEW", "11,2,42,0\n", "11,2,0,0,0\n" },
+    { "PULSE_GUIDE", "12,2,0,0.5,500\n", "12,2,0\n" },
+    { "STOP", "13,2\n", "13,2,0\n" },
+    { "SET_HOME", "14,2\n", "14,2,0\n" },
+    { "PARK", "15,2\n", "15,2,0\n" },
+    { "UNPARK", "16,2\n", "16,2,0\n" },
     { "RESET", "17,2\n", "17,2,0\n" },
-    { "MOVE", "18,2,0,5.0,3\n", "18,2,0\n" },
-    { "LIMITS", "19,2,0\n", "19,2,0\n" },
-    { "QUERY_SIDE", "20,2,1.5,-33.0\n", "20,2,0,0\n" },
 };
 
 static void test_wire_contract(void) {
     for (size_t i = 0; i < sizeof(k_wire_cases) / sizeof(k_wire_cases[0]); i++) {
         reset_session();
-        proto_feed((const uint8_t *) "0,1,2\n", 6); /* handshake */
+        send("0,1,3\n");
         const char *got = send(k_wire_cases[i].request);
         if (strcmp(got, k_wire_cases[i].expected) != 0) {
             printf("FAIL wire case %s:\n  got:  %s  want: %s",
@@ -268,6 +414,7 @@ static void test_wire_contract(void) {
 int main(void) {
     proto_session_init();
 
+    test_result_codes();
     test_handshake_compatible();
     test_handshake_incompatible();
     test_handshake_malformed();
@@ -276,9 +423,17 @@ int main(void) {
     test_handshake_malformed_id_revokes();
     test_handshake_collision();
     test_idempotency_replay();
+    test_slew_and_track_five_arg_replay();
     test_idempotency_collision();
     test_reset_idempotency();
     test_dispatch_collision_outside_cache();
+    test_renewal_outcomes();
+    test_renewal_zero_id_noop();
+    test_renewal_id_forwarding();
+    test_renewal_internal_failure();
+    test_renewal_internal_replay();
+    test_renewal_replay();
+    test_renewal_collision();
     test_payload_field_errors();
     test_field_array_overflow();
     test_frame_bad_cr_correlation();
@@ -286,6 +441,7 @@ int main(void) {
     test_timeout_recovery();
     test_response_order();
     test_rejection_side_effects();
+    test_malformed_not_executed();
     test_wire_contract();
 
     printf("%d checks, %d failures\n", g_checks, g_failures);

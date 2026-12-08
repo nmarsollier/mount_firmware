@@ -28,6 +28,7 @@ const MountProfile mount_profile = {
     .full_step_deg = 0.9f,
     .gear_ratio = 300.0f,
     .max_slew_dps = 6.0f,
+    .max_continuous_dps = 2.5f,
     .axes = {
         [AXIS_RA] = {
             .dir_positive_level = true,
@@ -97,6 +98,121 @@ uint16_t motors_microsteps_active(void) {
 }
 
 bool motors_has_power(void) {
+    return true;
+}
+
+/* ── MOUNT v3 motors entry-point stubs (fixed results + call counters) ── */
+
+int g_slew_to_calls = 0;
+int g_slew_and_track_calls = 0;
+int g_tracking_start_calls = 0;
+int g_tracking_stop_calls = 0;
+int g_move_axis_calls = 0;
+int g_renew_calls = 0;
+int g_set_home_calls = 0;
+
+/* Controllable per-axis renewal results (E492: independent RA/DEC outcomes). */
+static MotorResultCode s_renew_ra_result = MOTOR_OK;
+static MotorResultCode s_renew_dec_result = MOTOR_OK;
+static MotorResultCode s_slew_to_result = MOTOR_OK;
+static uint32_t s_renew_last_ra_id = 0;
+static uint32_t s_renew_last_dec_id = 0;
+
+void stub_set_renew_results(MotorResultCode ra, MotorResultCode dec) {
+    s_renew_ra_result = ra;
+    s_renew_dec_result = dec;
+}
+
+void stub_set_slew_to_result(MotorResultCode rc) {
+    s_slew_to_result = rc;
+}
+
+MotorResultCode motors_slew_to(float ra, float dec, uint32_t op_id) {
+    (void) ra; (void) dec; (void) op_id;
+    g_slew_to_calls++;
+    return s_slew_to_result;
+}
+
+MotorResultCode motors_slew_and_track(float ra, float dec, float tra, float tdec,
+                                      float max_exp, uint32_t op_id) {
+    (void) ra; (void) dec; (void) tra; (void) tdec; (void) max_exp; (void) op_id;
+    g_slew_and_track_calls++;
+    return MOTOR_OK;
+}
+
+MotorResultCode motors_tracking_start(float ra, float dec, float max_exp, uint32_t op_id) {
+    (void) ra; (void) dec; (void) max_exp; (void) op_id;
+    g_tracking_start_calls++;
+    return MOTOR_OK;
+}
+
+MotorResultCode motors_tracking_update(float ra, float dec) {
+    (void) ra; (void) dec;
+    return MOTOR_OK;
+}
+
+MotorResultCode motors_tracking_stop(void) {
+    g_tracking_stop_calls++;
+    return MOTOR_OK;
+}
+
+MotorResultCode motors_move_axis_authorize(int axis, float vel, uint32_t auth_id) {
+    (void) axis; (void) vel; (void) auth_id;
+    g_move_axis_calls++;
+    return MOTOR_OK;
+}
+
+MotorResultCode motors_move_axis_renew(int axis, uint32_t auth_id) {
+    g_renew_calls++;
+    if (axis == AXIS_RA) {
+        s_renew_last_ra_id = auth_id;
+    } else {
+        s_renew_last_dec_id = auth_id;
+    }
+    return (axis == AXIS_RA) ? s_renew_ra_result : s_renew_dec_result;
+}
+
+uint32_t stub_last_ra_renew_id(void) { return s_renew_last_ra_id; }
+uint32_t stub_last_dec_renew_id(void) { return s_renew_last_dec_id; }
+
+MotorResultCode motors_pulse_guide_start(int axis, float offset, uint32_t duration) {
+    (void) axis; (void) offset; (void) duration;
+    return MOTOR_OK;
+}
+
+MotorResultCode motors_stop(void) {
+    g_stop_calls++;
+    return MOTOR_OK;
+}
+
+MotorResultCode motors_set_current_as_home(void) {
+    g_set_home_calls++;
+    return MOTOR_OK;
+}
+
+MotorResultCode motors_park(void) {
+    g_park_calls++;
+    return MOTOR_OK;
+}
+
+MotorResultCode motors_unpark(void) {
+    g_unpark_calls++;
+    return MOTOR_OK;
+}
+
+MotorResultCode motors_set_limits(float ra_min, float ra_max, float dec_min, float dec_max) {
+    (void) ra_min; (void) ra_max; (void) dec_min; (void) dec_max;
+    return MOTOR_OK;
+}
+
+bool motors_state_snapshot(motors_state_snapshot_t *out) {
+    if (out == NULL) {
+        return false;
+    }
+    memset(out, 0, sizeof(*out));
+    out->status = MOTORS_STATUS_READY;
+    out->power = true;
+    out->at_home = true;   /* ra_steps == 0 && dec_steps == 0 && !position_uncertain */
     return true;
 }
 

@@ -66,6 +66,13 @@ class UnifiedTrackingTests(unittest.TestCase):
         steps_per_dps = self.h.lib.host_gear_ratio() / self.h.lib.host_full_step_deg()
         return self.h.pulse_budget_hz() / (steps_per_dps * mres)
 
+    def _effective_capacity(self):
+        """The binding admissible capacity: min(pulse budget, continuous ceiling).
+
+        On low-reduction mounts the pulse budget can exceed the 2.5 deg/s continuous
+        ceiling, so the ceiling — not the pulse budget — is the binding rejection."""
+        return min(self._capacity(), self.h.lib.host_max_continuous_dps())
+
     def _rejecting_velocity(self):
         """2× the active capacity: a blunt rejection that exceeds every combination."""
         return self._capacity() * 2.0
@@ -76,8 +83,9 @@ class UnifiedTrackingTests(unittest.TestCase):
         self.h.wait_until(lambda: getter() != start, 1.0, f"axis {axis} moves")
 
     def _assert_only_combo_exceeds(self, cap, b, m, p, exceed_combo):
-        """Independently verify which of B / B+M / B+P / B+M+P exceed `cap` (no
-        production admission predicate — the pulse-budget boundary is recomputed)."""
+        """Independently verify which of B / B+M / B+P / B+M+P exceed `cap` (the binding
+        admissible capacity — the pulse-budget boundary on high-reduction mounts, the
+        continuous ceiling on low-reduction mounts)."""
         combos = {"B": abs(b), "B+M": abs(b + m), "B+P": abs(b + p),
                   "B+M+P": abs(b + m + p)}
         for name, mag in combos.items():
@@ -106,8 +114,8 @@ class UnifiedTrackingTests(unittest.TestCase):
         h = self.h
         dimensioning = 0.5
         self._begin(dimensioning)
-        cap = self._capacity()
-        # Pick a velocity between the dimensioning and the active capacity, so it is
+        cap = self._effective_capacity()
+        # Pick a velocity between the dimensioning and the binding capacity, so it is
         # above the dimensioning yet genuinely admissible at the selected resolution.
         above = (dimensioning + cap) / 2.0
         self.assertGreater(above, dimensioning, "fixture: above the dimensioning")
@@ -147,7 +155,7 @@ class UnifiedTrackingTests(unittest.TestCase):
         """Admit a preceding state (base=0, manual=0, timed P), then apply a candidate
         whose only exceeding combination is `exceed_combo`."""
         h = self.h
-        cap = self._capacity()
+        cap = self._effective_capacity()
         b = b_fraction * cap
         m = m_fraction * cap
         p = p_fraction * cap
@@ -225,7 +233,7 @@ class UnifiedTrackingTests(unittest.TestCase):
         # correction's (deterministic virtual) duration must equal (B+M+P)·T.  Omission of
         # any component would move the displacement by ~1/3, far beyond the tolerance.
         h = self.h
-        B, M, P = 1.0, 1.0, 1.0
+        B, M, P = 0.5, 0.5, 0.5
         duration_ms = 1000
         self._begin(3.0)
         self.assertEqual(self._apply(B, 0.0, 0.0, 0.0), MOTOR_OK)   # base
@@ -425,6 +433,39 @@ class UnifiedTrackingTests(unittest.TestCase):
 
     # ── global termination / cleanup ────────────────────────────────────────
 
+    def test_failed_initial_tracking_publication_resets_session(self):
+        # E482: a base-publication failure after the session is established must not leave a
+        # partially admitted session.  Latch only the generator ERROR (s_error) so the velocity
+        # load is rejected without putting the motors into ERROR; TRACKING_START then establishes
+        # the session, fails on the base publication, and must reset the session.
+        h = self.h
+        # No pre-existing motors fault: the fault below must be latched during the base
+        # publication, which proves the session establishment was reached (the base publication
+        # is only attempted while s_continuous_active is set), not an earlier rejection.
+        self.assertEqual(h.lib.host_has_hardware_fault(), 0, "no pre-existing fault")
+        h.lib.host_gen_enter_error()
+        rc = h.lib.host_tracking_start(0.004, 0.0, 1.0, 1)
+        self.assertEqual(rc, MOTOR_ERR_HARDWARE_ERROR)
+        self.assertEqual(h.lib.host_status(), STATUS_ERROR, "the rejected load must fault")
+        self.assertEqual(h.lib.host_has_hardware_fault(), 1,
+                         "the fault is latched during base publication (session was established)")
+        self.assertEqual(h.lib.host_tracking_maintained(), 0,
+                         "the partially admitted session must be reset")
+
+    def test_fault_clears_continuous_session(self):
+        # E483: a hardware fault clears the continuous session atomically with the ERROR latch,
+        # so the snapshot never reports stale tracking/manual components beside status == ERROR.
+        # (Renewable-authorization cleanup is covered separately in
+        # test_move_axis_authorization.py.)
+        h = self.h
+        self._begin(3.0)
+        self.assertEqual(self._apply(1.0, 0.0, 0.0, 0.0), MOTOR_OK)
+        self.assertEqual(h.lib.host_tracking_maintained(), 1, "session established")
+        self.assertEqual(h.lib.host_enter_hardware_fault(), 1)
+        self.assertEqual(h.lib.host_status(), STATUS_ERROR)
+        self.assertEqual(h.lib.host_tracking_maintained(), 0,
+                         "a fault must clear the continuous session")
+
     def test_global_stop_clears_admitted_components(self):
         # An explicit STOP while base, manual and timed are admitted must clear every
         # admitted component, so a subsequent operation sees none of the stale state.
@@ -480,7 +521,10 @@ class UnifiedTrackingTests(unittest.TestCase):
         # subsequent guide is not rejected by a stale component.
         h = self.h
         self._begin(3.0)
-        self.assertEqual(self._apply(1.5, 0.0, 1.5, 0.0), MOTOR_OK)  # effective 3.0
+        # B+M = 2.5 deg/s (the continuous ceiling): a stale base/manual that survives
+        # recovery would make the subsequent guide's B+M+P (2.5 + 0.1 = 2.6) exceed the
+        # ceiling and reject it — preserving the discrimination.
+        self.assertEqual(self._apply(1.25, 0.0, 1.25, 0.0), MOTOR_OK)  # effective 2.5
         h.lib.host_update_power(0)
         self.assertEqual(h.lib.host_status(), STATUS_ERROR)
         h.lib.host_update_power(1)

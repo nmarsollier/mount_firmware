@@ -2217,6 +2217,1420 @@ StallGuard, automatic chopper switching, new acceleration mechanisms or other sp
 safety features are introduced here; the final per-profile continuous limits come from bench
 evidence.
 
+### K.3.19 ASTRO01.7.5.2 — firmware MOUNT v3 implementation [implemented; validation pending]
+
+The firmware MOUNT v3 protocol (`PROTO_VERSION = 3`, 18 commands) and the mechanical
+admission are implemented in `mount_firmware` only (mount_panel untouched).
+
+- **E478/E479 closed:** `lifecycle_set_operation` now preserves a latched FAULT outcome
+  (`motors_motion_task.c`): under `motors_state_lock` it resets `s_termination_reason` to
+  NONE only when `status != ERROR`, so a fault-invalidated operation can no longer have its
+  termination outcome reset by stale admission initialization.
+- **Continuous ceiling (E488):** `continuous_combinations_fit` now rejects any D22
+  combination whose absolute velocity exceeds `mount_profile.max_continuous_dps` (2.5 deg/s),
+  independently of the pulse budget; the 3.0 deg/s dimensioning input remains valid.
+- **New production entry points:** `motors_slew_to` (op-id threading), `motors_tracking_start`
+  (atomic), `motors_tracking_update` (D28 guard), `motors_tracking_stop`, `motors_set_limits`
+  (CONFIG_LIMITS), `motors_state_snapshot` (coherent 18-field snapshot) and
+  `MOTOR_ERR_POSITION_UNCERTAIN` — all declared in `motors.h`.
+- **Protocol layer:** command ids/result codes renumbered to v3 (`proto_csv.h`);
+  `proto_motor_result_code` maps `MotorResultCode → wire` (INTERNAL=4, OUT_OF_RANGE=10,
+  INVALID_STATE=11, POSITION_UNCERTAIN=12, INVALID_AUTHORIZATION=13); handlers rewritten for
+  the 18 commands (`proto_action/control/config/state/capabilities.c`); `proto_query.c`
+  removed; handshake/framing/parser reused unchanged.
+- **Replay (E486):** the idempotency ring now stores and replays the **complete** response
+  line (not just the result byte), and all 14 write commands are cached — a replayed
+  `MOVE_AXIS_RENEW` returns the recorded outcomes without re-executing.
+- **Session replacement (E487):** `proto_on_conn(false)` now co-locates
+  `motors_invalidate_move_axis_authorizations()` with `proto_session_reset()`.
+- **Result mapping** and the 15-field CAPS / 18-field STATE are serialized from
+  `mount_profile` and `motors_state_snapshot` (no canonical/MRES/astronomical fields).
+
+**Validation: not executed.** Full v3 wire-contract host/proto tests and host wrappers for the
+new entry points remain to be added; the existing host suite needs
+`MOTOR_ERR_POSITION_UNCERTAIN` in `test_slew_and_track.py` (done). The gateway (mount_panel),
+astronomical activation (7.6) and C-astronomy removal (7.7) are deferred. No dual-protocol
+compatibility layer exists.
+
+### K.3.20 E493 — CDC regression suite migration to MOUNT v3 [root cause confirmed; client migrated; suite pending]
+
+**Owner execution (verbatim):** `make -C test test-cdc` → 222 collected, 217 setup errors, 5
+skipped, 2.35 s; every setup error `TransportError: handshake arity 4 != 8: '0,1,3,3'`.
+
+**Root cause (confirmed):** the firmware is MOUNT v3 (`PROTO_VERSION = 3`) and correctly
+answers the CDC client's v2 handshake (`0,<id>,2`) with the 4-field incompatibility response
+(`0,<id>,3,3`); the obsolete v2 client expected the 8-field handshake and aborted before any
+functional test. Not a production defect — no firmware change was made.
+
+**Correction (test-only):** `test/proto/client.py` rewritten to MOUNT v3 (18 commands,
+result codes `0/1/2/3/4/10/11/12/13`, 15-field `caps()`, 18-field degrees-based `state()`,
+`config_limits`/`slew_to`/`slew_and_track`/`tracking_*`/`move_axis`/`move_axis_renew`/
+`pulse_guide`/`stop`/`set_home`/`park`/`unpark`/`reset`), with a clear version-mismatch
+diagnostic; `test/proto/profiles.py` migrated to the 15-field CAPS contract. The historical
+coverage mapping and deferred astronomical integration are recorded in
+`docs/ASTRO01_7_5_MOUNT_V3_MIGRATION_ANALYSIS.md` §18.12.
+
+**Remaining (not owner-confirmed):** `test/proto/conftest.py` fixtures and the ~30 CDC test
+bodies must be migrated following the mapping (mechanical → v3; astronomical → Go in 7.6/1.8).
+The five opt-in-skipped tests stay skipped. ASTRO01.7.5.2 stays open.
+
+### K.3.21 E490/E494 + production integration corrections [implemented; validation pending]
+
+- **E490 (confirmed defect, fixed):** `proto_seen_slot_t.args` was `double[4]` while
+  SLEW_AND_TRACK passes five arguments. Enlarged to `PROTO_IDEM_MAX_ARGS` (5) and added
+  `nargs` bounds checks in `proto_action_lookup`/`proto_action_record` before copying or
+  comparing; the full-response replay ring is otherwise preserved.
+- **E494 (test client, fixed):** `ProtoClient._request` is refactored into `_request_id`
+  (returns the transaction id); `move_axis()` now returns the admitted authorization
+  transaction id (D30) for `move_axis_renew()`. A rejected MOVE_AXIS raises `DeviceError`
+  and yields no id.
+- **E478/E479 (lifecycle):** `lifecycle_set_operation` is now a complete no-op when ERROR is
+  latched — `operation_id`, `positioning_completed` and `termination_reason` are all
+  preserved, so stale admission initialization cannot overwrite a fault's outcome.
+- **E483 (snapshot):** `motors_state_snapshot` returns `bool`, acquires the control mutex
+  across the generator + continuous-component + state/lifecycle reads (single boundary), and
+  reports INTERNAL (never zero-valued components) when the mutex is unavailable. The finite
+  positioning path now stores the admitted signed cruise reference (`slew_body`), and the
+  snapshot reports it for SLEWING (E370/E376).
+- **MoveAxis-from-REST operation identity (D33/D30):** `motors_move_axis_authorize` now sets
+  `lifecycle_set_operation(auth_id)` (the originating MoveAxis transaction id) instead of `0`.
+- **CDC fixtures:** `test/proto/conftest.py` migrated to MOUNT v3 (degrees-based
+  `axis_position`, `slew_to(0,0)` homing, `at_home` exact-origin check, astronomy removed).
+
+**Remaining (not owner-confirmed):** the ~30 CDC test-file bodies still reference removed v2
+client methods and must be migrated following the §18.12 coverage mapping (mechanical → v3,
+astronomical → Go). The signed MoveAxis telemetry (DEF-07) and the fine-correction velocity=0
+phase distinction remain open. ASTRO01.7.5.2 stays open.
+
+### K.3.22 E495/E496 + CDC test-body migration [in progress; validation pending]
+
+- **E495 (fixture, fixed):** `_home_each_module` now invokes `unpark()` only when STATE is
+  `parked` (UNPARK is admitted only from PARKED, D28); STOP, confirmed rest and the existing
+  HOME reference are preserved.
+- **E496 (fixture, fixed):** `_home_timeout` derives the HOME duration from the public
+  capabilities (`max_slew_dps` + accel/decel) via the `goto_time` closed-form slew model plus
+  a fixed 30 s fine-correction margin and a 60 s floor; no internal step scale is recreated
+  and no timeout was inflated to conceal failures.
+- **Test bodies migrated:** `test_capabilities.py` (15-field CAPS), `test_state.py` (18-field
+  STATE), `test_val.py` (v3 result codes / invalid inputs), `test_prk.py` (PARK/UNPARK with
+  conditional UNPARK).
+
+**Remaining (not owner-confirmed):** `test_csv.py`, `test_stp.py`, `test_actions.py`,
+`test_man.py` (renewable MoveAxis + renewal helper), `test_limits.py`, `test_ref.py`,
+`test_trk.py`, `test_trk_preserve.py`, `test_session.py`, `test_move_axis_continuous.py`,
+`test_gui.py`, `test_guide_effect.py`, `test_phd_calibration.py`, `test_position_diagnostic.py`,
+`test_nvs_write.py` still reference removed v2 APIs; the 13 astronomical modules
+(`test_got*`, `test_mer`, `test_cfg`) are deferred to Go. ASTRO01.7.5.2 stays open.
+
+### K.3.23 E497–E500 + PARKED admission gap [in progress; validation pending]
+
+- **E497 (exact result codes, done):** `test_val.py` asserts `DeviceError.code` against named
+  constants (`RESULT_OUT_OF_RANGE`, `RESULT_INVALID_STATE`), not just "any rejection".
+- **E498 (preconditions, done):** the PulseGuide-duration test establishes an admissible
+  `tracking_start` session first, so the rejection is the duration, not the REST admission.
+- **E499 (PARKED, done):** `test_prk.py` asserts exact `INVALID_STATE` for SLEW_TO,
+  SLEW_AND_TRACK, TRACKING_START/UPDATE/STOP, and that STOP + CAPS/STATE/CONFIG_GET are
+  permitted while PARKED.
+- **E500 (config_rev, done):** `test_state.py` restores the revision regression — an accepted
+  CONFIG_LIMITS write advances `config_rev` and CONFIG_GET/STATE agree; a rejected write does
+  not (both under the `modify_limits` opt-in).
+- **PARKED admission gap (production, documented — not fixed, production freeze):**
+  `motors_move_axis_authorize` (no PARKED check), `motors_guide_admit`/PULSE_GUIDE and
+  `motors_set_current_as_home` (sets READY, unparking) do not reject PARKED, while
+  SLEW_TO/SLEW_AND_TRACK/TRACKING_* do. This violates D28/C.6 and requires owner approval
+  before a production correction. The PARKED tests therefore do not assert these three.
+
+### K.3.24 E501/E502 + E497/E500 completion [in progress; validation pending]
+
+- **E501 (production, owner-authorized, implemented):** PARKED admission corrected —
+  `motors_move_axis_authorize` rejects PARKED (`MOTOR_ERR_PARKED`), `motors_pulse_guide_start`
+  requires TRACKING (`MOTOR_ERR_NOT_READY` outside TRACKING) and still rejects PARKED, and
+  `motors_set_current_as_home` rejects PARKED without unparking. UNPARK (PARKED-only),
+  TRACKING_UPDATE/STOP (TRACKING-only), STOP (every state) and read-only diagnostics were
+  already correct.
+- **E497 (done):** `test_val.py` asserts exact codes; a syntactically valid negative
+  dimensioning is OUT_OF_RANGE, a NaN field is INVALID_REQUEST (strict decimal grammar).
+- **E500 (done):** `test_state.py` applies a genuinely different valid CONFIG_LIMITS candidate
+  (narrow RA), verifies `config_rev` advancement + CONFIG_GET/STATE agreement, restores the
+  original limits, and verifies a rejected write leaves limits and `config_rev` unchanged.
+- **E502 (done):** `test_state.py` compares STATE `boot_id` against the handshake identity
+  (`ProtoClient.boot_id`); CAPS no longer carries `boot_id`.
+- **E499 (completed):** `test_prk.py` now asserts exact `INVALID_STATE` for SLEW_TO,
+  SLEW_AND_TRACK, TRACKING_START/UPDATE/STOP, MOVE_AXIS (both axes), PULSE_GUIDE and SET_HOME
+  while PARKED, and that STOP + CAPS/STATE/CONFIG_GET remain available.
+
+**Remaining (not owner-confirmed):** the ~15 mechanical test bodies (`test_csv.py`,
+`test_stp.py`, `test_actions.py`, `test_man.py` + renewal helper, `test_limits.py`,
+`test_ref.py`, `test_trk.py`, `test_trk_preserve.py`, `test_session.py`,
+`test_move_axis_continuous.py`, `test_gui.py`, `test_guide_effect.py`,
+`test_phd_calibration.py`, `test_position_diagnostic.py`, `test_nvs_write.py`) still reference
+removed v2 APIs; the 13 astronomical modules are deferred to Go (mechanical assertions to be
+recorded in the coverage mapping, not blanket-skipped). ASTRO01.7.5.2 stays open.
+
+### K.3.25 E503 (SET_HOME REST) + E500 completion + E493 progress [in progress; validation pending]
+
+- **E500 (completed):** `test_config_rev_advances_on_accepted_write` now verifies all four
+  newly applied limits, wraps restoration in `try/finally`, and verifies restored limits and
+  revision consistency; a failed assertion cannot leave modified limits behind.
+- **E503 (verification — confirmed defect, correction proposed, NOT implemented):**
+  `motors_set_current_as_home` rejects PARKED (E501) but does **not** require REST: it calls
+  `motors_stop_and_wait()` from SLEWING/TRACKING, implicitly stopping an active operation and
+  re-referencing it. This violates D28/C.6 ("SET_HOME | REST"; "mechanical inactivity is
+  necessary"). Proposed smallest correction: after the PARKED check, reject
+  `motors_state.status != MOTORS_STATUS_READY` with `MOTOR_ERR_NOT_READY` (INVALID_STATE)
+  without stopping. Requires owner approval (E503 is verification-only).
+- **E493 progress:** migrated `test_csv.py` (v3 raw command ids) and `test_ref.py`
+  (SLEW_TO(0,0) HOME, SET_HOME deferred to host as destructive), bringing the migrated set to
+  `test_capabilities`, `test_state`, `test_val`, `test_prk`, `test_csv`, `test_ref`.
+
+**Remaining (not owner-confirmed):** `test_stp.py`, `test_actions.py`, `test_man.py`
+(+ renewal helper), `test_limits.py`, `test_trk.py`, `test_trk_preserve.py`, `test_session.py`,
+`test_move_axis_continuous.py`, `test_gui.py`, `test_guide_effect.py`, `test_phd_calibration.py`,
+`test_position_diagnostic.py`, `test_nvs_write.py`; the 13 astronomical modules require an
+explicit per-requirement Go disposition. ASTRO01.7.5.2 stays open.
+
+### K.3.26 E503 implemented + E504 + E493 progress [in progress; validation pending]
+
+- **E503 (production, owner-authorized, implemented):** `motors_set_current_as_home` now
+  returns `MotorResultCode` and requires REST — it rejects SLEWING/TRACKING/PARKED with
+  `MOTOR_ERR_NOT_READY` (→ INVALID_STATE) before any stopping or reference change, preserves
+  the active-fault rejection (`MOTOR_ERR_HARDWARE_ERROR` → INTERNAL) and the
+  position-uncertainty recovery (REST-only re-reference), and no longer implicitly stops an
+  active operation. Callers updated (`mount_limits.c`, `proto_action.c`). Host regression
+  added (`test_home_exact.py::test_set_home_rejected_while_slewing` and
+  `::test_set_home_from_rest_references_origin`, via `host_set_home`).
+- **E504 (done):** `test_ref.py` restores parameterized GO-HOME coverage from nonzero DEC and
+  multiple positions (SLEW_TO(0,0)); GO-HOME during tracking/GOTO is recorded for Go
+  integration validation.
+- **E493 progress:** migrated `test_csv.py`, `test_ref.py` (earlier) — the migrated set is
+  `test_capabilities`, `test_state`, `test_val`, `test_prk`, `test_csv`, `test_ref`.
+
+**Remaining (not owner-confirmed):** `test_stp.py`, `test_actions.py`, `test_man.py`,
+`test_limits.py`, `test_trk.py`, `test_trk_preserve.py`, `test_session.py`,
+`test_move_axis_continuous.py`, `test_gui.py`, `test_guide_effect.py`,
+`test_phd_calibration.py`, `test_position_diagnostic.py` (canonical-step based — requires
+degrees-based rewrite), `test_nvs_write.py`; the 13 astronomical modules require an explicit
+per-requirement Go disposition. ASTRO01.7.5.2 stays open.
+
+### K.3.27 E505 + E493 continued [in progress; validation pending]
+
+- **E505 (done):** `test_home_exact.py` adds SET_HOME rejection during TRACKING (session +
+  reference preserved), reference preservation after rejection, and explicit recovery from an
+  established `position_uncertain` condition while REST.
+- **E504 (done):** `test_ref.py` verifies arrival at the intermediate mechanical destination
+  before commanding the return HOME, over the parameterized signed destinations.
+- **E493 progress:** migrated `test_stp.py` (STOP), `test_trk.py` (TRACKING_START/UPDATE/STOP)
+  and `test_actions.py` (SLEW_TO absolute + SLEW_AND_TRACK composite). Migrated set:
+  `test_capabilities`, `test_state`, `test_val`, `test_prk`, `test_csv`, `test_ref`,
+  `test_stp`, `test_trk`, `test_actions`.
+
+**Remaining (not owner-confirmed):** `test_man.py` (+ renewal helper), `test_limits.py`,
+`test_trk_preserve.py`, `test_session.py`, `test_move_axis_continuous.py`, `test_gui.py`,
+`test_guide_effect.py`, `test_phd_calibration.py`, `test_position_diagnostic.py` (canonical-step
+→ degrees rewrite), `test_nvs_write.py`; the 13 astronomical modules (`test_got*`, `test_mer`,
+`test_cfg`) need an explicit per-requirement Go disposition (mechanical assertions preserved).
+ASTRO01.7.5.2 stays open.
+
+### K.3.28 E506/E507 build integration corrections [in progress; validation pending]
+
+**E506 (host linker, fixed):** the host harness lacked `motors_limits.c` (needed by
+`host_set_home` → `motors_set_current_as_home`). Added `motors_limits.c` and
+`main/utils/number_utils.c` (for `float_to_uint32`/`uint32_to_float`) to
+`test/host/Makefile`, and added a host no-op NVS stub (`test/host/stubs/nvs.h`,
+`nvs_open` → `ESP_ERR_NVS_NOT_FOUND`) so the production limit/validation logic runs
+against profile defaults without FLASH. No production behavior changed.
+
+**E507 (PROTO01 unit, fixed — partial):** `test/proto_unit/test_proto.c` referenced the
+removed `proto_mount_result_code` (string mapping) and obsolete v2 result constants. The
+string-mapping test was removed (the v3 mapping is `proto_motor_result_code(MotorResultCode)`,
+a static inline in `proto_internal.h`) and replaced in `test/proto_unit/test_dispatch.c` with
+the exact v3 mapping (0/1/2/3/4/10/11/12/13); `proto_query.c` was removed from the proto_unit
+Makefile. The `test_dispatch.c` 21-command wire contract and `stubs.c` mount stubs still
+require migration to the 18-command v3 catalog + motors stubs (remaining).
+
+### K.3.29 E505/E508/E509 + E507 continued [in progress; validation pending]
+
+- **E505 (done):** `test_set_home_rejected_while_tracking` is deterministic — it establishes
+  the position before starting a zero-base-velocity maintained session via the new
+  `host_tracking_start` wrapper (`motors_tracking_start(0,0,1,id)`), so the executed position
+  is stable while TRACKING; SET_HOME returns `MOTOR_ERR_NOT_READY` and the reference is
+  unchanged.
+- **E508 (restored):** `test_trk.py` regains tracking restart after stop, sustained tracking
+  with interleaved STATE queries, and executed mechanical displacement (±3%) — not merely the
+  commanded reference velocity.
+- **E509 (restored):** `test_stp.py` regains the actual-displacement precondition before STOP,
+  the STOP barrier (a new operation immediately after STOP), and repeated idle STOP preserving
+  the D33 lifecycle outcome.
+- **E507 (partial):** `test_proto.c` string mapping removed; `test_dispatch.c` gains the
+  `proto_motor_result_code` v3 mapping test; `proto_query.c` removed from the proto_unit
+  Makefile. The `test_dispatch.c` 21-command wire contract and `stubs.c` mount stubs still need
+  the 18-command v3 + motors-stub migration.
+
+**Remaining (not owner-confirmed):** the full `test_dispatch` migration (18-command wire
+contract + motors stubs), and the 10 mechanical CDC modules (`test_man`, `test_limits`,
+`test_trk_preserve`, `test_session`, `test_move_axis_continuous`, `test_gui`,
+`test_guide_effect`, `test_phd_calibration`, `test_position_diagnostic`, `test_nvs_write`) plus
+the 13 astronomical dispositions. ASTRO01.7.5.2 stays open.
+
+### K.3.30 E508/E509 completion + E493 continued [in progress; validation pending]
+
+- **E508 (completed):** `test_trk.py` now covers low-velocity and signed executed displacement
+  (±3%), the historical ~5 s sustained-tracking window, rejected updates preserving the active
+  session and admitted velocity, and tracking termination at a narrowed operational limit.
+- **E509 (completed):** module teardown fixtures no longer swallow STOP exceptions
+  (`_quiet` fixtures now propagate), and the restored STOP regressions (actual-displacement
+  precondition, STOP barrier, idle-STOP lifecycle) are preserved.
+- **E493 progress:** migrated `test_limits.py` (CONFIG_LIMITS apply/restore/reject),
+  `test_man.py` (renewable MOVE_AXIS: combined renewal, expiry without renewal, independent
+  axes) and `test_trk_preserve.py` (manual/timed corrections preserving the maintained
+  session). Migrated set (12): `test_capabilities`, `test_state`, `test_val`, `test_prk`,
+  `test_csv`, `test_ref`, `test_stp`, `test_trk`, `test_actions`, `test_limits`, `test_man`,
+  `test_trk_preserve`.
+
+**Astronomical disposition (13) — deferred to Go, not blanket-skipped:**
+
+| Modules | Requirement | Go coverage |
+|---|---|---|
+| `test_got.py`, `test_got_sites/speed/time/tracking/seq/guide/limits/flip/meridian.py` | GOTO, arrival, sites, UTC, tracking modes, meridian/flip, guide direction | ASTRO01.6 geometry/planning/rates/guide (validated); ASTRO01.7.6 activation; ASTRO01.8 end-to-end |
+| `test_mer.py` | pier side / meridian convention | ASTRO01.6 `pierSideFromDecAxis` |
+| `test_cfg.py` | site/UTC config (removed from wire) | D08/D34 (Go owns site/time) |
+
+Mechanical assertions inside these (executed-position accuracy, STOP, HOME) are preserved in
+the migrated mechanical modules.
+
+**Remaining (not owner-confirmed):** `test_session.py`, `test_move_axis_continuous.py`,
+`test_gui.py`, `test_guide_effect.py`, `test_phd_calibration.py`, `test_position_diagnostic.py`
+(canonical-step → degrees rewrite), `test_nvs_write.py`; and the `test_dispatch`/`stubs.c`
+18-command v3 migration (E507). ASTRO01.7.5.2 stays open.
+
+### K.3.31 E510–E512 correction [in progress; validation pending]
+
+- **E510 (done):** `_assert_displacement` now uses `abs(delta - expected) <= 0.03 *
+  abs(expected)`, and `test_tracking_signed_velocity` reuses it — the negative-displacement
+  bound-reversal is removed.
+- **E508 (completed):** `test_tracking_terminates_at_limit` now verifies REST, terminated
+  maintained tracking, `termination_reason == limit` and position within the narrowed limit.
+- **E511 (done):** `test_limits.py` restores DEC MoveAxis limit enforcement — the manual
+  correction is renewed with its original authorization id until the limit terminates it, and
+  the limit is verified to genuinely narrow the envelope.
+- **E512 (done):** `test_trk_preserve.py` restores parameterized per-axis manual corrections,
+  simultaneous both-axis manual corrections, signed timed corrections, and manual/redundant
+  cancellation preserving the maintained session.
+
+**Remaining (not owner-confirmed):** `test_session.py`, `test_move_axis_continuous.py`,
+`test_gui.py`, `test_guide_effect.py`, `test_phd_calibration.py`, `test_position_diagnostic.py`
+(degrees rewrite), `test_nvs_write.py`; the `test_dispatch`/`stubs.c` 18-command v3 migration
+(E507); the 13 astronomical dispositions remain deferred (not validated). ASTRO01.7.5.2 stays
+open.
+
+### K.3.32 E513–E515 host regression corrections [in progress; validation pending]
+
+**Owner execution (verbatim):** `make -C test/host test-all` (NRM-HA) → 287 executed, 280
+passed, 7 failed, 167.891 s. Compilation/linking succeeded (E506 validated for NRM-HA). All
+four SET_HOME tests passed (E503/E505 favorable host evidence). BFT/Monturita not run.
+
+- **E513 (fixtures migrated):** `test_unexpected_limit_invalidates_authorizations` uses an
+  admissible 2.0 deg/s (with a 0.4° limit); `test_power_loss_recovery_clears_admitted_components`
+  uses an effective B+M of 2.0 deg/s; `test_simultaneous_bmp_composition` uses
+  B=M=P=0.5 deg/s — all within the 2.5 deg/s continuous ceiling while preserving the original
+  regression intent.
+- **E514 (session preconditions):** the three idle-guide tests now establish a maintained
+  TRACKING session (via `_start_tracking` / `host_mount_tracking`) before the guide, matching
+  the D28/E501 PULSE_GUIDE TRACKING requirement.
+- **E515 (oracle corrected):** `test_move_axis_from_rest_resets_lifecycle` now expects the
+  originating authorization id (1) as the principal `operation_id` (D30/D33/E491), not 0.
+
+**E513 refinements (this revision):** `test_unexpected_limit_invalidates_authorizations` now
+asserts `termination_reason == LIMIT` (via `host_termination_reason`) and tightens the
+proximity to (0.3, 0.5)° so lease expiry (~0.5°) cannot produce a false positive;
+`test_power_loss_recovery_clears_admitted_components` uses B+M = 2.5 deg/s (1.25 + 1.25) so a
+stale component still makes the post-recovery guide exceed the ceiling and fail — the
+discrimination is preserved.
+
+### K.3.33 E516/E517 Monturita host regressions [corrected; validation pending]
+
+**Owner execution (verbatim):** `make -C test/host test-all` — NRM-HA 287/287 (163.900 s),
+BFT 287/287 (159.487 s), Monturita 287 executed / 276 passed / 5 failed / 6 skipped
+(153.649 s); total 861 / 850 passed / 5 failed / 6 skipped. E513–E515 now pass on all three
+profiles; E503/E505/E506 host validation succeeded.
+
+**E516/E517 root cause (confirmed):** Monturita (4:1) has `steps_per_dps = 4/1.8 = 2.222`, so
+at the finest MRES the pulse-budget capacity is `20000 / (2.222 × 128) ≈ 70.3 deg/s`, far above
+the 2.5 deg/s continuous ceiling. The D22 selective-rejection and velocity-above-dimensioning
+fixtures scaled their coefficients by the pulse-budget `_capacity()`, producing |velocities|
+(e.g. `0.4 × 70.3 ≈ 28 deg/s`) that the 2.5 deg/s ceiling rejects — the setup guide itself was
+inadmissible. On NRM-HA/BFT the pulse budget is below 2.5, so the ceiling is not reached.
+
+**Correction (test-only):** added `_effective_capacity()` = `min(_capacity(),
+max_continuous_dps)` and used it in `_assert_d22_rejection` and
+`test_velocity_above_dimensioning_accepted`. On Monturita this scales by the binding 2.5 deg/s
+ceiling; on NRM-HA/BFT the pulse budget remains the binding constraint (unchanged). No
+production, profile, ceiling or MRES change.
+
+### K.3.34 Owner host validation — E503/E505, E506, E513–E517 host-validated
+
+**Owner confirms:** all host regression tests pass across NRM-HA, BFT and Monturita. The
+E516/E517 effective-capacity fixture correction is accepted. No exact final test count or
+execution duration beyond the owner-supplied figures in K.3.33 is claimed here.
+
+**Host-validated (owner-confirmed):** E503/E505 (SET_HOME REST admission + host tests),
+E506 (host build/link), E513–E515 (continuous-ceiling / PULSE_GUIDE-TRACKING / MoveAxis
+operation-id fixtures), E516/E517 (Monturita effective-capacity fixtures).
+
+**Remaining (not owner-confirmed):** E507 (PROTO01 unit `test_dispatch.c` + `stubs.c`
+18-command migration), E493 (the 7 mechanical CDC modules: `test_session`,
+`test_move_axis_continuous`, `test_gui`, `test_guide_effect`, `test_phd_calibration`,
+`test_position_diagnostic`, `test_nvs_write`), and the 13 astronomical dispositions. The
+lifecycle/atomic-admission/coherent-snapshot/replay/logical-session findings (E478/E479,
+E482/E483, E486/E487, E492) remain open pending evidence. ASTRO01.7.5.2 stays open.
+
+### K.3.35 E507 dispatch suite migrated [in progress; validation pending]
+
+- `test/proto_unit/stubs.c` now stubs the MOUNT v3 motors entry points (with `g_slew_to_calls`,
+  `g_slew_and_track_calls`, `g_tracking_start/stop_calls`, `g_move_axis_calls`,
+  `g_set_home_calls`), adds a controllable per-axis renewal result (`stub_set_renew_results`)
+  for E492, and completes the canned profile with `max_continuous_dps = 2.5` and an `at_home`
+  snapshot.
+- `test/proto_unit/test_dispatch.c` is migrated to the 18-command v3 wire contract: handshake
+  proto 3, `MotorResultCode → wire` result mapping, the five-argument SLEW_AND_TRACK replay +
+  fifth-argument collision (E490), and the 18-command literal wire cases (CAPS/STATE/CONFIG_GET/
+  CONFIG_LIMITS/SLEW_TO/TRACKING_*/SLEW_AND_TRACK/MOVE_AXIS/RENEW/PULSE_GUIDE/STOP/SET_HOME/
+  PARK/UNPARK/RESET).
+
+**Note:** the exact CAPS/STATE literal wire cases are computed from the canned profile/stubs and
+require owner compilation to confirm the serialization matches the production handlers.
+
+**Remaining (not owner-confirmed):** the 7 mechanical CDC modules (`test_session`,
+`test_move_axis_continuous`, `test_gui`, `test_guide_effect`, `test_phd_calibration`,
+`test_position_diagnostic`, `test_nvs_write`) and the 13 astronomical dispositions. The
+lifecycle/atomic-admission/coherent-snapshot/replay/logical-session findings (E478/E479,
+E482/E483, E486/E487, E492) remain open. ASTRO01.7.5.2 stays open.
+
+### K.3.36 E492 correction + E507 renewal coverage [in progress; validation pending]
+
+- **E492 (production, owner-authorized, implemented):** `proto_handle_move_axis_renew` no
+  longer maps every non-OK result to per-axis `13`. An internal failure
+  (`MOTOR_ERR_HARDWARE_ERROR` on either axis) now returns the command-level `INTERNAL` (4)
+  response; only `MOTOR_ERR_INVALID_AUTHORIZATION` produces per-axis `13`. A partial renewal
+  (one axis renewed, the other failed internally) is reported as INTERNAL — the successful
+  axis's deadline is already extended and is not rolled back.
+- **E507 renewal coverage (added):** `test_dispatch.c` now exercises combined renewal outcomes
+  (both OK, RA/DEC independently rejected, both rejected), zero-id forwarding, command-level
+  internal failure, identical replay without re-execution, and renewal collision — using the
+  controllable `stub_set_renew_results`/`g_renew_calls` (no duplicated authorization logic).
+  `test_rejection_side_effects` now uses a controlled `motors_slew_to` result to verify the
+  OUT_OF_RANGE mapping, and `test_malformed_not_executed` verifies a malformed request never
+  invokes the motor operation.
+
+### K.3.37 E518 + E492/E507 final verification [in progress; validation pending]
+
+- **E518 (fixed):** `test_payload_field_errors` now uses a genuinely malformed
+  TRACKING_UPDATE request (`7,3,1,0,99` — extra field) instead of the structurally valid
+  `7,3,1,99`.
+- **E492 (hardened):** `proto_handle_move_axis_renew` treats any non-`MOTOR_OK`, non-
+  `MOTOR_ERR_INVALID_AUTHORIZATION` per-axis result (including `MOTOR_ERR_HARDWARE_ERROR`) as
+  the command-level `INTERNAL` response — no unexpected non-OK result is reported as a
+  successful renewal.
+- **E507 id forwarding:** `stubs.c` now captures the forwarded per-axis authorization ids
+  (`stub_last_ra/dec_renew_id`), and `test_dispatch.c` asserts original-id forwarding
+  (including zero ids) via `test_renewal_id_forwarding`.
+
+### K.3.38 E519 + E492/E507 completion [in progress; validation pending]
+
+**Owner execution (verbatim):** `make -C test test-proto` — C parser/framing 124 checks 0
+failures; C dispatch 101 checks 0 failures; Python client 11 tests, 5 errors (all MOUNT v2
+handshake fixtures). The C validation is recorded; the complete `test-proto` target is **not**
+marked passed (the Python errors remain to be re-validated).
+
+- **E519 (fixed):** `test/proto/client_checks.py` migrated to MOUNT v3 (proto 3 handshake
+  fixtures) and adds an explicit MOUNT v2 incompatible-version rejection test (the normative
+  four-field `0,1,3,2` response).
+- **E492/E507 (completed):** `test_dispatch.c` now covers RA and DEC internal failure →
+  INTERNAL, and identical INTERNAL-response replay without additional motor calls.
+
+### K.3.39 Owner validation — host + PROTO01 accepted
+
+**Owner confirms:** the complete `make -C test test-proto` target now passes (E507, E518, E519
+validated), and all host regression tests pass across NRM-HA, BFT and Monturita (previously
+recorded). No final execution counts or durations beyond the owner-supplied figures are claimed
+here. The favorable E490/E492 protocol regression evidence is recorded without claiming
+complete integrated or physical validation.
+
+**Owner-validated:** E507 (PROTO01 dispatch suite), E518 (malformed-request fixture),
+E519 (Python client handshake migration); plus the earlier host-validated E503/E505, E506,
+E513–E517.
+
+### K.3.40 E493 completion — the seven mechanical CDC modules + astronomical disposition
+
+**E493 (completed):** the seven remaining mechanical CDC modules are migrated to MOUNT v3 and
+the astronomical CDC tests are given an individual disposition.  No firmware or mount_panel
+change; this is test-migration only.
+
+- `test_session.py` — a long mixed *mechanical* session (TRACKING_START → signed PULSE_GUIDE →
+  TRACKING_STOP → SLEW_TO → STOP → PARK/UNPARK → SLEW_TO(0,0)); site/time, celestial guide
+  directions and tracking modes dropped (Go).
+- `test_move_axis_continuous.py` — degrees-based quantitative MoveAxis executor: constant-speed
+  proportionality, 10/20 Hz re-authorization (no rejection), variable-speed sequences, extremely
+  low speed + prompt STOP, axis independence, maximum-speed (one/both axes) and lifecycle
+  (STOP-keeps-position-exact, SLEW_TO-rejected-INVALID_STATE, PARK-preempts).  Positions are
+  asserted in executed degrees (D32); the sub-step fractional-accumulation property is
+  host-covered (`test_step_generator.py`).  Renewable authorization is exercised via
+  MOVE_AXIS_RENEW with the originating id.
+- `test_gui.py` — signed PULSE_GUIDE on both axes, signed velocity, duration-controlled
+  completion, rejection while parked / without tracking, ceiling rejection; guide-rate config
+  and celestial directions dropped (D34).
+- `test_guide_effect.py` — PULSE_GUIDE displacement ≈ velocity × duration, slow-velocity
+  "never accepts without moving", signed direction, position-exactness; pier-side/flip/limit
+  geometry dropped (Go/host).
+- `test_phd_calibration.py` — a mechanical calibration-like signed-correction sequence (West/
+  East on RA, North/South on DEC) over one session, asserting baseline drift, per-pulse degree
+  displacement and net-zero symmetric return; the precise step/quantum counts and the
+  direction-selection/backlash ordering are host/Go-covered.
+- `test_position_diagnostic.py` — degrees-based diagnostic (round-trip net-zero, continuous
+  MoveAxis, simultaneous MoveAxis, HOME-returns-to-origin); step/microstep observations dropped
+  (host-covered).
+- `test_nvs_write.py` — repeated CONFIG_LIMITS NVS writes (the only remaining wire-reachable
+  NVS write, C.6-rest) then tracking-advance validation; the v2 "site write during active
+  tracking" path is removed (D08/D34), so the FLASH-write-concurrent-with-step-stream property
+  is now hardware/bench only.
+
+**Individual astronomical disposition (12 files, deferred to Go — D06/D07/D08/D34):** the v2
+astronomical CDC tests are preserved on disk but excluded from collection by a documented
+`collect_ignore` in `test/proto/conftest.py`.  This is an explicit deferral, not a
+capability-driven skip: those assertions can never run against a v3 mount and are covered by the
+Go ASTRO01.6 geometry/tracking-rate/guide-direction tests plus 7.6/1.8 integration
+(`test_cfg`→site/time D08; `test_got*`/`test_mer`→GOTO/flip/pier-side/meridian/sites/speed/time
+→ geometry + DestinationSideOfPier; `test_got_tracking`→SLEW_AND_TRACK already in
+`test_actions.py`; `test_got_guide`→removed, v3 PULSE_GUIDE requires TRACKING; `test_got_limits`
+→ mechanical limits already in `test_limits.py`).  The standalone `smoke.py` tool was migrated
+to the v3 client.  No historical assertion was silently deleted.
+
+**E508/E509/E511/E512 (already complete in the migrated files):** `test_trk.py`
+(`test_tracking_terminates_at_limit`), `test_stp.py` (`test_stop_preserves_position` with the
+actual-displacement precondition), `test_limits.py` (`test_dec_move_axis_stops_at_limit`),
+`test_trk_preserve.py` (parameterized per-axis manual corrections).
+
+### K.3.41 Production findings review — E478/E479, E482, E483, E486, E487 (source evidence)
+
+Reviewed separately against production code; none is closed merely because host or protocol unit
+tests pass.  The earlier "E478/E479 closed / E483/E487 fully implemented" wording was premature
+and is corrected here.
+
+- **E478/E479 (admission + fault-publication ordering) — OPEN, safety-proven not atomic.** The
+  ERROR guard is necessary but **not sufficient** evidence of atomic admission.  Proven pieces:
+  `motors_enter_hardware_fault` (`motors_enter_error_state.c:43`) latches the fault flag and
+  publishes ERROR + generator inhibit under `motors_state_lock`, then calls
+  `motors_mark_termination_reason(MOTORS_TERM_FAULT)` (first-wins, `motors_motion_task.c:1338`);
+  `lifecycle_set_operation` (`motors_motion_task.c:263`) is a complete no-op while ERROR, so it
+  cannot reset a latched FAULT to NONE.  **Residual (not proven atomic):** the fault re-check at
+  `motors_motion_task.c:1090`/`:1147` is not atomic with `lifecycle_set_operation` at
+  `:1104`/`:1152` — an asynchronous fault can land between the successful generator publication,
+  the pending-intent publication and the operation-identity publication, so an operation can
+  `return OK` while the mount latches ERROR + FAULT concurrently.  This is safe (the fault
+  inhibits the generator; the coordinator consumes pending intent only under `active && pending`;
+  `termination_reason` stays FAULT first-wins), but it is a residual theoretical
+  fault-ordering race, not a proven-atomic admission.  Recorded, non-blocking (the analysis §18.9
+  race), not closed.
+
+- **E482 (REST-only TRACKING_START + pre-validation) — IMPLEMENTED, one residual.** 
+  `motors_tracking_start` (`motors_motion_task.c:1161`) runs `tracking_params_valid` (dimensioning
+  + D22 base velocities via `continuous_combinations_fit`, `:1020`) before any side effect and
+  requires REST (refuses TRACKING, `:1178`).  `tracking_establish` (`:766`) = `motors_continuous_start`
+  (session) + `motors_continuous_set_base` (publish).  **Residual:** a publication failure in the
+  second call (e.g. a concurrent fault) leaves `s_continuous_active` set with base 0, but the fault
+  latches ERROR so the partial session is inert; not a safety defect, but the partial-session
+  cleanup on fault is not explicit.  No change proposed (production frozen).
+
+- **E483 (coherent snapshot) — IMPLEMENTED, one ordering gap.** `motors_state_snapshot`
+  (`motors_motion_task.c:1244`) captures generator snapshots, continuous components and published
+  state + lifecycle under `motors_control_lock` (then `motors_state_lock` nested).  **Gap:** `out->power`
+  is `motors_has_power()` read **after** `motors_control_unlock()` (`:1288` vs `:1276`), so power
+  (a cached value updated by the asynchronous runtime probe) is sampled outside the mutex
+  boundary.  It is not a continuous/generator component, so this is a staleness gap, not a
+  coherence-of-motion defect; recorded, not corrected (production frozen).
+
+- **E486 (replay) — unit-tested; integrated replay pending.** `proto_seen_slot_t.response`
+  (`proto_session.c:38`) stores the complete recorded response and `proto_action_lookup` (`:114`)
+  replays it for a matching (id, cmd, args) without re-execution — validated by the E507 dispatch
+  tests.  **Distinction:** the unit tests prove duplicate-response behavior; the integrated replay
+  (gateway retry → ring) and the session-clear-on-replacement lifecycle remain pending 7.5.4/7.5.5.
+
+- **E487 (session replacement) — IMPLEMENTED for DTR-deassert; scope recorded.** `proto_on_conn(false)`
+  (`proto_init.c`) co-locates `proto_session_reset()` with
+  `motors_invalidate_move_axis_authorizations()`.  `motors_invalidate_move_axis_authorizations`
+  clears unconditionally and latches a fault on publication failure (no silent path).  **Scope:**
+  DTR-deassert is the sole USB-CDC logical-session boundary — reboot clears all RAM state, a
+  repeated handshake on the same session is not a replacement (analysis §18.7), and ordinary
+  communication loss does not invalidate (authorizations expire by deadline, D24).  The "every
+  logical session replacement invalidates" claim therefore holds only because DTR-deassert is the
+  single replacement signal for this transport; no global watchdog or redundant session machinery
+  is introduced (and none is proposed).
+
+**Conclusion:** no confirmed production **defect** requires a code correction or owner
+authorization; the residuals above are documented theoretical/ordering gaps, not safety defects.
+E478/E479 are **reopened** (safety-proven, atomicity not proven); E482/E483/E486/E487 remain
+implemented-but-open pending integrated gateway validation (7.5.4/7.5.5) and physical/bench
+validation.  ASTRO01.7.5.2 stays open.
+
+### K.3.42 Modified-file inventory (ASTRO01.7.5.2 test migration)
+
+Test-only and documentation changes (no firmware or mount_panel change):
+
+- `test/proto/test_session.py`, `test/proto/test_move_axis_continuous.py`,
+  `test/proto/test_gui.py`, `test/proto/test_guide_effect.py`,
+  `test/proto/test_phd_calibration.py`, `test/proto/test_position_diagnostic.py`,
+  `test/proto/test_nvs_write.py` — migrated to MOUNT v3 (mechanical, degrees-based).
+- `test/proto/conftest.py` — `collect_ignore` for the 12 deferred astronomical CDC tests.
+- `test/proto/smoke.py` — migrated to the v3 client.
+- `test/README.md` — structure updated (migrated mechanical modules; deferred astronomical files).
+- `docs/ASTRO01_7_5_MOUNT_V3_MIGRATION_ANALYSIS.md` §18.12–18.13 — completion + validation
+  milestones + individual astronomical disposition.
+- `docs/ASTRO01_AUDIT.md` — K.3.40–K.3.42.
+
+**Owner-side validation commands (CDC, real hardware — HOME-preservation rules apply):**
+
+```sh
+make -C test test-cdc NRM_TEST_PROFILE=nrm_ha
+make -C test test-cdc NRM_TEST_PROFILE=bft
+make -C test test-cdc NRM_TEST_PROFILE=monturita
+# optional: the deferred astronomical files must not be collected (collect_ignore):
+cd test/proto && python3 -m pytest --collect-only -q
+# the migrated continuous-MoveAxis group alone:
+make -C test test-cdc-move-axis NRM_TEST_PROFILE=nrm_ha
+```
+
+No test was executed, built, flashed or run against hardware by this audit; the owner performs
+all execution manually.
+
+### K.3.43 E520/E521 CDC fixture corrections + E512 sub-coverage
+
+**E520 (MoveAxis maximum, corrected — test-only).** `test_move_axis_continuous.py` derived its
+maximum manual velocity from CAPS `max_continuous_dps` (2.5 deg/s), conflating three independent
+approved parameters: the MoveAxis functional ceiling (2.0, `MOTORS_MOVE_AXIS_MAX_DPS`), the
+mechanical continuous ceiling (2.5, `max_continuous_dps`, the D22 B+M+P bound) and the
+experimental MRES dimensioning speed (3.0, `MOTORS_MOVE_AXIS_MRES_DPS`).  The 0.85 fraction of
+2.5 (2.125 deg/s) and the maximum-speed 2.5 deg/s were inadmissible MoveAxis requests.  Corrected
+to `_max_dps(caps) = min(2.0, max_continuous_dps)` with a module constant
+`_MOVE_AXIS_MAX_DPS = 2.0`; `test_position_diagnostic.py` now uses the same ceiling for its
+conservative manual rates.  Maximum-speed and signed-displacement coverage preserved.  No
+production, profile or ceiling change.
+
+**Flagged production discrepancy (source evidence, owner authorization required for any fix):**
+the v3 MoveAxis admission path (`motors_move_axis_authorize` → `motors_continuous_start`/
+`motors_continuous_set_manual` → `continuous_combinations_fit`, `motors_motion_task.c:297`/`:483`)
+enforces only `max_continuous_dps` (2.5) on the B+M combination; it does **not** separately
+enforce `MOTORS_MOVE_AXIS_MAX_DPS` (2.0).  `MOTORS_MOVE_AXIS_MAX_DPS` is checked only in the
+obsolete v2 entry points (`motors_move_axis_speed.c:36`/`:89`).  A MoveAxis setpoint of e.g.
+2.4 deg/s (base 0) is therefore admitted over the wire, contradicting the normative MoveAxis
+ceiling (2.0, PROTO01 `MoveAxis ±2 deg/s`).  This was flagged as unresolved in §16.3 and is now
+confirmed.  **Minimal proposed correction (not applied):** reject `|velocity_dps| >
+MOTORS_MOVE_AXIS_MAX_DPS` at the top of `motors_move_axis_authorize` with `MOTOR_ERR_OUT_OF_RANGE`,
+before the continuous admission.  No change is made (production frozen); this requires an
+explicit owner decision on whether the v3 MoveAxis path must enforce the 2.0 functional limit
+separately from the 2.5 continuous ceiling.
+
+**E521 (renewable measurement fixtures, corrected — test-only).** `_measure_axes()` and
+`_run_sequence()` started renewal only after the first-displacement observation, so a slow first
+step could let the 250 ms authorization expire before measurement.  Corrected: renewal now runs
+from the instant the authorization is granted (covering the initial displacement detection), each
+per-axis renewal outcome is verified (`_renew` asserts `ra_outcome`/`dec_outcome == 0` for active
+axes), and an expired authorization is asserted, never silently re-authorized.  The tolerance
+model no longer cites the obsolete double-buffered ~40 ms batch debt: it is grounded in the REF02
+GPTimer executor (Q28.36, one emission opportunity ~50 µs) plus the CDC cancel/STATE round-trip
+(`_COMMIT_S = 0.02`) and a fixed degree quantization floor (`_QUANT_DEG = 0.01`).  The single
+outstanding-request contract is preserved (one combined MOVE_AXIS_RENEW per call).
+
+**E512 sub-coverage (added).** `test_trk_preserve.py` now also asserts (a) natural PULSE_GUIDE
+expiry leaves the maintained session intact (`test_pulse_guide_expiry_preserves_tracking`,
+parameterized per axis), and (b) cancelling a manual correction does not cancel an unrelated
+timed correction (`test_manual_cancellation_preserves_timed_correction`).
+
+**E508/E509/E511/E512 verified against actual test bodies:** E508
+(`test_trk.py::test_tracking_terminates_at_limit` — narrowed limit, `termination_reason == "limit"`,
+`finally` restore + STOP), E509 (`test_stp.py::test_stop_preserves_position` — actual-displacement
+precondition before STOP), E511 (`test_limits.py::test_dec_move_axis_stops_at_limit` — renewal-until-
+limit, `termination_reason == "limit"`, `finally` restore + STOP), E512 (`test_trk_preserve.py`
+per-axis manual/timed composition + the two additions above).  The twelve deferred astronomical
+files remain preserved under `collect_ignore`; their validated Go ASTRO01.6 math is distinguished
+from the pending integrated 7.6/1.8 regression coverage.
+
+### K.3.44 CDC collection accepted + E522 MoveAxis ceiling enforced + E521 timing
+
+**Owner confirms:** `python3 -m pytest --collect-only -q` succeeds — recorded as successful CDC
+*collection* (the migrated modules import and collect cleanly), **not** functional CDC validation
+(no hardware execution is claimed).
+
+**E522 (owner-authorized, production + tests).** The confirmed MoveAxis functional-ceiling defect
+(K.3.43) is corrected in `motors_move_axis_authorize` (`main/motors/motors_motion_task.c`): a
+non-finite or `|velocity_dps| > MOTORS_MOVE_AXIS_MAX_DPS` (2.0) request now returns
+`MOTOR_ERR_OUT_OF_RANGE` **before** any admission or publication side effect, never replacing an
+already-admitted correction or authorization.  The boundary is inclusive (±2.0 admitted).
+Preserved unchanged: finite-value validation, signed velocities, the D22 composition checks, the
+selected-MRES pulse budget and fixed StealthChop.  The three independent parameters remain
+distinct (MoveAxis 2.0 / continuous 2.5 / MRES dimensioning 3.0).  The wire result is
+`MOTOR_ERR_OUT_OF_RANGE` → `PROTO_RESULT_OUT_OF_RANGE` (10) via `proto_motor_result_code`
+(`main/proto/proto_internal.h`).
+
+**E522 host regression tests (added, `test/host/test_move_axis_authorization.py`):**
+`test_ceiling_admits_signed_within_range`, `test_ceiling_inclusive_boundary` (±2.0),
+`test_ceiling_rejects_immediately_above` (±2.01 → OUT_OF_RANGE, no session/auth/motion),
+`test_ceiling_rejected_replacement_preserves_authorization` (auth id + deadline + renewability
+preserved), `test_ceiling_rejects_nonfinite` (NaN/Inf → OUT_OF_RANGE).  No broader production
+change.
+
+**E521 (timing documentation corrected — test-only).** The fixture no longer claims renewal
+starts immediately upon admission: the first renewal follows two MOVE_AXIS requests plus the
+`wait_slewing`/`axis_position` reads (a bounded interval of four sequential CDC round-trips, far
+below the 250 ms lifetime).  The REF02 timing distinction is corrected: the emission-opportunity
+tick is **25 µs** (`gen_hw_tick_period()` = `GEN_EMIT_US`), and the normal per-axis pulse budget
+is **20 000 pulses/s** (`GEN_NORMAL_PULSE_HZ = 1e6/(2×25)`, i.e. one pulse every two 25 µs
+ticks).  Individual per-axis renewal-outcome assertions are preserved; an expired authorization
+is never silently resurrected.
+
+**Remaining findings preserved open:** E478/E479, E482/E483 and E486/E487 remain open per K.3.41;
+no concurrent-safety guarantee is described as proven beyond the documented source evidence.
+
+### K.3.45 E522 owner-validated (host + PROTO01)
+
+**Owner confirms** both regression targets pass after the E522 production correction:
+`make -C test/host test-all` and `make -C test test-proto`.  Recorded as owner-validated; no exact
+execution count or duration is invented.  E522 (MoveAxis functional-ceiling enforcement in
+`motors_move_axis_authorize` + its host regression tests) is thereby owner-validated at the host
+and PROTO01 level; the CDC (hardware) level remains pending.
+
+### K.3.46 Final production audit — outstanding findings
+
+A complete source-level review of the outstanding findings.  Each is classified as **verified
+correction** (source evidence confirms the fix), **unresolved hypothesis** (documented residual,
+safe but not proven atomic), or **deferred integration** (implemented, awaiting gateway/hardware
+validation) — never "closed" merely because host or protocol unit tests pass.
+
+**E478 — Lifecycle synchronization — verified correction.**
+- *Evidence:* `s_operation_id`/`s_positioning_completed`/`s_termination_reason` are guarded by
+  `motors_state_lock` (`lifecycle_set_operation` `motors_motion_task.c:263`, `motors_mark_termination_reason`
+  `:1338`, accessors `:1313-1332`); `motors_mark_termination_reason` is first-wins (only sets when
+  NONE); `lifecycle_set_operation` is a no-op while ERROR.
+- *Contract:* D33/E375 (principal-operation lifecycle projected in STATE).
+- *Ordering:* lifecycle writes and the fault path (`motors_enter_hardware_fault`, `motors_enter_error_state.c:43`)
+  both serialize on `motors_state_lock`, so a latched FAULT is never reset to NONE by a later admission.
+- *Status:* the original E478 concern (a lifecycle reset overwriting a latched FAULT) is fixed at source.
+- *Correction:* none.
+- *Coverage:* host `test_move_axis_authorization.py::test_unexpected_limit_invalidates_authorizations`
+  (termination_reason == LIMIT) and the fault-invalidation cases.
+
+**E479 — Atomic operation admission — unresolved hypothesis (safe, non-atomic).**
+- *Evidence:* `motors_slew_and_track` (`:1039-1108`) and `motors_tracking_start` (`:1161-1195`)
+  re-check `motors_has_hardware_fault()`/`motors_status_is_error` after generator publication, but
+  that check is **not** atomic with `lifecycle_set_operation`; the coordinator checks `gen_hw_fault()`
+  first each loop (`:1903`) and consumes pending intent only under `active && pending` (`:1861`).
+- *Contract:* D28/D33; the §18.9 residual race.
+- *Ordering:* admission → generator publication → fault re-check → `lifecycle_set_operation`.  An
+  asynchronous fault may land between the re-check and the identity publication, so an operation can
+  `return OK` while the mount concurrently latches ERROR + FAULT.
+- *Status:* safe but not proven atomic (fault inhibits the generator; `termination_reason` is
+  first-wins FAULT; pending intent is not consumed under fault).  **Not closed.**
+- *Correction:* none required (the residual is theoretical; tightening it would add lock nesting
+  that KISS/YAGNI rejects).
+- *Coverage:* host `test_slew_and_track.py` fault-ordering cases; a fault-during-composite case
+  documents the residual (no code change).
+
+**E482 — Initial tracking establishment — verified correction (one residual).**
+- *Evidence:* `motors_tracking_start` validates `tracking_params_valid` (dimensioning + D22 base
+  velocities, `:1020-1033`) before any side effect and requires REST (`:1178`); `tracking_establish`
+  (`:766-782`) = `motors_continuous_start` + `motors_continuous_set_base` + the `ra_speed`/`dec_speed`
+  publish; `motors_tracking_update` refuses unless TRACKING (`:1199`).
+- *Contract:* D29 (atomic TRACKING_START), D22 (base velocities), D28 (REST-only).
+- *Ordering:* pure pre-validation → control mutex → state-dependent checks → establish → lifecycle.
+- *Status:* the atomic pre-validation is in place.  Residual: a publication failure in the second
+  `tracking_establish` call leaves `s_continuous_active` set with base 0, but the fault latches ERROR
+  so the partial session is inert.
+- *Correction:* none (fault-path cleanup; production frozen).
+- *Coverage:* host `test_unified_tracking.py` / `test_slew_and_track.py` TRACKING_START admission and
+  rejected-candidate-preserves-state cases.
+
+**E483 — Coherent STATE snapshot — verified correction (one ordering gap).**
+- *Evidence:* `motors_state_snapshot` (`:1244-1306`) captures generator snapshots + continuous
+  components under `motors_control_lock`, then published state + lifecycle under `motors_state_lock`
+  (nested); `proto_handle_state` serializes after release and returns INTERNAL when the control mutex
+  is unavailable.  `out->power` (`:1288`) is `motors_has_power()` read **after** `motors_control_unlock()`
+  (`:1276`), and `motors_has_power()` (`motors_power.c:30`) returns a cached non-atomic `static bool`
+  written by the async probe.
+- *Contract:* D32/E483 (one coherent 18-field pass under the existing locks).
+- *Ordering:* control mutex → generator + continuous → state lock → published state/lifecycle → unlock
+  → power (outside; cached async liveness value).
+- *Status:* coherence-of-motion is verified; power is a liveness indicator, not a motion component, so
+  the outside-mutex read is a benign staleness gap, not a coherence defect.
+- *Correction:* none required (production frozen; moving the read inside the mutex would not change the
+  cached value's staleness).
+- *Coverage:* PROTO01 dispatch snapshot cases (18-field layout, no zero-fill → INTERNAL on mutex failure).
+
+**E486 — Integrated replay semantics — deferred integration (unit-verified).**
+- *Evidence:* `proto_seen_slot_t.response` (`proto_session.c:38`) stores the complete recorded
+  response; `proto_action_lookup` (`:114`) returns REPLAY for a matching (id, cmd, args) without
+  re-execution; `proto_action_record` (`:156`) stores it; `proto_session_reset` (`:94`) clears the ring.
+- *Contract:* PROTO01_COMMON §4 (complete-response replay for the write set), D24/D30 (no double-renew).
+- *Ordering:* dispatch → lookup (REPLAY/COLLISION/MISS) → execute+record on MISS only.
+- *Status:* duplicate-response behavior is unit-verified (E507); the integrated gateway-retry → ring and
+  session-clear-on-replacement are **deferred** to 7.5.4/7.5.5.
+- *Correction:* none (the ring is complete).
+- *Coverage:* E507 `test_dispatch.c` replay + collision cases (present); integrated gateway replay
+  deferred.
+
+**E487 — Logical session replacement and authorization invalidation — verified for the boundary.**
+- *Evidence:* `proto_on_conn(false)` (`proto_init.c:12-23`) co-locates `proto_session_reset()` with
+  `motors_invalidate_move_axis_authorizations()`; that function (`motors_motion_task.c:602`) removes only
+  the renewable manual components + authorizations, latches a fault on publication failure, and no-ops
+  without authorizations; base tracking and unrelated timed corrections are preserved.
+- *Contract:* PROTO01_COMMON §8, E467 (selective invalidation), D24/D30.
+- *Ordering:* DTR-deassert → ring+handshake reset + selective invalidation.  Reboot clears RAM; a
+  repeated handshake is not a replacement; ordinary comm-loss expires by deadline (no invalidation).
+- *Status:* verified for DTR-deassert as the sole USB-CDC logical-session boundary; the gateway-side
+  reconciliation is deferred to 7.5.4.
+- *Correction:* none (no redundant watchdog/session machinery).
+- *Coverage:* host `test_session_replacement_selective_invalidation` and
+  `test_session_replacement_noop_without_auth` (present); CDC session-replacement deferred.
+
+**E521 — CDC renewal timing — verified correction.**
+- *Evidence:* the fixture renews from the first poll; the first renewal follows two MOVE_AXIS requests
+  plus the `wait_slewing`/`axis_position` reads (a bounded interval of ~4 sequential round-trips, far
+  below the 250 ms lifetime); `_renew` verifies each per-axis outcome and never resurrects an expired
+  authorization; the tolerance model is grounded in REF02 (25 µs tick, 20 000 pulses/s budget) + the CDC
+  round-trip.
+- *Contract:* D24/D30 (250 ms renewable authorization), the single outstanding-request contract.
+- *Ordering:* authorize → bounded initial interval → first renew → subsequent renews → cancel.
+- *Status:* verified (renewal covers the observation window; outcomes verified; no silent resurrection).
+- *Correction:* none.
+- *Coverage:* `test_move_axis_continuous.py` quantitative cases + `test_man.py` renewal cases.
+
+### K.3.47 CDC readiness review + owner-side validation commands
+
+**Safe execution.** The migrated suite preserves the HOME safety invariants: `home_to_origin`
+returns to the *existing* origin via SLEW_TO(0,0) and never redefines HOME; `_ensure_safe`/
+`_abort_on_unsafe_state` abort (non-zero exit) on ERROR or `position_uncertain`; `_settle` stops
+before/after each test; `modify_limits` and `nvs_write` opt-ins gate persistent-limit and FLASH-write
+tests.  The twelve deferred astronomical files remain under `collect_ignore` (never collected against
+a v3 mount).
+
+**Valid mechanical inputs.** MoveAxis manual velocities are bounded by the 2.0 deg/s functional
+ceiling (E520/E522); tracking base and PULSE_GUIDE velocities stay within the 2.5 deg/s continuous
+ceiling (D22); the diagnostics use conservative fractions.  No inadmissible velocity is requested.
+
+**Authorization renewal.** `_renew` verifies each per-axis outcome; `_measure_axes`/`_run_sequence`
+renew across the whole observation window; an expired authorization is asserted, never re-authorized.
+
+**Reliable STOP cleanup.** `_settle` and `_abort_on_unsafe_state` teardown stop and confirm rest;
+limit-mutating tests restore limits in `finally` with a trailing STOP.
+
+**Owner-side validation commands (exact):**
+
+```sh
+# Collection (import/collect only — NOT functional validation):
+cd test/proto && python3 -m pytest --collect-only -q
+
+# Host (production C, no hardware):
+make -C test/host test-all
+
+# PROTO01 unit (no hardware):
+make -C test test-proto
+
+# CDC functional (real hardware, one profile at a time; HOME-preservation rules apply):
+make -C test test-cdc NRM_TEST_PROFILE=nrm_ha
+make -C test test-cdc NRM_TEST_PROFILE=bft
+make -C test test-cdc NRM_TEST_PROFILE=monturita
+# or all three in sequence (distinct ports):
+make -C test test-cdc-all SERIAL_NRM_HA=/dev/cu.usbmodemXXXX SERIAL_BFT=/dev/cu.usbmodemYYYY \
+    SERIAL_MONTURITA=/dev/cu.usbmodemZZZZ
+```
+
+**Required hardware preconditions:** the target mount flashed with the firmware (one ESP32 connected
+for flashing), the 12 V motor rail on (VM feeds the TMC2209s), and a valid mechanical HOME reference
+(`position_uncertain == false`) established with SET_HOME before running; the CDC suite auto-detects the
+port by USB VID/PID and never redefines HOME.  Collection success, host/PROTO01 validation and CDC
+functional/physical validation are distinct and reported separately.
+
+### K.3.48 Final audit residuals — refined conclusions (supersedes K.3.46 classifications)
+
+A deeper source-level review yields concrete answers per residual: the admission commitment point is
+identified; two residuals are **verified-not-a-defect**; one residual is a **confirmed coherence gap**
+with a smallest correction; one residual is **preserved/deferred**.  No conclusion is repeated merely
+for form — each resolves or narrows the prior wording.
+
+**E478/E479 — admission commitment point (verified: no confirmed defect).**
+- *Commitment point:* for SLEW_TO / SLEW_AND_TRACK it is `slew_body` (where `motors_motion_admit(true,true)`
+  sets `motors_active_op`, the trajectory is loaded, and `status → SLEWING`); for TRACKING_START and
+  principal MoveAxis it is `motors_continuous_start` (session established, `status → TRACKING`).  The
+  identity publication `lifecycle_set_operation` is a **separate, subsequent** step in all four.
+- *Distinction:* admitted-then-faulted → STATE reports `status=ERROR`, `termination_reason=FAULT`
+  (first-wins), `operation_id` at the previous value (identity never published); never-admitted →
+  STATE reports the prior status, `termination_reason` unchanged, no motion.  These are unambiguously
+  distinguishable, so no client can confuse a faulted admission with an unadmitted one.
+- *Contract:* D28/D33.  `operation_id` is the identity of the last **cleanly** admitted movement; a
+  faulted admission correctly leaves it stale, while the safety authority (`status=ERROR` +
+  `termination_reason=FAULT`) is always correct.
+- *Conclusion:* no confirmed defect.  Generator fault inhibition is **not** the proof of atomicity; the
+  proof is that `lifecycle_set_operation` and `motors_enter_hardware_fault` serialize on `motors_state_lock`,
+  so `termination_reason` is never reset to NONE and `status=ERROR` is authoritative.
+- *Smallest correction:* none (a move of `lifecycle_set_operation` into `slew_body` would add lock
+  nesting with no evidenced normative violation).
+
+**E482 — initial tracking publication (verified: atomic, no confirmed defect).**
+- *Evidence:* `tracking_establish` = `motors_continuous_start(max_expected, true, 0, 0)` (session,
+  base 0, `status → TRACKING`) then `motors_continuous_set_base(ra, dec)` (base publish), both under the
+  caller's `motors_control_lock`.  `motors_state_snapshot` blocks on `motors_control_lock`, so the
+  intermediate base-0 state is **not externally observable** — the existing single control-mutex already
+  satisfies atomic initial admission; no additional state machine is required.
+- *Fault cleanup:* a second-stage publication failure (`gen_hw_load_velocity` fails) latches a hardware
+  fault and returns HARDWARE_ERROR; the partial session (`s_continuous_active`, base 0) is inert under
+  ERROR and cleared on reboot (hardware fault) or `motors_continuous_reset` on power recovery
+  (`motors_recover_to_ready`).
+- *Conclusion:* no confirmed defect; the existing continuous-establishment mechanism is sufficient.
+
+**E483 — snapshot coherence (confirmed coherence gap; smallest correction proposed).**
+- *Evidence:* in `motors_state_snapshot`, the generator snapshot (`gen_hw_axis_snapshots`, `s_lock`) is
+  taken **before** the published status/lifecycle (under `motors_state_lock`), and both the fault path
+  (`motors_enter_hardware_fault`: `motors_state_lock` + `gen_hw_enter_error`) and the generator ISR
+  (`s_lock`) run **without** `motors_control_lock`.  A fault or generator transition can therefore
+  interleave between the two captures.
+- *Consequence:* the snapshot is not strictly atomic.  Because a fault does **not** reset the continuous
+  components, `tracking_maintained` / `move_axis_*_active` can be reported `true` while `status == ERROR`;
+  `ra_steps` can reflect a pre-fault position (off by ≤ one emission opportunity).  The primary authority
+  (`status`) is correct.
+- *Power:* `motors_has_power()` returns a cached non-atomic `static bool s_power_ok` written by the async
+  probe task, read outside the control mutex — a benign liveness staleness, not a motion-component
+  coherence defect.
+- *Conclusion:* a confirmed (benign) coherence gap, not a safety defect.
+- *Smallest correction (production, requires owner authorization):* in `motors_state_snapshot`, after
+  `status` is read, force `tracking_maintained`, `move_axis_ra_active`, `move_axis_dec_active`,
+  `pulse_guide_ra_active`, `pulse_guide_dec_active` to `false` when `status == MOTORS_STATUS_ERROR`.  This
+  is ~5 localized lines, adds no cache/history/flag/polling, and makes the component flags agree with the
+  authoritative status.  The generator-position staleness (≤ one tick) is inherent to any snapshot and
+  needs no correction.
+- *Regression coverage:* a host test that latches a fault during an active maintained session and asserts
+  STATE reports `status=ERROR` with all component flags false.
+
+**E486 — integrated replay (preserved).** Unit-verified duplicate-response replay stands; the remaining
+gateway integration validation is preserved in ASTRO01.7.5.4 / 7.5.5 (no change).
+
+**E487 — session invalidation (verified: no confirmed defect).**
+- *Control-mutex acquisition:* `motors_control_lock()` is a blocking `xSemaphoreTake(portMAX_DELAY)`
+  (`motors_stop.c:31`); it returns false only when the mutex is NULL (pre-init) or from an ISR.  The
+  `proto_on_conn(false)` callback runs in a task context post-init, so the `if (!motors_control_lock())
+  return;` path in `motors_invalidate_move_axis_authorizations` is a defensive no-op that does not trigger
+  in production — **not** a silent-invalidation defect.
+- *Publication failure:* `motors_continuous_set_manual` failure latches a hardware fault (if not already
+  latched) and preserves the authorization records (E469 safe ordering) — correct.
+- *Boundary:* DTR-deassert is the normative USB-CDC logical-session-replacement signal (PROTO01_COMMON
+  §8); reboot clears RAM, a repeated handshake is not a replacement (§18.7), and ordinary comm-loss expires
+  by deadline (D24).  Base tracking, unrelated timed corrections and unrelated manual components are
+  preserved.  No global watchdog or redundant session machinery.
+- *Conclusion:* no confirmed defect.
+
+**E521 — CDC renewal timing (correction).** Per-axis renewal-outcome checks and no-resurrection behavior
+are preserved.  The "four CDC round-trips necessarily complete within 250 ms" statement is removed (an
+empirical assumption, not a guarantee); actual temporal validation is pending CDC execution.  Timing
+distinction corrected: the GPTimer ISR tick is **12.5 µs** (`GEN_TIMER_HZ = 80000`), the emission
+opportunity is **25 µs** (`GEN_EMIT_US`, one emission every two 12.5 µs ticks), and the normal pulse
+budget is **20 000 pulses/s** (`GEN_NORMAL_PULSE_HZ`).
+
+### K.3.49 Concrete correction proposals — E478/E479, E482, E483 (pending owner authorization)
+
+Production remains frozen; these are concrete minimal-correction proposals with source evidence, lock
+ordering and focused regression tests.  They are not implemented.
+
+**E478/E479 — D33 identity at the commitment point (not "cleanly admitted").**
+
+- *Root cause:* `lifecycle_set_operation` (`motors_motion_task.c:263`) no-ops entirely on ERROR, and the
+  callers invoke it after a fault re-check that early-returns, so a fault between the admission commitment
+  (`slew_body` / `motors_continuous_start`) and the identity publication leaves `s_operation_id` stale.
+- *Diff (three parts):*
+  1. `lifecycle_set_operation` always writes `s_operation_id`; reset the outcome only when not ERROR:
+     ```c
+     static void lifecycle_set_operation(uint32_t operation_id) {
+         portENTER_CRITICAL(&motors_state_lock);
+         s_operation_id = operation_id;                       /* D33: always identify the admitted op */
+         if (!motors_status_is_error(motors_state.status)) {
+             s_positioning_completed = false;
+             s_termination_reason = MOTORS_TERM_NONE;
+         }
+         portEXIT_CRITICAL(&motors_state_lock);
+     }
+     ```
+  2. Finite (`motors_slew_to`, `motors_slew_and_track`): move `lifecycle_set_operation(operation_id)` to
+     immediately after `slew_body` returns OK, *before* the `motors_has_hardware_fault()`/`motors_status_is_error`
+     re-check — the identity is committed at the same instant the finite motion is confirmed published.
+  3. Continuous (`motors_tracking_start`, `motors_move_axis_authorize`): thread `operation_id` through
+     `motors_continuous_start(..., operation_id)` (and `tracking_establish`), calling
+     `lifecycle_set_operation(operation_id)` immediately after `motors_continuous_begin` succeeds (the
+     session-establishment commitment).  The slew_and_track coordinator passes `operation_id = 0` so it does
+     not re-commit the composite identity.  (A smaller alternative — no signature change — is for the caller
+     to check `s_continuous_active` under the already-held control mutex and commit the identity when it is
+     set, regardless of the returned code.)
+- *Lock ordering:* `lifecycle_set_operation` and `motors_enter_hardware_fault` serialize on
+  `motors_state_lock`; with part 1, the identity write always lands even when the fault latched first, while
+  `termination_reason` stays FAULT (first-wins).  No new lock.
+- *Regression:* host — admit a slew with op id X, inject a fault after publication, assert
+  `motors_operation_id() == X` and `termination_reason == FAULT`; a rejected admission (OUT_OF_RANGE) leaves
+  `operation_id` unchanged and returns error (never-admitted).
+
+**E482 — partial-session cleanup on failed initial tracking establishment.**
+
+- *Root cause:* `tracking_establish` (`:766`) = `motors_continuous_start` (session established) +
+  `motors_continuous_set_base` (base publish).  A second-stage publication failure returns HARDWARE_ERROR but
+  leaves `s_continuous_active` set (base 0) until reboot/power-recovery.
+- *Diff:* on the post-establishment failure paths, call the existing `motors_continuous_reset()` (the single
+  existing cleanup, no new state machine): in `motors_continuous_start`, after `motors_continuous_begin`
+  succeeds, if the manual publish (`:728`) or the trailing ERROR check (`:736`) fails, reset before returning;
+  in `tracking_establish`, if `motors_continuous_set_base` fails, reset before returning false.
+- *Lock ordering:* all three sites already hold `motors_control_lock`, and `motors_continuous_reset()` is
+  documented to require it — no new lock, no ordering change.
+- *Regression:* host — start tracking with a candidate valid at pre-validation but whose base publish is
+  faulted (injected generator load failure); assert the continuous state is cleared (`tracking_maintained`
+  false, no `s_continuous_active` leak) and `status == ERROR`.
+
+**E483 — coherent snapshot by making the source consistent (not output normalization).**
+
+- *Root cause:* `motors_state_snapshot` (`:1244`) captures the generator (`s_lock`), the continuous
+  components (`motors_control_lock`) and the published status/lifecycle (`motors_state_lock`) in sequence; the
+  fault path updates `status` under `motors_state_lock` without resetting the continuous components
+  (`motors_control_lock`), so a fault interleaved between the captures leaves them stale
+  (`tracking_maintained == true` while `status == ERROR`).  Normalizing the output would conceal, not fix.
+- *Mechanism (smallest source-consistent):* have `motors_enter_hardware_fault` clear the continuous session in
+  the same `motors_state_lock` critical section that publishes `status = ERROR`.  This requires the
+  continuous-component scalars to be guarded by `motors_state_lock` instead of `motors_control_lock`: move
+  `s_continuous_active`, `s_continuous_maintained`, `s_base_ra_dps`, `s_base_dec_dps`, `s_manual_ra_dps`,
+  `s_manual_dec_dps` and `s_auth[2]` to `motors_state_lock`; the blocking work (generator load, rest waits)
+  remains under `motors_control_lock`, and the normal path keeps the existing `motors_control_lock →
+  motors_state_lock` order (matching the snapshot's nesting).  (A smaller alternative — reset the session at
+  each control-lock-holding fault site plus the coordinator after it re-acquires control_lock — is rejected as
+  duplicate cleanup logic.)
+- *Power:* `s_power_ok` is written only by the runtime probe task and read by `motors_has_power()`; make it
+  `_Atomic bool` (or read it under `motors_state_lock`) for a defined memory order.  It remains a liveness
+  indicator, not a motion component; no snapshot-level position staleness bound is claimed without a
+  demonstrated timing bound.
+- *Regression:* host — start a maintained tracking session, inject a fault, read `motors_state_snapshot`,
+  assert `status == ERROR` **and** `tracking_maintained == false` and every component flag false (source
+  consistent, not masked).
+
+### K.3.50 E482 + s_power_ok implemented; E478/E479 and E483 refined (this increment)
+
+**Implemented (authorized):**
+
+- **E482 — partial-session cleanup.** `motors_continuous_start` now calls `motors_continuous_reset()`
+  when the initial manual publication fails or the trailing ERROR check fires (session already
+  established); `tracking_establish` calls it when `motors_continuous_set_base` fails or the ERROR check
+  fires.  All four sites already hold `motors_control_lock`, which `motors_continuous_reset()` requires.
+  ERROR/FAULT and `position_uncertain` are preserved (reset does not touch them); no motion is restored,
+  no fault is cleared, no reference is re-established.
+- **Host regression** `test/host/test_unified_tracking.py::test_failed_initial_tracking_publication_resets_session`
+  uses two new test-only hooks — `host_gen_enter_error()` (latch only the generator `s_error`, so a
+  velocity load is rejected without putting the motors into ERROR) and `host_tracking_maintained()` (the
+  v3 snapshot's flag) — to drive a failed base publication and assert `status == ERROR` **and**
+  `tracking_maintained == 0`.
+- **s_power_ok synchronization.** `motors_power.c` now guards `s_power_ok` with `atomic_bool`
+  (`atomic_load_explicit`/`atomic_store_explicit`, `memory_order_relaxed`), matching the existing
+  `s_hardware_fault` idiom; it remains a cached liveness indicator.
+
+**E478/E479 — refined proposal (not implemented).**  The prior `lifecycle_set_operation` always writing
+`operation_id` but preserving `positioning_completed` was flawed: it could pair a previous operation's
+completed outcome with a new identity.  Corrected commitment semantics:
+
+1. `lifecycle_set_operation` writes **both** `s_operation_id` and `s_positioning_completed = false` under
+   `motors_state_lock`, and resets `s_termination_reason` only when not ERROR — so all three fields always
+   describe the same (newly admitted) operation, while a latched FAULT is preserved (first-wins):
+   ```c
+   static void lifecycle_set_operation(uint32_t operation_id) {
+       portENTER_CRITICAL(&motors_state_lock);
+       s_operation_id = operation_id;                 /* always: the admitted op */
+       s_positioning_completed = false;               /* always: it has not completed */
+       if (!motors_status_is_error(motors_state.status)) {
+           s_termination_reason = MOTORS_TERM_NONE;
+       }
+       portEXIT_CRITICAL(&motors_state_lock);
+   }
+   ```
+2. Finite admission publishes the identity immediately after `slew_body` returns OK, before the fault
+   re-check; continuous admission commits it at the session-establishment point.
+3. **No `operation_id = 0` convention.**  The slew_and_track coordinator's `tracking_establish` must not
+   touch the lifecycle.  The smallest DRY restructure is to split `tracking_establish` into
+   `tracking_commit` (`motors_continuous_start`) and `tracking_publish` (`motors_continuous_set_base` +
+   `ra_speed`/`dec_speed`), so `motors_tracking_start` commits the identity between them, while the
+   coordinator calls commit+publish without any lifecycle write.  (Verified call paths: `motors_tracking_start`
+   at `motors_motion_task.c:1187`, the coordinator at `:1866`, `motors_move_axis_authorize` at `:483` —
+   none can legitimately pass a sentinel id.)
+
+- *Regression (interleaving, not implemented):* admit a slew with op id X, fault after publication,
+  assert `operation_id == X` AND `positioning_completed == false` AND `termination_reason == FAULT`;
+  a rejected admission leaves all three unchanged and returns error; a SlewAndTrack whose tracking half
+  faults keeps the composite id (no overwrite).
+
+**E483 — refined analysis (not implemented; lock migration not authorized).**  The generator snapshot is
+still independently captured: `motors_state_snapshot` takes `s_lock` (generator) and later `motors_state_lock`
+(status/lifecycle) as **separate** acquisitions, while `motors_enter_hardware_fault` holds `motors_state_lock`
+then `s_lock` (via `gen_hw_enter_error`) as a nested pair.  A fault can therefore interleave between the two
+captures, leaving stale generator-derived `pulse_guide_*_active` and `ra_steps`/`dec_steps` beside
+`status == ERROR`.
+
+- *Coherent-capture mechanism (smallest, deferred):* reorder the snapshot to take `motors_state_lock`
+  **before** `gen_hw_axis_snapshots`, holding it across both the generator capture and the status/lifecycle
+  capture — matching the fault's `state → s_lock` order (control → state → s_lock; no inversion).  This
+  makes the generator-derived fields atomic with respect to the fault.  The generator ISR still advances the
+  position within the state-lock window; that is a point-in-time staleness, **not** claimed bounded by one
+  emission opportunity without a demonstrated timing bound.
+- *Continuous components:* resetting `tracking_maintained`/`move_axis_*_active` on a fault still requires
+  moving `s_continuous_active`/`s_continuous_maintained`/`s_base_*_dps`/`s_manual_*_dps`/`s_auth[2]` from
+  `motors_control_lock` to `motors_state_lock` — a broad lock-ownership migration affecting every reader and
+  writer (`motors_continuous_begin`/`apply`/`reset`, `motors_move_axis_authorize`/`renew`/`expire_check`,
+  `motors_invalidate_move_axis_authorizations`, `motors_state_snapshot`).  **Not authorized yet.**
+- *No stale-component restoration:* under ERROR every admission path rejects (`motors_continuous_start`/
+  `motors_move_axis_authorize` check `motors_status_is_error` first), so after a fault clears the components
+  no normal publication can re-establish them until recovery.
+- Only the `s_power_ok` atomic synchronization was authorized and implemented; the generator/status capture
+  reorder and any lock-ownership migration remain pending owner authorization.
+
+### K.3.51 E478/E479 commitment semantics + E483 interleaving (refinement; not implemented)
+
+**E478/E479 — exact admission commitment point and lifecycle semantics.**
+
+- *Commitment point:* SLEW_TO / SLEW_AND_TRACK commit when `slew_body` returns OK (trajectory loaded,
+  motion running); TRACKING_START and principal MoveAxis commit when `motors_continuous_start` returns OK
+  (session established, `status → TRACKING`).  The identity is committed there via the corrected
+  `lifecycle_set_operation` (writes `s_operation_id` and `s_positioning_completed = false`; resets
+  `s_termination_reason` only when not ERROR).
+- *Initial base publication fails after commitment:* command result `HARDWARE_ERROR`; lifecycle
+  `{operation_id = the admitted op, positioning_completed = false, termination_reason = FAULT}`.  This is an
+  admitted operation followed by a fault, distinct from a rejected admission.
+- *Rejected admission (never committed):* command result `OUT_OF_RANGE`/`BUSY`/etc.; lifecycle unchanged; no
+  motion.  The two are unambiguously distinguishable in STATE (ERROR + FAULT vs unchanged).
+- *`tracking_commit`/`tracking_publish` split (no sentinel, no state machine):* `tracking_commit` =
+  `motors_continuous_start` (session establishment, no identity); `tracking_publish` = `motors_continuous_set_base`
+  + `ra_speed`/`dec_speed` (no identity).  `motors_tracking_start` publishes the identity between them; the
+  slew_and_track coordinator calls commit+publish and never touches the lifecycle.  DRY (shared by both paths),
+  no `operation_id = 0` convention, no redundant publication mechanism.
+
+**E483 — normal publication vs asynchronous fault interleaving (refined).**
+
+- The initial `motors_status_is_error` check is a check-then-act, not atomic with the fault.  Interleaving:
+  (1) `motors_continuous_apply` holds `motors_control_lock` and passes the `!s_continuous_active` check;
+  (2) the asynchronous fault (holding `motors_state_lock`, no control lock) clears the continuous components;
+  (3) the in-flight `motors_continuous_apply` commits `s_base_*_dps`/`s_manual_*_dps`.  Result:
+  `s_continuous_active == false` but stale base/manual — the normal publication restored the stale components.
+- *Correct synchronization:* the component check and the commit must be atomic with the fault's clear.  This
+  requires moving `s_continuous_active`/`s_continuous_maintained`/`s_base_*_dps`/`s_manual_*_dps`/`s_auth[2]`
+  to `motors_state_lock`, with the normal publication holding `motors_state_lock` across the check and the
+  commit (order `control → state → s_lock`, matching the fault's `state → s_lock`).  Blocking work (generator
+  load, rest waits) stays outside the state-lock section.
+- *Affected readers/writers (full inventory):* writers — `motors_continuous_begin`/`apply`/`reset`,
+  `motors_move_axis_authorize`/`renew`/`expire_check`, `motors_invalidate_move_axis_authorizations`; readers —
+  `motors_state_snapshot`, `motors_continuous_apply`, `motors_continuous_set_base`/`set_manual`,
+  `motors_move_axis_authorize`/`renew`.
+- *Conclusion:* the initial ERROR check does not guard the in-flight publication; the state-lock-atomic commit
+  is the required fix.  **Not authorized** — the broader lock-ownership migration remains pending owner
+  approval.  Only `s_power_ok` (atomic) was authorized and implemented.
+
+### K.3.52 E478/E479 + E483 concurrency correction implemented (authorized)
+
+**Implemented (production).**
+
+- **Continuous components + authorization under `motors_state_lock`.**  `s_base_*_dps`, `s_manual_*_dps`,
+  `s_continuous_active`, `s_continuous_maintained` and `s_auth[2]` moved from `motors_control_lock` to
+  `motors_state_lock`.  Every reader/writer updated: `motors_continuous_begin`/`apply`/`set_base`/`set_manual`,
+  `motors_continuous_reset` (split into `motors_continuous_reset_locked()` + a state-lock-taking wrapper),
+  `motors_move_axis_authorize`/`renew`/`expire_check`/`invalidate`, `motors_move_axis_auth_id`/`deadline`,
+  `motors_continuous_start` and `motors_state_snapshot`.
+- **Atomic final publication (E483).**  `motors_continuous_apply` re-checks `motors_status_is_error` and
+  `s_continuous_active` under `motors_state_lock` immediately before committing, so an in-flight publication
+  cannot restore stale components after an asynchronous fault cleared them.
+- **Fault clears components.**  `motors_enter_hardware_fault` calls `motors_continuous_reset_locked()` in the
+  same `motors_state_lock` section that publishes ERROR + generator inhibit.
+- **Coherent snapshot.**  `motors_state_snapshot` holds `motors_state_lock` across the generator capture
+  (`gen_hw_axis_snapshots`), the continuous components and the published state + lifecycle; `power` is the
+  atomic `s_power_ok`.
+- **Corrected lifecycle (E478/E479).**  `lifecycle_set_operation` writes `s_operation_id` and
+  `s_positioning_completed = false` always, and `s_termination_reason = FAULT` when ERROR else `NONE` — all
+  three fields describe the same operation.  Finite admission (`motors_slew_to`/`motors_slew_and_track`)
+  publishes the identity before the fault re-check; TRACKING_START/MoveAxis publish after the admission.
+- **Single complete initial admission.**  `motors_continuous_start` now takes `base_ra, base_dec, manual_ra,
+  manual_dec` and publishes the complete candidate in one `motors_continuous_apply` — no intermediate zero-base
+  session; `tracking_establish` is a single call.  The SlewAndTrack composite identity is committed at the
+  finite admission and never re-committed by the coordinator's tracking establishment.
+
+**Lock order (verified):** `control` (mutex) → `state` (spinlock) → generator `s_lock` (spinlock).  The fault
+path takes `state → s_lock`; the continuous path takes `control → state`; the snapshot takes
+`control → state → s_lock`.  No inversion; no blocking, persistence, logging or serialization inside any
+spinlock section (the blocking generator/rest work stays on the control mutex).
+
+**Modified files (this increment):** `main/motors/motors_motion_task.c`, `main/motors/motors_enter_error_state.c`,
+`main/motors/motors_internal.h`, `test/host/host_main.c`, `test/host/test_unified_tracking.py` (plus the
+previously implemented `main/motors/motors_power.c` and `test/host/harness.py`).
+
+**Regression coverage:** existing host MoveAxis/tracking/fault tests (unchanged) +
+`test_failed_initial_tracking_publication_resets_session` (E482, strengthened) +
+`test_fault_clears_continuous_session` (E483).  These exercise fault-during-establishment and
+fault-after-session-establishment through the existing `host_enter_hardware_fault` /
+`host_gen_enter_error` instrumentation; the sub-microsecond fault-between-publication-stages
+interleavings are not deterministically exercised (no new simulation framework) — see K.3.53.
+
+**Owner-side validation commands:** `make -C test/host test-all` and `make -C test test-proto` (no hardware);
+the CDC functional suite (`make -C test test-cdc NRM_TEST_PROFILE=…`) remains pending hardware validation.
+
+### K.3.53 E483 residual publication races + E478/E479 identity consistency completed
+
+Completes the authorized E478/E479/E483 correction (K.3.52) by closing the residual check-then-act
+publication races and committing the principal identity atomically with the admission.
+
+**E483 residual publication races (fixed).**
+
+- *MoveAxis authorization:* `motors_move_axis_authorize` now re-checks `motors_status_is_error` and
+  `s_continuous_active` under `motors_state_lock` immediately before writing `s_auth[axis].id`/`deadline`,
+  so a fault that cleared the session after the manual-component publication cannot be followed by a stale
+  authorization and an `MOTOR_OK` return.
+- *Continuous-session initialization:* `motors_continuous_begin` now re-checks `motors_status_is_error`
+  inside its `motors_state_lock` section, so a session is never marked active under a latched ERROR.
+- *Legacy reference velocity:* `tracking_establish` re-checks ERROR before publishing `ra_speed`/`dec_speed`
+  (the check removed in K.3.52 is restored), so a fault after the admission cannot leave them stale beside
+  ERROR.
+
+**E478/E479 identity consistency (fixed).**
+
+- `lifecycle_set_operation` is split into a `_locked` variant (assumes `motors_state_lock`) and the
+  state-lock-taking wrapper; the tuple writes `operation_id`, `positioning_completed = false` and
+  `termination_reason = FAULT`/`NONE` in one critical section.
+- `motors_continuous_start` takes `operation_id` and commits the identity **inside** its final
+  `motors_state_lock` section (after `status = TRACKING`), atomically with the admission.  `tracking_establish`
+  threads it through; `motors_tracking_start` and `motors_move_axis_authorize` no longer publish the identity
+  separately (the skip-able step is gone).  The slew_and_track coordinator passes `operation_id = 0` so it
+  never re-commits the composite identity (verified call paths: `motors_tracking_start:1310`,
+  `motors_move_axis_authorize:543`, coordinator `:1984`).
+- *FAULT termination outside the ERROR critical section (analyzed, benign):* the FAULT mark is first-wins and
+  runs after the state-lock section, but the corrected `lifecycle_set_operation` derives `termination_reason =
+  FAULT` from `status == ERROR`, so either ordering yields a coherent `{operation_id, false, FAULT}` tuple.
+- *SlewAndTrack pending-intent after a separate fault check (analyzed, benign):* a fault after the re-check can
+  still set the pending intent, but the coordinator consumes it only under `active && pending` and its
+  `tracking_establish` fails on ERROR, so no stale tracking is established.
+
+**Regression (corrected coverage claims):** added `test_fault_clears_admitted_authorization_record`
+(asserts the fault clears the admitted `s_auth` record directly, discriminating the reset path from a
+renewal rejected only by the ERROR check).  `test_fault_clears_continuous_session` no longer claims renewable-
+authorization cleanup.  The sub-microsecond fault-between-publication-stages interleavings are **not**
+deterministically exercised (no simulation framework); only the fault-during-establishment and
+fault-after-establishment boundaries are tested.
+
+**Modified files (this increment):** `main/motors/motors_motion_task.c`, `main/motors/motors_internal.h`,
+`test/host/host_main.c`, `test/host/test_move_axis_authorization.py`, `test/host/test_unified_tracking.py`.
+
+### K.3.54 Coherent fault termination publication (E478) + pending-intent verification
+
+- **Fault termination coherent with ERROR.**  `motors_mark_termination_reason` is split into a
+  `motors_mark_termination_reason_locked` helper (assumes `motors_state_lock`, first-wins) and the
+  state-lock-taking wrapper.  `motors_enter_hardware_fault` now calls the `_locked` helper **inside** the
+  `motors_state_lock` section that publishes `status = ERROR` and clears the continuous session, so a
+  concurrent STATE snapshot can never observe `status == ERROR` with `termination_reason == NONE` (or a
+  stale previous outcome).  Preserves the first-wins normative termination semantics (an ordinary
+  STOPPED/LIMIT/COMPLETED never overwrites a latched FAULT).
+- **SlewAndTrack pending-intent invalidation (verified, no change).**  `motors_slew_and_track` publishes the
+  pending intent under `motors_admission_lock` only after its fault re-check; a fault that lands after the
+  re-check can still set the pending intent, but the coordinator's completion path clears the pending-intent
+  globals under `motors_admission_lock` unconditionally and consumes them under `active && pending`, where its
+  `tracking_establish` is refused by `motors_status_is_error` (ERROR).  The generator is stopped by the fault
+  (`gen_hw_enter_error`), so both axes reach rest and the completion path always runs — the pending intent is
+  therefore definitively invalidated and no stale tracking is established.  No additional synchronization
+  mechanism is required.
+
+**Modified files (this increment):** `main/motors/motors_motion_task.c`, `main/motors/motors_enter_error_state.c`,
+`main/motors/motors_internal.h`.
+
+### K.3.55 Owner validation — host + PROTO01 accepted (ASTRO01.7.5.2)
+
+**Owner confirms:** all host and PROTO01 regression tests pass after the final concurrency corrections
+(patch 223354).  No exact test count or execution duration is invented.
+
+**Validated baseline (preserved, not reopened):** E478/E479 (lifecycle + admission synchronization),
+E482 (complete initial continuous-session establishment), E483 (coherent STATE capture, fault publication,
+continuous-component + authorization synchronization), E522 (MoveAxis functional velocity ceiling), plus all
+previously validated host and PROTO01 corrections.
+
+**Regression vs. deterministic interleaving (distinguished).**  The passing host/PROTO01 suites exercise the
+production entry points and the fault-during-establishment and fault-after-establishment boundaries, but do
+**not** exhaustively exercise the sub-microsecond fault-between-publication-stages interleavings — those remain
+validated by source-level lock-order reasoning (control → state → generator; fault under state → generator),
+not by a deterministic interleaving simulator (none exists, and none was introduced).  This is recorded so the
+passing regression is not mistaken for exhaustive concurrent-interleaving coverage.
+
+**CDC readiness prerequisites (for the pending owner CDC validation):** a mount flashed with the correct MOUNT
+v3 firmware and mechanical profile (one ESP32 connected for flashing), the 12 V motor rail on, a valid
+mechanical reference (`position_uncertain == false`, established with SET_HOME before running), safe default
+operational limits, reliable STOP cleanup and suite-abort behavior (the `_settle`/`_abort_on_unsafe_state`
+fixtures), original MoveAxis authorization identifiers with combined renewal, per-axis renewal-outcome
+verification, and the existing hardware safety opt-ins.  E521 empirical renewal-timing validation is preserved;
+E486 integrated replay validation is preserved for ASTRO01.7.5.4/7.5.5.
+
+**Owner-side validation commands (exact):**
+
+```sh
+# Standard CDC suite (one profile; HOME-preservation rules apply; auto-detects the port):
+make -C test test-cdc NRM_TEST_PROFILE=nrm_ha
+make -C test test-cdc NRM_TEST_PROFILE=bft
+make -C test test-cdc NRM_TEST_PROFILE=monturita
+# or all three in sequence (distinct ports):
+make -C test test-cdc-all SERIAL_NRM_HA=/dev/cu.usbmodemXXXX SERIAL_BFT=/dev/cu.usbmodemYYYY \
+    SERIAL_MONTURITA=/dev/cu.usbmodemZZZZ
+
+# Optional / potentially disruptive (kept separate, run only on a prepared dev mount):
+cd test/proto && python3 -m pytest -q --allow-limit-modification          # limit-mutating tests
+cd test/proto && python3 -m pytest -q --nvs-write -m nvs_write           # repeated FLASH writes
+```
+
+No test was executed, built, flashed or run against hardware by this audit; the owner performs all execution
+manually.  ASTRO01.7.5.2 stays open pending owner **CDC** validation; the approved sequence
+(ASTRO01 → AST01 → AST02 → AST04 → AST05) is preserved.
+
+### K.3.56 First complete CDC execution — failure analysis + test migration corrections
+
+**Owner execution (verbatim):** standard CDC suite on all three profiles — 106 passed / 23 failed / 7 skipped
+each (408 collected, 318 passed, 69 failed, 21 skipped); all 23 failures identical across profiles
+(test_csv.py 1, test_man.py 4, test_move_axis_continuous.py 18).
+
+**E521 — MoveAxis state semantics (22 failures, test-only).** The migrated MoveAxis fixtures called
+`wait_slewing()` (waits for `state == "slewing"`) after a successful MOVE_AXIS admission.  MOUNT v3 does not
+report the high-level state as SLEWING for a MoveAxis-initiated continuous session: the session is TRACKING and
+the manual correction is indicated by the per-axis `move_axis_ra_active` / `move_axis_dec_active` component
+flags.  `wait_slewing` therefore timed out (10 s) while the 250 ms authorization expired — an obsolete v2
+finite-slew assumption, **not** unmeasured transport timing.
+
+**E521 correction (test-only):** added `wait_manual_active(proto, axis)` (waits for the per-axis
+manual-component flag); replaced `wait_slewing` with it in test_man.py and the single-axis fixtures of
+test_move_axis_continuous.py; removed the redundant `wait_slewing` from `_measure_axes`/`_run_sequence` so the
+`_renew` loop begins immediately after admission (preserving the 250 ms lifetime / 100 ms interval, per-axis
+outcome checks, and never resurrecting an expired authorization).  The rejected-SLEW_TO fixture now asserts
+`move_axis_ra_active is True` instead of `state == "slewing"`.  No production change.
+
+**E523 — CSV overflow test case (1 failure, test-only).** `test_overflow_field_rejected` sent
+`7,99,999999999999999999999,0.0`.  The 21-digit value is finite and within the parser's `PROTO_CSV_MAX_NUM`
+(24) and float range, so it is **not** an overflow: the grammar accepts it and the command's state admission
+rejects it as INVALID_STATE (11) because TRACKING_UPDATE requires an active session.  The expected
+INVALID_REQUEST (1) was therefore wrong.
+
+**E523 correction (test-only):** the test now sends a 25-digit value (`1234567890123456789012345`), the actual
+length overflow rejected by the parser as INVALID_REQUEST before conversion.  No production defect: the
+precedence (length overflow → INVALID_REQUEST; finite out-of-domain value → state admission) is normative, and
+`test_val.py` already covers the finite out-of-domain OUT_OF_RANGE case.
+
+**Modified files:** `test/proto/conftest.py`, `test/proto/test_man.py`, `test/proto/test_move_axis_continuous.py`,
+`test/proto/test_csv.py`.
+
+**Owner-side validation (exact):**
+
+```sh
+# Focused CDC validation of the corrected modules:
+make -C test test-cdc NRM_TEST_PROFILE=nrm_ha
+# then the complete three-profile CDC regression:
+make -C test test-cdc-all SERIAL_NRM_HA=/dev/cu.usbmodemXXXX SERIAL_BFT=/dev/cu.usbmodemYYYY \
+    SERIAL_MONTURITA=/dev/cu.usbmodemZZZZ
+```
+
+### K.3.57 E521 — MoveAxis measurement timing correction
+
+**Owner execution (Monturita focused CDC):** 24 passed / 9 failed (106.17 s) — test_csv.py 11/11,
+test_man.py 4/4, test_move_axis_continuous.py 9/18.  The SLEWING-state failures are resolved (E521 state
+correction validated).  The remaining failures are the displacement-measurement tests.
+
+**Root cause (measurement timing, test-only).**  The constant-speed and maximum-speed failures show a
+systematic positive displacement error (~84–109 ms of additional motion, both axes, all velocities).
+`_measure_axes()`/`_run_sequence()` captured `end` **after** the `move_axis(0)` cancellation and
+`wait_not_moving`, so `end - start` included the motion during the cancellation round-trip and the rest drain;
+the renewal loop also overshot the deadline by up to ~100 ms (its trailing `time.sleep(0.1)`).  The reported
+`duration` (≈2.34 s) measured the whole helper execution, not the position-measurement interval.  This is a
+fixture boundary defect, **not** a production velocity defect.
+
+**Correction (test-only):** `_measure_axes()` and `_run_sequence()` now capture `end = axis_position()` at the
+deadline — immediately after the renewal loop and **before** cancellation — and the renewal loop sleeps
+`min(0.1, remaining)` so it never overshoots the deadline; the cancellation + `wait_not_moving` follow the
+measurement (the drain is excluded).  `duration` now reflects the measurement interval.  No fixed empirical
+correction and no tolerance weakening: the 250 ms authorization lifetime, 100 ms renewal interval, original
+per-axis authorization ids and per-axis outcome checks are preserved.  The frequent-update equivalence
+continuous-reference measurement is corrected by the same fix, and both paths now share the deadline boundary
+(equivalence tolerance unchanged).
+
+**Modified files:** `test/proto/test_move_axis_continuous.py`.
+
+**Owner-side validation (focused then complete):**
+
+```sh
+make -C test test-cdc NRM_TEST_PROFILE=monturita   # the reported profile
+make -C test test-cdc NRM_TEST_PROFILE=nrm_ha
+make -C test test-cdc NRM_TEST_PROFILE=bft
+```
+
+### K.3.58 Final validation accepted + consolidation (ASTRO01.7.5.2 completed)
+
+**Owner confirms:** all standard CDC regression suites pass on NRM-HA, BFT and Monturita; all previously
+reported host and PROTO01 regressions also pass.  ASTRO01.7.5.2 implementation and planned regression
+validation are accepted by the owner.  No final test count or execution duration is invented.
+
+**Finding dispositions (ASTRO01.7.5.2):**
+
+| Finding | Disposition |
+|---|---|
+| E478/E479 | Closed — lifecycle tuple published atomically with admission; fault publishes ERROR + FAULT + session reset in one `motors_state_lock` section; finite identity before the fault re-check. |
+| E482 | Closed — single complete initial base+manual admission (no zero-base session); partial-session reset on failure. |
+| E483 | Closed — continuous components + `s_auth` on `motors_state_lock`; atomic validity-check-and-publication; coherent STATE snapshot; `s_power_ok` atomic. |
+| E486 | Deferred — unit-verified duplicate-response replay; integrated replay/session validation preserved for 7.5.4/7.5.5. |
+| E487 | Closed — DTR-deassert is the sole USB-CDC session-replacement boundary (verified, no defect). |
+| E490/E492 | Owner-validated — protocol regression evidence (PROTO01). |
+| E493 | Completed — 19 mechanical CDC modules migrated; 12 astronomical modules deferred under `collect_ignore`. |
+| E507/E518/E519 | Owner-validated (PROTO01). |
+| E520/E522 | Owner-validated — MoveAxis functional ceiling (2.0 deg/s) enforced + tested. |
+| E521 | Closed — MoveAxis state (manual-component flags), renewal timing and measurement boundaries corrected (test-only). |
+| E523 | Closed — CSV overflow test case corrected (test-only; the parser precedence is normative). |
+
+**Outstanding (preserved, not closed):** the deterministic sub-microsecond fault-between-publication-stages
+concurrency interleavings are validated by source-level lock-order reasoning, not by an exhaustive simulator
+(none exists, none introduced); E486 integrated replay and all deferred gateway integration (7.5.3/7.5.4/7.5.5);
+Go astronomical activation (7.6) and C-astronomy removal (7.7); physical/mechanical bench validation; and the
+integrated astronomical regression (ASTRO01.7.6/1.8).  Skipped opt-in tests (`--allow-limit-modification`,
+`--nvs-write`) and physical mechanical validation are distinguished from the standard CDC regression.
+
+**Consolidation.**  The temporary `docs/ASTRO01_7_5_MOUNT_V3_MIGRATION_ANALYSIS.md` is superseded by this
+audit (its K.3.20–K.3.58 trace) and may be removed; no relevant decision, finding, correction or validation
+evidence is lost — the approved D01–D37 contract, the v3 command/result/STATE/CAPS layouts, the §18
+E-refinements and the owner validation milestones are all recorded here.
+
+**Modified-file inventory (ASTRO01.7.5.2):**
+
+- Firmware: `main/motors/motors_motion_task.c`, `main/motors/motors_enter_error_state.c`,
+  `main/motors/motors_internal.h`, `main/motors/motors_power.c`.
+- Host tests/harness: `test/host/host_main.c`, `test/host/harness.py`,
+  `test/host/test_move_axis_authorization.py`, `test/host/test_unified_tracking.py`.
+- CDC suite: `test/proto/client.py`, `test/proto/client_checks.py`, `test/proto/conftest.py`,
+  `test/proto/profiles.py`, `test/proto/smoke.py`, and the migrated/corrected `test/proto/test_*.py`
+  (mechanical modules; the 12 astronomical modules are deferred, not deleted).
+- Docs: `docs/ASTRO01_AUDIT.md`, `docs/ASTRO01_7_5_MOUNT_V3_MIGRATION_ANALYSIS.md`, `test/README.md`.
+
+**Commit message (English, for owner execution):**
+
+```
+ASTRO01.7.5.2 — MOUNT v3 firmware protocol + concurrency corrections
+
+Ship the MOUNT v3 wire protocol (PROTO_VERSION 3, 18 commands), the MoveAxis
+functional velocity ceiling (2.0 deg/s), and the E478/E479/E482/E483 concurrency
+corrections: continuous-session components and renewable authorization under
+motors_state_lock with atomic validity-check-and-publication against asynchronous
+fault cleanup; a coherent STATE snapshot and atomic power access; the principal
+lifecycle tuple published atomically with admission; single complete initial
+base+manual admission; and fault publication (ERROR + FAULT + session reset) in one
+critical section.
+
+Migrate the CDC regression suite to MOUNT v3 (mechanical, degrees-based), defer the
+astronomical tests to the gateway, and correct the MoveAxis state/measurement and
+CSV overflow fixtures.
+
+Co-Authored-By: Claude Code <noreply@anthropic.com>
+```
+
+**ASTRO01.7.5.2 is complete and owner-validated.**  The next increment is ASTRO01.7.5.3 (Go MOUNT v3 client
+implementation); it is not started here.  The approved roadmap (ASTRO01 → AST01 → AST02 → AST04 → AST05) is
+preserved.
+
 ### K.4 Test impact and additions [Pending owner validation]
 
 - **Adapted (host):** `test_slew_completion.py` computes the expected destination on the

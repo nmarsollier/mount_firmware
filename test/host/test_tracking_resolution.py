@@ -184,6 +184,7 @@ class TrackingResolutionTests(unittest.TestCase):
         # must be rejected (the resolution cannot be reconfigured mid-correction).
         h = self.h
         self._set_guides(GUIDE_DPS, GUIDE_DPS)
+        self._start_tracking()   # v3 PULSE_GUIDE requires an active TRACKING session
         self.assertEqual(h.lib.host_mount_guide(EAST, 500), 1)
         h.wait_until(lambda: h.lib.host_guiding() == 1, 1.0, "guiding")
         m = h.lib.host_microsteps_active()
@@ -200,6 +201,7 @@ class TrackingResolutionTests(unittest.TestCase):
         # resolution instead of reconfiguring it.
         h = self.h
         self._set_guides(GUIDE_DPS, GUIDE_DPS)
+        self._start_tracking()   # v3 PULSE_GUIDE requires an active TRACKING session
         self.assertEqual(h.lib.host_mount_guide(EAST, 500), 1)   # RA correction
         h.wait_until(lambda: h.lib.host_guiding() == 1, 1.0, "guiding")
         m = h.lib.host_microsteps_active()
