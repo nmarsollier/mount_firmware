@@ -70,8 +70,9 @@ Incompatible (`result=3`):
 0,<id>,3,<proto>\n
 ```
 
-- `proto` — uint wire protocol version, defined by each device contract (the
-  mount is `2`), compared for exact equality only (no ranges, no negotiation).
+- `proto` — uint wire protocol version, defined by each device contract and
+  device-specific (`3` for the mount, `2` for the accessories), compared for exact
+  equality only (no ranges, no negotiation).
 - `device_type` — uint from the common enumeration (§3): `0` mount, `1` accessory.
 - `device_id` — string identity (§3).
 - `firmware_version` — string; a **build value**, not a protocol constant (only
@@ -383,8 +384,8 @@ human-readable messages **in the gateway**; no human-readable text is transmitte
 | 3 | INCOMPATIBLE_PROTOCOL | handshake version mismatch |
 | 4 | INTERNAL | internal failure (e.g. reboot/bootloader timer create/start failed) |
 
-Codes `5–9` and `24–29` are unassigned. Codes `10–23` and `30+` are device-domain
-codes defined by each device specification (§11).
+Codes `5–9` are unassigned. Every other code is a device-domain code scoped per
+device and defined by each device specification (§11).
 
 **Unrecoverable `cmd`/`id`.** When both are complete and delimited, a bad line
 answers `<cmd>,<id>,1`. When either cannot be recovered, answer the uncorrelated
@@ -392,40 +393,27 @@ sentinel `0,0,1`; the gateway discards `id=0` responses as protocol errors.
 
 ---
 
-## 11. Global allocation registry
+## 11. Command-id and result-code allocation
 
-Authoritative numbering for the whole PROTO01 family. Existing assignments are
-preserved; new ids/codes are allocated here first.
+Command ids and domain result codes are scoped **per device** and are authoritative
+in each device specification. Numeric ids/codes may coincide between devices without
+conflict, because the gateway dispatches on `device_type`/`device_id`, never on the
+raw id alone. Only the following are shared across the PROTO01 family:
 
-### 11.1 Command ids
+### 11.1 Shared command ids
 
 | ID | Command | Devices |
 |---|---|---|
 | 0 | HANDSHAKE | all |
-| 1 | CAPABILITIES | all |
-| 2 | STATE | all |
-| 3 | CONFIG_GET | mount |
-| 4 | CONFIG_SITE | mount |
-| 5 | CONFIG_GUIDE | mount |
-| 6 | CONFIG_UTC | mount |
-| 7 | TRACKING | mount |
-| 8 | MOVE_AXIS | mount |
-| 9 | MOVE_AXIS_BOTH | mount |
-| 10 | STOP | mount, eaf |
-| 11 | GOTO | mount |
-| 12 | GUIDE | mount |
-| 13 | HOME | mount |
-| 14 | PARK | mount |
-| 15 | UNPARK | mount |
-| 16 | SYNC | mount |
-| 17 | RESET | mount, eaf |
-| 18 | MOVE | mount, eaf |
-| 19 | LIMITS | mount |
-| 20 | QUERY_SIDE | mount |
-| 21 | ENABLE | eaf |
-| 22 | BOOTLOADER | eaf |
+| 1 | CAPABILITIES | mount, eaf, fan (reserved by amb) |
+| 2 | STATE | mount, eaf, fan (`STATE_DEVICE` for amb) |
 
-### 11.2 Result codes
+Every other command id is device-scoped. The mount v3 catalog (ids `0`–`17`) is
+defined in [`PROTO01_SPECIFICATION.md`](PROTO01_SPECIFICATION.md) §5; each
+accessory's catalog is defined in its own firmware repository's
+`PROTO01_SPECIFICATION.md`.
+
+### 11.2 Common result codes
 
 | Code | Name | Scope |
 |---|---|---|
@@ -434,24 +422,11 @@ preserved; new ids/codes are allocated here first.
 | 2 | HANDSHAKE_REQUIRED | common |
 | 3 | INCOMPATIBLE_PROTOCOL | common |
 | 4 | INTERNAL | common |
-| 5–9 | — | unassigned |
-| 10 | TIME_NOT_SYNCED | mount |
-| 11 | TARGET_UNREACHABLE | mount |
-| 12 | MERIDIAN_FLIP_UNSUPPORTED | mount |
-| 13 | ERROR_STATE | mount, eaf |
-| 14 | NOT_READY | mount |
-| 15 | GUIDE_RATE_ZERO | mount |
-| 16 | DURATION_OUT_OF_RANGE | mount |
-| 17 | DEGREES_ZERO | mount |
-| 18 | OUT_OF_RANGE | mount, eaf |
-| 19 | PARKED | mount |
-| 20 | BUSY | mount, eaf |
-| 21 | INVALID_AXIS | mount |
-| 22 | SYNC_UNSUPPORTED | mount |
-| 23 | GUIDE_RATE_TOO_HIGH | mount |
-| 24–29 | — | unassigned |
-| 30 | DISABLED | eaf |
-| 31 | COUNTER_CHANGED | eaf |
+
+Device-domain result codes are scoped per device. The mount defines `10`
+(`OUT_OF_RANGE`), `11` (`INVALID_STATE`), `12` (`POSITION_UNCERTAIN`) and `13`
+(`INVALID_AUTHORIZATION`) in [`PROTO01_SPECIFICATION.md`](PROTO01_SPECIFICATION.md)
+§8; each accessory defines its own domain codes in its own specification.
 
 ---
 

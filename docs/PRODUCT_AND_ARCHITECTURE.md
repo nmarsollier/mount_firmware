@@ -523,7 +523,7 @@ message limits, recovery from invalid messages and error codes. A transport
 response is not confirmation that the physical motion finished.
 
 Reference implementation: the PROTO01 restricted CSV line protocol (normative in
-`PROTO01_COMMON.md` and `PROTO01_SPECIFICATION.md`) — one message per LF-terminated
+`specifications/PROTO01_COMMON.md` and `specifications/PROTO01_SPECIFICATION.md`) — one message per LF-terminated
 line `<cmd>,<id>[,<field>...]\n`, numeric commands/states/errors, and a mandatory
 handshake on every connect. The earlier `[u32 little-endian length][JSON UTF-8]`
 framing is superseded. Families capabilities, state, config, control, action and
@@ -561,7 +561,7 @@ protocols indefinitely.
 
 The definitive handshake shape, mount field values (`proto=2`, `device_type=0`,
 `device_id` = profile id, `firmware_version`, `boot_id`) and compatibility rules are
-defined in `PROTO01_SPECIFICATION.md` §4.
+defined in `specifications/PROTO01_SPECIFICATION.md` §4.
 
 ## 14. Mount Panel and Alpaca integration
 

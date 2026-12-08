@@ -82,7 +82,7 @@ display, `internal/mount/astronomy.go:38`) plus a host-clock GMST fallback
 **Firmware protocol** — `proto_dispatch.c`, `proto_session.c`, `proto_line.c`/
 `proto_frame.c`/`proto_csv.c`, `proto_state.c` (`:16`), `proto_capabilities.c`
 (`:22`), `proto_config.c`, `proto_control.c`, `proto_action.c`, `proto_query.c`.
-Wire spec: `docs/PROTO01_SPECIFICATION.md` + `docs/PROTO01_COMMON.md`.
+Wire spec: `docs/specifications/PROTO01_SPECIFICATION.md` + `docs/specifications/PROTO01_COMMON.md`.
 
 **Gateway** — `internal/mount/astronomy.go`; `internal/mount/mount.go`; `internal/
 mount/*`; `internal/mountproto/*`; `internal/mountaplaca/*`; `internal/alpaca/*`;
@@ -1682,7 +1682,7 @@ by the simulated emission cadence (`GEN_EMIT_US` per emission phase), keeping
 the production emission-delay path, so a deterministic fast-forward test is proposed to
 exercise it. Neither is implemented pending owner approval.
 
-Full details in `docs/ASTRO01_E444_E445_EMISSION_DELAY_ANALYSIS.md`. E443 and ASTRO01.7.1
+Full details in `docs/audit/ASTRO01_E444_E445_EMISSION_DELAY_ANALYSIS.md`. E443 and ASTRO01.7.1
 remain open.
 
 ### K.3.9 Owner validation (all profiles) and E449 Monturita DIR-polarity [root cause confirmed — test correction implemented, validation pending]
@@ -1700,7 +1700,7 @@ stale — **E449 is a stale test expectation, not a production defect.** The ora
 (`test/host/test_profile_contract.py`) was corrected `(1, 0)` → `(0, 1)`; the independent
 oracle, NRM-HA/BFT expectations and the improved diagnostic assertion are preserved. The
 six Monturita skips remain supported by `gear_ratio=4.0`. Details in
-`docs/ASTRO01_E449_MONTURITA_DIR_POLARITY_ANALYSIS.md`.
+`docs/audit/ASTRO01_E449_MONTURITA_DIR_POLARITY_ANALYSIS.md`.
 
 No test was executed, built, flashed or claimed to pass by this audit; the owner's runs
 are reported verbatim. ASTRO01.7.1 remains open.
@@ -1730,7 +1730,7 @@ positions, no STEP after fault, motors-layer ERROR). The pure generator tests
 (`test_no_burst_on_delay`, `test_debt_limit_no_emission`, `test_overflow_fault`) are
 unaffected (separate standalone artifact).
 
-Details in `docs/ASTRO01_E444_E445_EMISSION_DELAY_ANALYSIS.md`. E443, E449 and ASTRO01.7.1
+Details in `docs/audit/ASTRO01_E444_E445_EMISSION_DELAY_ANALYSIS.md`. E443, E449 and ASTRO01.7.1
 remain open pending owner validation.
 
 ### K.3.11 Final regression coverage and consolidation [Owner-confirmed host + PROTO01 green]
@@ -1770,9 +1770,9 @@ reproduced after the E447 virtual-clock correction.
 `test/host/stubs/esp_timer.h`, `test/host/host_main.c`, `test/host/harness.py`,
 `test/host/test_fine_positioning.py`, `test/host/test_slew_completion.py`,
 `test/host/test_home_exact.py`, `test/host/test_emission_delay.py`,
-`test/host/test_profile_contract.py`, `test/README.md`; `docs/ASTRO01_AUDIT.md`,
-`docs/ASTRO01_E444_E445_EMISSION_DELAY_ANALYSIS.md`,
-`docs/ASTRO01_E449_MONTURITA_DIR_POLARITY_ANALYSIS.md`.
+`test/host/test_profile_contract.py`, `test/README.md`; `docs/audit/ASTRO01_AUDIT.md`,
+`docs/audit/ASTRO01_E444_E445_EMISSION_DELAY_ANALYSIS.md`,
+`docs/audit/ASTRO01_E449_MONTURITA_DIR_POLARITY_ANALYSIS.md`.
 
 **Remaining validation (not owner-confirmed):** the CDC serial-protocol suite on real
 hardware, and physical/bench validation (slew smoothness, exact HOME, STOP-during-fine-
@@ -1847,7 +1847,7 @@ The additive composition and `TrackingParams` surface remain deferred to MOUNT v
 `main/motors/motors_microsteps.c` (`motors_microsteps_fits`); `main/motors/
 motors_enter_error_state.c` (recovery cleanup); `test/host/host_main.c`, `harness.py`
 (host surface + `host_continuous_begin_moveaxis`); `test/host/test_unified_tracking.py`
-(new). Docs: this file and `docs/ASTRO01_7_2_UNIFIED_TRACKING_ANALYSIS.md`.
+(new). Docs: this file and `docs/audit/ASTRO01_7_2_UNIFIED_TRACKING_ANALYSIS.md`.
 
 **Added coverage (`test/host/test_unified_tracking.py`):** signed base velocities (opposite
 signs), a velocity above the dimensioning accepted (capacity-derived), additive manual
@@ -1902,7 +1902,7 @@ invalidating its authorization (E469).
 **Files:** `main/motors/motors.h` (`MOTORS_MOVE_AXIS_AUTH_MS`,
 `MOTOR_ERR_INVALID_AUTHORIZATION`), `main/motors/motors_internal.h`,
 `main/motors/motors_motion_task.c`, `test/host/host_main.c`, `test/host/harness.py`,
-`test/host/test_move_axis_authorization.py` (new); `docs/ASTRO01_7_3_MOVE_AXIS_
+`test/host/test_move_axis_authorization.py` (new); `docs/audit/ASTRO01_7_3_MOVE_AXIS_
 AUTHORIZATION_ANALYSIS.md` and this file.
 
 **Coverage (`test/host/test_move_axis_authorization.py`):** initial authorization, zero-id
@@ -1973,7 +1973,7 @@ fault latch; the MOUNT v2 `mount_stop` gate unchanged). DEF-04 remains explicitl
 
 **Files:** `main/motors/motors_internal.h`, `motors_admission.c`, `motors_motion_task.c`,
 `motors_enter_error_state.c`, `motors_stop.c`; `test/host/host_main.c`, `harness.py`,
-`test/host/test_slew_and_track.py` (new); `docs/ASTRO01_7_4_SLEW_AND_TRACK_ANALYSIS.md` and this
+`test/host/test_slew_and_track.py` (new); `docs/audit/ASTRO01_7_4_SLEW_AND_TRACK_ANALYSIS.md` and this
 file.
 
 **Coverage (`test/host/test_slew_and_track.py`):** successful positioning then tracking,
@@ -2116,7 +2116,7 @@ dependency of AST05.
 ### K.3.17 ASTRO01.7.5.1 — MOUNT v3 migration analysis [analysis complete; no implementation]
 
 The coordinated MOUNT v2 → MOUNT v3 migration is analyzed in
-`docs/ASTRO01_7_5_MOUNT_V3_MIGRATION_ANALYSIS.md`. Key findings:
+`docs/audit/ASTRO01_7_5_MOUNT_V3_MIGRATION_ANALYSIS.md`. Key findings:
 
 - **Shared PROTO01 infra is reused unchanged** (CSV grammar, framing, line assembly,
   session identity + idempotency); the change is confined to the mount command catalog and
@@ -2206,7 +2206,7 @@ implementation exists.
 `test/proto/profiles.py` (BFT `full_step_deg` 0.9), `test/host/test_profile_contract.py`
 (BFT 0.9 + `max_continuous_dps` oracle), `test/host/host_main.c` (profile snapshot +
 `host_max_continuous_dps`), `test/host/harness.py` (binding); docs (this file,
-`PRODUCT_AND_ARCHITECTURE.md`, `Plan_Global_Mount_Firmware.md`, the migration analysis).
+`PRODUCT_AND_ARCHITECTURE.md`, `docs/audit/Plan_Global_Mount_Firmware.md`, the migration analysis).
 
 **Deferred physical bench validation (pending):** StealthChop resonance bands, direct-start
 velocity limits, progressive velocity changes, direction reversals, loss of synchronism,
@@ -2268,7 +2268,7 @@ result codes `0/1/2/3/4/10/11/12/13`, 15-field `caps()`, 18-field degrees-based 
 `pulse_guide`/`stop`/`set_home`/`park`/`unpark`/`reset`), with a clear version-mismatch
 diagnostic; `test/proto/profiles.py` migrated to the 15-field CAPS contract. The historical
 coverage mapping and deferred astronomical integration are recorded in
-`docs/ASTRO01_7_5_MOUNT_V3_MIGRATION_ANALYSIS.md` §18.12.
+`docs/audit/ASTRO01_7_5_MOUNT_V3_MIGRATION_ANALYSIS.md` §18.12.
 
 **Remaining (not owner-confirmed):** `test/proto/conftest.py` fixtures and the ~30 CDC test
 bodies must be migrated following the mapping (mechanical → v3; astronomical → Go in 7.6/1.8).
@@ -2783,9 +2783,9 @@ Test-only and documentation changes (no firmware or mount_panel change):
 - `test/proto/conftest.py` — `collect_ignore` for the 12 deferred astronomical CDC tests.
 - `test/proto/smoke.py` — migrated to the v3 client.
 - `test/README.md` — structure updated (migrated mechanical modules; deferred astronomical files).
-- `docs/ASTRO01_7_5_MOUNT_V3_MIGRATION_ANALYSIS.md` §18.12–18.13 — completion + validation
+- `docs/audit/ASTRO01_7_5_MOUNT_V3_MIGRATION_ANALYSIS.md` §18.12–18.13 — completion + validation
   milestones + individual astronomical disposition.
-- `docs/ASTRO01_AUDIT.md` — K.3.40–K.3.42.
+- `docs/audit/ASTRO01_AUDIT.md` — K.3.40–K.3.42.
 
 **Owner-side validation commands (CDC, real hardware — HOME-preservation rules apply):**
 
@@ -3590,7 +3590,7 @@ Go astronomical activation (7.6) and C-astronomy removal (7.7); physical/mechani
 integrated astronomical regression (ASTRO01.7.6/1.8).  Skipped opt-in tests (`--allow-limit-modification`,
 `--nvs-write`) and physical mechanical validation are distinguished from the standard CDC regression.
 
-**Consolidation.**  The temporary `docs/ASTRO01_7_5_MOUNT_V3_MIGRATION_ANALYSIS.md` is superseded by this
+**Consolidation.**  The temporary `docs/audit/ASTRO01_7_5_MOUNT_V3_MIGRATION_ANALYSIS.md` is superseded by this
 audit (its K.3.20–K.3.58 trace) and may be removed; no relevant decision, finding, correction or validation
 evidence is lost — the approved D01–D37 contract, the v3 command/result/STATE/CAPS layouts, the §18
 E-refinements and the owner validation milestones are all recorded here.
@@ -3604,7 +3604,7 @@ E-refinements and the owner validation milestones are all recorded here.
 - CDC suite: `test/proto/client.py`, `test/proto/client_checks.py`, `test/proto/conftest.py`,
   `test/proto/profiles.py`, `test/proto/smoke.py`, and the migrated/corrected `test/proto/test_*.py`
   (mechanical modules; the 12 astronomical modules are deferred, not deleted).
-- Docs: `docs/ASTRO01_AUDIT.md`, `docs/ASTRO01_7_5_MOUNT_V3_MIGRATION_ANALYSIS.md`, `test/README.md`.
+- Docs: `docs/audit/ASTRO01_AUDIT.md`, `docs/audit/ASTRO01_7_5_MOUNT_V3_MIGRATION_ANALYSIS.md`, `test/README.md`.
 
 **Commit message (English, for owner execution):**
 
@@ -3670,7 +3670,7 @@ E484/E486/E487 (renewal scheduling, integrated replay, session replacement) rema
 firmware `PROTO01_SPECIFICATION.md` and the `mount_panel` `docs/reference/proto01/mount` snapshot
 still document v2 — the v3 source of truth is the audit Part I + the firmware proto source.
 
-**Reference.** Full analysis in `docs/ASTRO01_7_5_3_GO_MOUNT_V3_CLIENT_ANALYSIS.md` (single temporary
+**Reference.** Full analysis in `docs/audit/ASTRO01_7_5_3_GO_MOUNT_V3_CLIENT_ANALYSIS.md` (single temporary
 document; ten required sections including file-by-file plan, regression plan and owner-side
 validation commands). D01–D37 and all prior owner-approved refinements are preserved.
 
@@ -3683,7 +3683,7 @@ code, test, build, script, flash or hardware operation has been performed. Produ
 implementation remains pending owner approval of the refined scope.
 
 **Owner review.** The 7.5.3 analysis (K.3.59) is accepted in principle; five issues are resolved as
-follows (recorded in `docs/ASTRO01_7_5_3_GO_MOUNT_V3_CLIENT_ANALYSIS.md`, revised):
+follows (recorded in `docs/audit/ASTRO01_7_5_3_GO_MOUNT_V3_CLIENT_ANALYSIS.md`, revised):
 
 1. **Compilable checkpoints.** The A/B contradiction is resolved to alternative **B refined**: the
    `internal/mountproto` re-layout is the deliverable, but a broken gateway is not an acceptable
@@ -3698,7 +3698,7 @@ follows (recorded in `docs/ASTRO01_7_5_3_GO_MOUNT_V3_CLIENT_ANALYSIS.md`, revise
    alternative exists. No parallel client, no compatibility wrapper, no dummy result, no disposable
    state machine. Implementation is distinct from activation: nothing is operationally deployed until
    7.6.
-2. **Normative PROTO01 documentation.** `mount_firmware/docs/PROTO01_SPECIFICATION.md` is rewritten
+2. **Normative PROTO01 documentation.** `mount_firmware/docs/specifications/PROTO01_SPECIFICATION.md` is rewritten
    to MOUNT v3 (proto `3`, 18 commands, 15-field CAPS, 18-field STATE, 5-field CONFIG_GET, result
    codes 0/1/2/3/4/10/11/12/13), transcribed from the audit Part I and the committed firmware
    `main/proto/*`, and byte-for-byte mirrored at
@@ -4047,7 +4047,7 @@ succeed and verifies every affected persisted property against its in-memory val
 unchanged (temporary dirs only; no operational config/DB touched).
 
 **Modified files (this review, mount_panel):** `internal/mount/{cache,session,state,config_file}
-_test.go`; `mount_firmware/docs/ASTRO01_AUDIT.md`.
+_test.go`; `mount_firmware/docs/audit/ASTRO01_AUDIT.md`.
 
 **Validation commands (owner, from `~/Dev/mount_panel`):** `go test ./internal/mount/...` (the
 restored consumer harness), `go test ./internal/...`, `go test -race ./internal/...`,
@@ -4101,7 +4101,7 @@ test, Git, flash, database or hardware operation. The firmware is untouched.
   the two reclassified functions were not obsolete.
 
 **Modified files (this review, mount_panel):** `internal/mount/{state,cache}_test.go`;
-`mount_firmware/docs/ASTRO01_AUDIT.md`.
+`mount_firmware/docs/audit/ASTRO01_AUDIT.md`.
 
 **Validation commands (owner, from `~/Dev/mount_panel`):** `go test ./internal/mount/...`,
 `go test ./internal/...`, `go test -race ./internal/...`, `go build ./...`,
@@ -4141,7 +4141,7 @@ references (the remaining `m.Tracking()`/`m.AtPark()`/`ds.*`/`Status.PierSide`/`
 are the surviving v3 model/struct members, not the removed wire fields).
 
 **Modified files (this review, mount_panel):** `internal/mountproto/{action,control,parse_test}.go`,
-`internal/events/events_test.go`; `mount_firmware/docs/ASTRO01_AUDIT.md`.
+`internal/events/events_test.go`; `mount_firmware/docs/audit/ASTRO01_AUDIT.md`.
 
 **Validation commands (owner, from `~/Dev/mount_panel`):** `go test ./internal/mountproto/...`,
 `go test ./internal/mount/...`, `go test ./internal/events/...`, `go test ./internal/...`,
@@ -4186,7 +4186,7 @@ requests, no redundant state queries, no new connection dependency in the JSON l
 
 **Modified files (this review, mount_panel):** `internal/events/schema.go`,
 `internal/events/events_test.go`, `internal/mountaplaca/connection.go` (new),
-`internal/mountaplaca/{properties,setters}.go`; `mount_firmware/docs/ASTRO01_AUDIT.md`.
+`internal/mountaplaca/{properties,setters}.go`; `mount_firmware/docs/audit/ASTRO01_AUDIT.md`.
 
 **Validation commands (owner, from `~/Dev/mount_panel`):** `go test ./internal/events/...`,
 `go test ./internal/mountaplaca/...`, `go test ./internal/...`, `go test -race ./internal/...`,
@@ -4237,7 +4237,7 @@ sequence and, for prohibited restoration, verifies no `TRACKING_START` is emitte
 
 **Modified files (this review, mount_panel):** `internal/mount/slew.go`,
 `internal/mount/abort_slew_test.go` (new), `internal/mountaplaca/{connection,properties,setters}.go`;
-`mount_firmware/docs/ASTRO01_AUDIT.md`.
+`mount_firmware/docs/audit/ASTRO01_AUDIT.md`.
 
 **Validation commands (owner, from `~/Dev/mount_panel`):** focused —
 `go test ./internal/mount/ -run TestAbortSlew`; full — `go test ./internal/...`;
@@ -4247,7 +4247,7 @@ race — `go test -race ./internal/...`; build —
 
 **Checkpoint preparation.** ASTRO01.7.5.3 is prepared for closure **after** the owner confirms the
 final regression results; it is **not** marked complete here. After validation, the temporary
-`docs/ASTRO01_7_5_3_GO_MOUNT_V3_CLIENT_ANALYSIS.md` must be consolidated into this audit before
+`docs/audit/ASTRO01_7_5_3_GO_MOUNT_V3_CLIENT_ANALYSIS.md` must be consolidated into this audit before
 removal. Outstanding integration/physical validation (7.5.5) and the next increment (7.5.4) are
 preserved; 7.5.4 is **not** begun here. **Preserved:** D01–D37, REF02, AST-000, SAFE-002, PROTO01,
 PERF01, E484/E486/E487, E524–E529. ASTRO01.7.5.3 remains open pending owner validation.
@@ -4292,7 +4292,7 @@ hashes are not claimed.
    AbortSlew and PERF01 tests are preserved.
 
 **Modified files (this review, mount_panel):** `internal/mount/slew.go`,
-`internal/mount/abort_slew_test.go`; `mount_firmware/docs/ASTRO01_AUDIT.md`.
+`internal/mount/abort_slew_test.go`; `mount_firmware/docs/audit/ASTRO01_AUDIT.md`.
 
 **Validation commands (owner, from `~/Dev/mount_panel`):** focused —
 `go test ./internal/mount/ -run TestAbortSlew`; full — `go test ./internal/...`;
@@ -4346,7 +4346,7 @@ are preserved as 7.5.4 requirements. The currently passing suite is unchanged th
 **Consolidation.** The complete ASTRO01.7.5.3 analysis and implementation trace is consolidated
 into this audit (Part I for the normative v3 contract; K.3.17–K.3.71 for the analysis, decisions,
 corrections, coverage mapping and validation). The temporary
-`docs/ASTRO01_7_5_3_GO_MOUNT_V3_CLIENT_ANALYSIS.md` is superseded and may be removed; no decision,
+`docs/audit/ASTRO01_7_5_3_GO_MOUNT_V3_CLIENT_ANALYSIS.md` is superseded and may be removed; no decision,
 finding, correction, coverage mapping or owner approval is lost. D01–D37, REF02, AST-000, SAFE-002,
 PROTO01, PERF01, E484–E529 and all owner-approved refinements (JSON persistence, disposable SQLite
 history, AbortSlew policy, D33 identity verification) are preserved.
@@ -4357,6 +4357,212 @@ readiness. The next increment is **ASTRO01.7.5.4 — Session lifecycle, authoriz
 reconciliation**; its analysis/implementation is **not** begun here. Roadmap preserved:
 ASTRO01 → AST01 → AST02 → AST04 → AST05; ASTRO01.7.5.5 (integrated validation) and ASTRO01.7.6
 (coordinated operational activation) remain.
+
+### K.3.72 ASTRO01.7.5.4 — Session lifecycle, authorization renewal and reconciliation analysis [analysis complete; no implementation]
+
+**Status:** analysis and documentation only. No production code, test, build, script, Git,
+flash, database or hardware operation has been performed. The firmware is frozen.
+
+**Deliverable.** `docs/analysis/ASTRO01_7_5_4_SESSION_RENEWAL_RECONCILIATION_ANALYSIS.md` (single
+temporary analysis document; fourteen sections). It inventories the current source in both
+repositories, analyses the complete MoveAxis authorization lifecycle, session lifecycle,
+renewal scheduling and transport contention, composite-operation obsolete-intent windows, the
+mandatory AbortSlew residual, cache/observation consistency, lock order and timing, and
+recommends a minimal architecture.
+
+**Confirmed gap (E484 concrete manifestation).** The gateway issues `MOVE_AXIS` but discards
+the returned authorization id (`internal/mount/move_axis.go:13-58`) and never calls
+`mountproto.Client.MoveAxisRenew`; a nonzero manual correction is therefore removed by the
+firmware within ≈250–300 ms (`MOTORS_MOVE_AXIS_AUTH_MS` = 250 ms plus the 50 ms coordinator
+expiry poll). The client already exposes `MoveAxisRenew` (`mountproto/control.go:76-108`); only
+the model-level scheduling is absent.
+
+**New findings.** E530 — composite application operations (`SlewTo`, `AbortSlew`,
+`MoveAxisSpeed`, `SetLimits`-from-current) have an obsolete-intent execution window: `reqMu`
+serialises individual requests, not composites, so a concurrent global STOP / tracking
+disable/rate change / PARK / RESET / session replacement can interleave between a composite's
+observation and its final motion command. E531 — `PROTO01_COMMON.md` §2/§11 still carry the
+stale `proto=2` and the v2 command/result registry, contradicting MOUNT v3 (documentation only,
+non-safety).
+
+**Recommendation (not implemented).** (1) Store per-axis authorization ids under `m.mu` and run
+a single 100 ms renewal loop issuing one combined `MOVE_AXIS_RENEW` (skip-if-pending; per-axis
+`13` clears that axis; terminal/ambiguous failure stops and clears both; `m.current(c)`/
+`sessionDead(c)` re-checked each tick). (2) A single application-level `motionMu` serialising
+composite motion operations and terminating/safety operations (total order, lock order
+`motionMu → (configMu) → mu → reqMu`); alternative A2 (intent epoch, non-blocking STOP) is
+documented as the fallback. Renewal is not a movement admission and needs no STATE invalidation
+(PERF01 preserved).
+
+**Preserved.** D01–D37, REF02, AST-000, SAFE-002, PROTO01, PERF01, E484/E486/E487 and all prior
+owner-approved refinements (JSON persistence, disposable SQLite history, AbortSlew policy, D33
+identity verification). The owner decisions required before implementation and the owner-side
+timing measurements are enumerated in the analysis document (§16–§17).
+
+**ASTRO01.7.5.4 remains open pending owner review and explicit implementation authorization.**
+Roadmap preserved: ASTRO01 → AST01 → AST02 → AST04 → AST05; ASTRO01.7.5.5 is not begun.
+
+### K.3.73 Documentation architecture consolidation — ADR set and lossless migration [documentation-only; owner-authorized]
+
+**Status:** documentation-only migration, performed per the owner's approved
+consolidation policies. No production code, test, protocol behaviour, firmware
+configuration or build configuration was modified. Functional development remains
+frozen.
+
+**Executed:**
+
+1. **ADR set.** Created `docs/adr/` with 14 themed records (D01–D37, each identifier
+   preserved and individually anchored) plus `docs/adr/README.md` (index mapping every
+   D-id → record → decision/implementation/validation status). No parallel numbering;
+   the D-series remains the identifier. `ASTRO01_AUDIT.md` remains the historical
+   evidence; the ADR set is the current authoritative decision record.
+2. **Analysis relocation (relocate-only).** Moved the eight `ASTRO01_*` analyses to
+   `docs/analysis/` and updated every reference (audit, consolidation plan). The active
+   7.5.4 investigation remains active; nothing was deleted.
+3. **E531 correction.** `docs/specifications/PROTO01_COMMON.md` §2 (device-specific `proto`: mount
+   `3`, accessories `2`) and §11 (per-device command-id/result-code scoping replacing
+   the stale v2 "global allocation registry") were corrected. No wire behaviour,
+   command id, result code or protocol semantics changed. The `mount_panel`
+   `docs/reference/proto01/common` mirror was re-copied byte-for-byte (SHA-256
+   `d2d0d5cd…`) and the manifest updated.
+4. **PERF01 disposition.** The central PERF01 contract remains the roadmap §14; the
+   canonical gateway design/implementation is `mount_panel/docs/audit/PERF01_DESIGN.md` +
+   `internal/statecache`. A reciprocal pointer was added to both. No PERF01 semantics
+   changed.
+5. **`.history/` disposition.** `mount_panel/.history/` is editor-generated local
+   file history (timestamped `CLAUDE_*`/`README_*`/`.gitignore_*`/`test/*` snapshots,
+   git-ignored via `mount_panel/.gitignore`), not project documentation. Left
+   completely untouched — not migrated, consolidated, deleted or incorporated.
+6. **Entry-point references.** `CLAUDE.md`/`README.md` in both repositories updated to
+   reference `docs/adr/`, `docs/analysis/`, and the central product documentation.
+
+**Preserved:** D01–D37, all E-series findings (E341–E531), REF02, AST-000, SAFE-002,
+PROTO01, PERF01, the owner-approved AbortSlew policy, and every unresolved/deferred
+finding (E484/E486/E487, E530, E531 now corrected). The active 7.5.4 investigation and
+its unapproved alternatives (A1/A2, STOP-latency, renewal timing) are unchanged.
+
+**Remaining contradictions:** the accessory firmware specs still cross-reference the
+former MOUNT §8 result-code table (e.g. FAN §9 "reused from MOUNT §8"); these live in
+the accessory repos, outside this migration, and are noted for a later owner decision.
+
+**Commit:** the owner performs the commit after review; no Git command was executed.
+
+### K.3.74 Roadmap and satellite-tracking directory consolidation [documentation-only; owner-authorized]
+
+**Status:** documentation-only consolidation. No production code, test, protocol
+behaviour, firmware configuration or build configuration was modified.
+
+**Executed:**
+
+1. **Canonical roadmap.** `docs/ROADMAP.md` established as the canonical global
+   development roadmap (initiative registry, dependencies, exit criteria, current
+   implementation/validation status, the approved astronomical sequence
+   ASTRO01 → AST01 → AST02 → AST04 → AST05 with no AST03, and the active
+   ASTRO01.7.5.4 analysis checkpoint). The misleading `docs/satelital_tracking/`
+   category was removed.
+2. **Historical snapshot.** The complete original
+   `Plan_Global_Mount_Firmware.md` (v1.2, 2026-11-29) was preserved verbatim at
+   `docs/audit/Plan_Global_Mount_Firmware.md`, with a header identifying it as a
+   historical roadmap snapshot (superseded by `docs/ROADMAP.md`), not a second
+   authoritative roadmap. No historical milestone, alternative, experimental result
+   or unresolved physical-validation requirement was deleted.
+3. **PERF01 canonical contract.** `docs/specifications/PERF01.md` established as the central PERF01
+   contract (per-device/per-session snapshots, 800 ms default freshness,
+   consumer-specific freshness, explicit fresh acquisition, monotonic timestamp,
+   coalescing, mutation/ambiguous/session/reboot invalidation, obsolete in-flight
+   rejection, AMB `STATE_VIBRATION` read-and-reset, traffic/latency measurement,
+   external Alpaca/Web contracts), distinguishing requirements vs implemented vs
+   validation vs deferred. The gateway design remains
+   `mount_panel/docs/audit/PERF01_DESIGN.md` + `internal/statecache`; its reference updated
+   to `docs/specifications/PERF01.md`. PERF01 semantics unchanged.
+4. **Reference updates.** `CLAUDE.md`/`README.md`/plan/audit/mirror and
+   `mount_panel` references to the old path updated to `docs/ROADMAP.md` /
+   `docs/specifications/PERF01.md` / `docs/audit/Plan_Global_Mount_Firmware.md`.
+
+**Preserved:** REF01, REF02, BASE01, BASE02, MA04–MA08, PROTO01, PERF01, ASTRO01,
+AST01, AST02, AST04, AST05, all D/E identifiers, and every historical milestone,
+alternative, experimental result and validation limitation from the original roadmap.
+
+**Commit:** the owner performs the commit after review; no Git command was executed.
+
+### K.3.75 Final directory organization refinement [documentation-only; owner-authorized]
+
+**Status:** documentation-only reorganization by permanent responsibility. No
+production code, test, protocol behaviour, firmware configuration or build
+configuration was modified.
+
+**Canonical layout established:**
+
+- `docs/` (root) — high-level product docs: `PRODUCT_AND_ARCHITECTURE.md`,
+  `ROADMAP.md`, `README.md` (navigation), the consolidation plan.
+- `docs/adr/` — approved architecture/engineering decisions (D01–D37).
+- `docs/specifications/` — normative specs/contracts: `PROTO01_SPECIFICATION.md`,
+  `PROTO01_COMMON.md`, `PERF01.md`.
+- `docs/audit/` — historical findings/investigations/impl records/validation:
+  `ASTRO01_AUDIT.md`, the seven consolidated `ASTRO01_*_ANALYSIS.md`, and the
+  historical roadmap snapshot `Plan_Global_Mount_Firmware.md`.
+- `docs/analysis/` — active, unresolved investigations: only
+  `ASTRO01_7_5_4_SESSION_RENEWAL_RECONCILIATION_ANALYSIS.md`.
+- `docs/reference/` — external/component reference: `TMC.md`,
+  `MOTOR_17HM19-1684S.md`.
+
+**Reference integrity.** All documentation references across both repositories
+updated; the ADR source references re-pointed; the `mount_panel` protocol mirror
+re-synced (mount spec SHA `cc3d9763…`) and its manifest updated. The accessory
+firmware specs (`eaf/fan/amb`) are **not** migrated — their `docs/PROTO01_SPECIFICATION.md`
+paths are unchanged.
+
+**Non-documentation consumers reported (not modified):** `main/proto/proto.h:9`
+(comment → `docs/PROTO01_SPECIFICATION.md`) and `test/proto/conftest.py:34`
+(comment → `docs/ASTRO01_AUDIT.md`) reference the moved paths; updating them would
+be a production/test file change and is left for the owner in a separate change.
+
+**Preserved:** all D/E identifiers, all findings/decisions/contracts/validation
+evidence, historical reports (not deleted), and normative specification ownership.
+
+**Commit:** the owner performs the commit after review; no Git command was executed.
+
+### K.3.76 Documentation migration closure [documentation-only; owner-accepted]
+
+**Status:** the documentation migration is **accepted** and ready for
+owner-controlled commits. No production or test behaviour, protocol behaviour,
+build configuration or `.history/` content was changed.
+
+**Approved allocation policy.** The owner approves **device-scoped command and
+domain-result allocation** under PROTO01, preserving the shared command ids
+(`0` HANDSHAKE, `1` CAPABILITIES reserved by AMB, `2` STATE/`STATE_DEVICE`), the
+common result codes `0–4`, and every existing wire assignment (D27/D37 catalog,
+accessory numbering). This supersedes the former PROTO01_COMMON §11 "global
+allocation registry"; it resolves E531's policy component and is recorded in the
+D27/D37 ADR (`docs/adr/command-catalog-and-version.md`).
+
+**Consolidated.** The temporary `DOC_ARCHITECTURE_CONSOLIDATION_PLAN.md` has been
+removed after its durable content was preserved in the permanent documentation: the
+directory responsibilities in `docs/README.md` and `docs/WORKFLOW.md` §17; the
+canonical ownership in `docs/WORKFLOW.md` §16; the decision-to-ADR mapping in
+`docs/adr/README.md`; the E531 correction and allocation policy above; and the
+remaining limitations below.
+
+**Remaining open items (preserved):**
+
+- The **required gateway behaviour** (authorization renewal, request sequencing,
+  session management, reconciliation) is specified in the active 7.5.4 analysis and
+  the audit (E484/E486/E487) but not yet in the normative protocol documentation;
+  its canonical home remains an owner decision.
+- Whether a central "astronomical contract" document is required beyond audit
+  Part J + the ADRs remains an owner decision.
+- A1/A2 synchronization alternatives and STOP-latency acceptability remain
+  **unapproved**; renewal timing under contention remains **unvalidated**; E530 and
+  E484/E486/E487 remain open.
+- Outstanding physical validation: REF02 integral (3 mounts), MA04 drift, MA05
+  mechanical-under-load, the experimental `max_continuous_dps` ceiling and the
+  250 ms/100 ms authorization timing.
+
+**Next action.** Resume the ASTRO01.7.5.4 **analysis** (not implementation); the
+functional implementation is not authorized.
+
+**Commit:** the owner performs the documentation commits; no Git command was
+executed.
 
 ### K.4 Test impact and additions [Pending owner validation]
 

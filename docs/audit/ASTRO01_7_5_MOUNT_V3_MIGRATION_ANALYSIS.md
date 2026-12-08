@@ -2,17 +2,17 @@
 
 **Status:** **consolidated and superseded** — the ASTRO01.7.5.2 firmware protocol,
 concurrency corrections and CDC test migration are complete and owner-validated; the permanent
-record is `docs/ASTRO01_AUDIT.md` (K.3.20–K.3.58).  This document may be removed.
+record is `docs/audit/ASTRO01_AUDIT.md` (K.3.20–K.3.58).  This document may be removed.
 **Repositories:** `~/Dev/mount_firmware` (C) and `~/Dev/mount_panel` (Go).
-**Parent:** `docs/ASTRO01_AUDIT.md` Part I (the approved MOUNT v3 contract, D27–D37),
-`docs/PRODUCT_AND_ARCHITECTURE.md`, `docs/PROTO01_COMMON.md`.
+**Parent:** `docs/audit/ASTRO01_AUDIT.md` Part I (the approved MOUNT v3 contract, D27–D37),
+`docs/PRODUCT_AND_ARCHITECTURE.md`, `docs/specifications/PROTO01_COMMON.md`.
 
 This document prepares the coordinated migration from the current MOUNT v2 wire protocol
 (`PROTO_VERSION = 2`, command ids 0–20) to the approved MOUNT v3 contract (proto `3`,
 command ids 0–17). It maps every v2 command and every v3 command to concrete production
 entry points, identifies the missing internal contracts, and proposes the smallest
 coherent cross-repository implementation sequence. It does **not** duplicate the full
-normative catalog, which is authoritative in `docs/ASTRO01_AUDIT.md` Part I.
+normative catalog, which is authoritative in `docs/audit/ASTRO01_AUDIT.md` Part I.
 
 ---
 
@@ -556,7 +556,7 @@ No production implementation begins before owner review and approval of this ana
 - Owner-confirmed: all host tests pass after the ASTRO01.7.4 E481 correction. No exact test
   count, duration, or unconfirmed embedded build/CDC/physical result is claimed.
 - ASTRO01.7.4 E478/E479 consolidation is complete (`docs/ASTRO01_7_4_SLEW_AND_TRACK_ANALYSIS.md`
-  §23, `docs/ASTRO01_AUDIT.md` K.3.16): the lifecycle synchronization is coherent; no
+  §23, `docs/audit/ASTRO01_AUDIT.md` K.3.16): the lifecycle synchronization is coherent; no
   genuine mechanical safety blocker remains, so the migration analysis may proceed. The
   residual theoretical fault-ordering race (§23.4) is documented, non-blocking, and does not
   gate protocol migration.
@@ -718,7 +718,7 @@ exist on the branch without being deployed.
 ### 18.9 ASTRO01.7.4 prerequisite (source-grounded conclusion)
 
 The E478/E479 consolidation is complete and non-blocking. Source evidence
-(`docs/ASTRO01_7_4_SLEW_AND_TRACK_ANALYSIS.md` §23, `docs/ASTRO01_AUDIT.md` K.3.16):
+(`docs/ASTRO01_7_4_SLEW_AND_TRACK_ANALYSIS.md` §23, `docs/audit/ASTRO01_AUDIT.md` K.3.16):
 
 - Lifecycle (`s_operation_id`/`s_positioning_completed`/`s_termination_reason`) guarded by
   `motors_state_lock`; pending intent and `motors_active_op` by `motors_admission_lock`;
@@ -768,7 +768,7 @@ implementation exists.
 ### 18.11 Firmware MOUNT v3 implementation (ASTRO01.7.5.2) — status
 
 The firmware-side MOUNT v3 implementation is complete (`PROTO_VERSION = 3`, 18 commands) and
-recorded in `docs/ASTRO01_AUDIT.md` K.3.19. It closes E478/E479 (the lifecycle reset now
+recorded in `docs/audit/ASTRO01_AUDIT.md` K.3.19. It closes E478/E479 (the lifecycle reset now
 preserves a latched FAULT), enforces the 2.5 deg/s continuous ceiling in the D22 admission,
 adds the missing production entry points (`motors_slew_to`, `motors_tracking_start/update/
 stop`, `motors_set_limits`, `motors_state_snapshot`), rewrites the proto handlers to the v3
@@ -1090,7 +1090,7 @@ tolerance weakening.
 
 ASTRO01.7.5.2 is complete and owner-validated: all standard CDC suites pass on NRM-HA, BFT and Monturita, and
 all host/PROTO01 regressions pass.  This temporary analysis is consolidated into the permanent
-`docs/ASTRO01_AUDIT.md` (K.3.20–K.3.58) and may be removed without losing information — the approved D01–D37
+`docs/audit/ASTRO01_AUDIT.md` (K.3.20–K.3.58) and may be removed without losing information — the approved D01–D37
 contract, the v3 wire layouts, the E-refinements and the validation milestones are all recorded there.  The
 next increment is ASTRO01.7.5.3 (Go MOUNT v3 client); the approved roadmap (ASTRO01 → AST01 → AST02 → AST04 →
 AST05) is preserved.

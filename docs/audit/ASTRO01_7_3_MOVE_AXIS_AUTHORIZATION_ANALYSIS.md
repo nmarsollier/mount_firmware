@@ -375,7 +375,7 @@ positions / stopped positions where applicable, not only flags.
   `host_move_axis_authorize` / `host_move_axis_renew` / `host_move_axis_invalidate_auths`
   / `host_move_axis_auth_*` accessors.
 - `test/host/test_move_axis_authorization.py` — the §11 regression suite.
-- `docs/ASTRO01_AUDIT.md` (record the increment), this document.
+- `docs/audit/ASTRO01_AUDIT.md` (record the increment), this document.
 
 No generator, `motors_step_generator*.c`, `tmc/*`, `mount_panel`, or profile change.
 
@@ -516,7 +516,7 @@ are distinct and are reported as such.
 **Files modified:** `main/motors/motors.h`, `main/motors/motors_internal.h`,
 `main/motors/motors_motion_task.c`, `test/host/host_main.c`, `test/host/harness.py`,
 `test/host/test_move_axis_authorization.py` (new), `test/host/test_emission_delay.py`,
-this document, `docs/ASTRO01_AUDIT.md`.
+this document, `docs/audit/ASTRO01_AUDIT.md`.
 
 **Remaining limitations / contract blockers:**
 1. §13.1 (session-replacement invalidation trigger) and §13.2 (expiry-boundary precision)

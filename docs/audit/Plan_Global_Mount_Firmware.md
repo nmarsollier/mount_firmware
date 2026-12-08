@@ -1,3 +1,10 @@
+> **Historical roadmap snapshot (superseded).** This is the complete original
+> `Plan_Global_Mount_Firmware.md` (v1.2, 2026-11-29), preserved verbatim as
+> historical evidence. It is **not** the current roadmap — the canonical global
+> roadmap is [`../ROADMAP.md`](../ROADMAP.md). Status statements below reflect
+> their date and are not current. The PERF01 contract (§14) has been extracted to
+> [`../specifications/PERF01.md`](../specifications/PERF01.md).
+
 # Plan global de evolución — mount_firmware / mount_panel
 
 Versión 1.2 · 29 de noviembre de 2026 · Plan de trabajo actualizado.
@@ -319,4 +326,10 @@ movimiento y de la seguridad física.
 **No implementar PERF01 durante PROTO01.6.** Diferir polling adaptativo,
 extrapolación de posición, streaming de telemetría y priorización de transporte
 hasta que los justifiquen requisitos y mediciones reales.
+
+**Ubicación canónica (consolidación documental 2026-12-08):** el contrato central
+de PERF01 se extrajo a [`../specifications/PERF01.md`](../specifications/PERF01.md). El diseño técnico y la
+implementación de gateway son canónicos en `mount_panel/docs/audit/PERF01_DESIGN.md` y
+`mount_panel/internal/statecache`. PERF01 ya está implementado en el gateway; el
+título "planificado" de esta sección es histórico.
 

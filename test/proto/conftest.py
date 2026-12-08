@@ -31,7 +31,7 @@ PROFILE_PATH = os.path.join(os.path.dirname(__file__), "profile.json")
 # MOUNT v3 removes astronomical coordinates, site/time, sidereal time, celestial guide
 # directions, tracking modes and pier-side from the wire (D06/D07/D08/D34).  The CDC tests
 # that asserted those v2 behaviours are preserved on disk (their historical coverage is
-# mapped in docs/ASTRO01_AUDIT.md) but are excluded from collection: their requirements are
+# mapped in docs/audit/ASTRO01_AUDIT.md) but are excluded from collection: their requirements are
 # covered by the Go ASTRO01.6 geometry / tracking-rate / guide-direction tests and will be
 # re-homed in ASTRO01.7.6 / ASTRO01.8 integration.  This is an explicit deferral, not a
 # capability-driven skip — those tests can never run against a v3 mount.

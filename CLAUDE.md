@@ -16,12 +16,20 @@ consumo o consultar cómo se implementa el lado Alpaca/UI, mirar ahí.
 ## Documentación definitiva
 
 - `README.md` — Informacion general del proyecto, Configuración del entorno, compilación y ejecución.
+- `docs/README.md` — navegación y responsabilidades de directorios.
+- `docs/WORKFLOW.md` — metodología de desarrollo compartida (canónica).
+- `docs/DEVELOPMENT.md` — procedimientos de build/flash/test del firmware.
+- `docs/VALIDATION.md` — resumen de validación.
 - `docs/PRODUCT_AND_ARCHITECTURE.md` — documento maestro de producto, dominio y arquitectura (normativo y obligatorio; consultar antes de modificar funcionalidades).
-- `docs/TMC.md` — Documentacion de hardware TMC2209.
-- `docs/MOTOR_17HM19-1684S.md` - Detalles tecnicos motor paso a paso de 0.9 grados por pase.
+- `docs/ROADMAP.md` — roadmap global (REF01/REF02, MA04–MA08, PROTO01, PERF01, ASTRO01/AST01/AST02/AST04/AST05).
+- `docs/adr/` — Architecture Decision Records D01–D37 (decisiones normativas vigentes; ver `docs/adr/README.md`).
+- `docs/specifications/` — especificaciones normativas (protocolo PROTO01, contrato PERF01).
+- `docs/audit/` — auditoría histórica ASTRO01 y análisis consolidados.
+- `docs/analysis/` — investigaciones activas (ASTRO01.7.5.4).
+- `docs/reference/TMC.md` — Documentacion de hardware TMC2209.
+- `docs/reference/MOTOR_17HM19-1684S.md` - Detalles tecnicos motor paso a paso de 0.9 grados por pase.
 - `main/proto/README.md` — protocolo serial CDC-ACM (familias de mensajes, framing).
 - `test/README.md` — suites de pruebas (host y CDC) y perfiles.
-- `docs/satelital_tracking/Plan_Global_Mount_Firmware.md` — roadmap (MA05–MA08, AST01–AST05, PROTO01).
 
 El código actual es la fuente de verdad sobre el comportamiento implementado; los
 informes históricos (REF01/REF02 intermedios) no prevalecen sobre él.
@@ -86,7 +94,7 @@ En las monturas que lo poseen :
 - Los drivers se configuran por UART single-wire (TX por resistor 1kΩ, RX directo a PDN_UART)
 - Microsteps dinámicos via CHOPCONF.MRES (la resolución se selecciona por la velocidad máxima prevista)
 - Reduccion total 300:1, 500:1 y 4:1
-- Documentacion de referencia del TMC2209: ver `TMC.md` (datasheet rev 1.09)
+- Documentacion de referencia del TMC2209: ver `docs/reference/TMC.md` (datasheet rev 1.09)
 - Corrientes IRUN/IHOLD en el perfil de las monturas 
 
 ### Drivers TMC2209
@@ -293,7 +301,7 @@ diagnosticados que todos los tests aprobados con requisitos de producto alterado
 - Al consolidar y eliminar informes temporales, preservar previamente las decisiones permanentes.
 - No modificar contratos para justificar cambios de código.
 - No cambiar decisiones normativas sin autorización explícita.
-- No moficar /docs/TMC.md ni MOTOR*.md ya que son especificaciones tecnicas de hardware.
+- No moficar /docs/reference/TMC.md ni MOTOR*.md ya que son especificaciones tecnicas de hardware.
  
 ## Reglas de testing — preservacion de HOME (seguridad mecanica)
 

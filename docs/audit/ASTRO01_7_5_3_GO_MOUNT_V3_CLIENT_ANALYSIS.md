@@ -1,8 +1,8 @@
 # ASTRO01.7.5.3 — Go MOUNT v3 protocol client analysis (revised)
 
 **Status:** **consolidated and superseded.** ASTRO01.7.5.3 is complete as an owner-validated Go
-development checkpoint (see `docs/ASTRO01_AUDIT.md` K.3.71). The complete analysis, decisions,
-corrections, coverage mapping and validation results are consolidated into `docs/ASTRO01_AUDIT.md`
+development checkpoint (see `docs/audit/ASTRO01_AUDIT.md` K.3.71). The complete analysis, decisions,
+corrections, coverage mapping and validation results are consolidated into `docs/audit/ASTRO01_AUDIT.md`
 (Part I for the normative MOUNT v3 contract; K.3.17–K.3.71 for the trace). This temporary document
 may be removed; no decision, finding, correction or owner approval is lost. The next increment is
 ASTRO01.7.5.4 (session lifecycle, authorization renewal and reconciliation) — not begun here.
@@ -10,9 +10,9 @@ ASTRO01.7.5.4 (session lifecycle, authorization renewal and reconciliation) — 
 **Repositories:** `~/Dev/mount_firmware` (C, validated baseline — read-only here) and
 `~/Dev/mount_panel` (Go, the migration target).
 
-**Parent documents:** `docs/ASTRO01_AUDIT.md` Part I (the approved MOUNT v3 contract, D27–D37),
-`docs/ASTRO01_AUDIT.md` K.3.20–K.3.58 (the 7.5.2 firmware trace), `docs/PRODUCT_AND_ARCHITECTURE.md`,
-`docs/PROTO01_COMMON.md`, and the mount_panel `CLAUDE.md` / `docs/PERF01_DESIGN.md`.
+**Parent documents:** `docs/audit/ASTRO01_AUDIT.md` Part I (the approved MOUNT v3 contract, D27–D37),
+`docs/audit/ASTRO01_AUDIT.md` K.3.20–K.3.58 (the 7.5.2 firmware trace), `docs/PRODUCT_AND_ARCHITECTURE.md`,
+`docs/specifications/PROTO01_COMMON.md`, and the mount_panel `CLAUDE.md` / `docs/audit/PERF01_DESIGN.md`.
 
 This document prepares the migration of the mount_panel **protocol client** from MOUNT v2
 (`PROTO_VERSION = 2`, command ids 0–20) to MOUNT v3 (`PROTO_VERSION = 3`, command ids 0–17).
@@ -21,7 +21,7 @@ error-handling infrastructure; it does **not** introduce a parallel client or a 
 compatibility layer.
 
 **Normative documentation.** The MOUNT v3 contract is now the synchronized specification
-`mount_firmware/docs/PROTO01_SPECIFICATION.md` (byte-for-byte mirrored at
+`mount_firmware/docs/specifications/PROTO01_SPECIFICATION.md` (byte-for-byte mirrored at
 `mount_panel/docs/reference/proto01/mount/PROTO01_SPECIFICATION.md`), transcribed from the
 audit Part I and the committed firmware `main/proto/*`. See §1.5.
 
@@ -84,9 +84,9 @@ migration preserves them, it does not re-fix them.
 
 ### 1.5 Normative documentation (now synchronized)
 
-The MOUNT v3 wire contract is authoritative in `docs/ASTRO01_AUDIT.md` Part I, cross-verified
+The MOUNT v3 wire contract is authoritative in `docs/audit/ASTRO01_AUDIT.md` Part I, cross-verified
 against the committed firmware `main/proto/*`. The device specification
-`mount_firmware/docs/PROTO01_SPECIFICATION.md` has been **rewritten to MOUNT v3** (proto `3`,
+`mount_firmware/docs/specifications/PROTO01_SPECIFICATION.md` has been **rewritten to MOUNT v3** (proto `3`,
 18 commands, 15-field CAPS, 18-field STATE, 5-field CONFIG_GET, result codes 0/1/2/3/4/10/11/12/13)
 and byte-for-byte mirrored at `mount_panel/docs/reference/proto01/mount/PROTO01_SPECIFICATION.md`,
 with the reference manifest (`mount_panel/docs/reference/proto01/README.md`) updated (proto `3`,

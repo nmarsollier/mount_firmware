@@ -366,7 +366,7 @@ activation; removal of firmware astronomy.
   finite operation (if §9 is confirmed); the `position_uncertain` admission check (DEF-01).
 - `test/host/host_main.c` + `test/host/harness.py` — `host_slew_and_track` + accessors.
 - `test/host/test_slew_and_track.py` — the §16 suite.
-- `docs/ASTRO01_AUDIT.md` — record the increment.
+- `docs/audit/ASTRO01_AUDIT.md` — record the increment.
 
 No generator, `tmc/*`, `mount_panel`, or profile change.
 
@@ -492,7 +492,7 @@ manually.
 **Files modified:** `main/motors/motors_internal.h`, `main/motors/motors_admission.c`,
 `main/motors/motors_motion_task.c`, `main/motors/motors_enter_error_state.c`,
 `main/motors/motors_stop.c`, `test/host/host_main.c`, `test/host/harness.py`,
-`test/host/test_slew_and_track.py` (new), this document, `docs/ASTRO01_AUDIT.md`.
+`test/host/test_slew_and_track.py` (new), this document, `docs/audit/ASTRO01_AUDIT.md`.
 
 **Remaining limitations / blockers:** §18 (DEF-05 scope already folded in as internal STOP;
 the §18.1 transition-interrupt test seam and §18.2/§18.3 owner decisions remain). DEF-04 stays
@@ -536,7 +536,7 @@ owner performs all execution manually.
 
 **Files modified (this revision):** `main/motors/motors_motion_task.c`,
 `main/motors/motors_stop.c`, `test/host/test_slew_and_track.py`, this document,
-`docs/ASTRO01_AUDIT.md`.
+`docs/audit/ASTRO01_AUDIT.md`.
 
 **Remaining lifecycle/admission corrections (E477–E480, coherent transitions):**
 

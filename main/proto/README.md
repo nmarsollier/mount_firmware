@@ -5,6 +5,6 @@ CDC-ACM — one message per LF-terminated line — replacing the earlier
 length-prefixed JSON protocol.
 
 The authoritative wire specification is
-[`docs/PROTO01_SPECIFICATION.md`](../docs/PROTO01_SPECIFICATION.md) (command
+[`docs/specifications/PROTO01_SPECIFICATION.md`](../../docs/specifications/PROTO01_SPECIFICATION.md) (command
 catalog, framing, parser, handshake, result codes, precision and line-size
 budgets).  Do not duplicate it here; this file only points at it.

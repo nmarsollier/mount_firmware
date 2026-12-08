@@ -1,8 +1,8 @@
 # PROTO01 — Internal mount wire protocol: technical specification (MOUNT v3)
 
 **Status:** normative MOUNT v3 contract (`proto = 3`). Consolidated from the approved
-MOUNT v3 target in `docs/ASTRO01_AUDIT.md` Part I (D27–D37) and the committed firmware
-implementation in `main/proto/`. Historical decisions remain in `docs/ASTRO01_AUDIT.md`;
+MOUNT v3 target in `docs/audit/ASTRO01_AUDIT.md` Part I (D27–D37) and the committed firmware
+implementation in `main/proto/`. Historical decisions remain in `docs/audit/ASTRO01_AUDIT.md`;
 this document is the device specification, not the decision trail.
 
 **Repositories:** `~/Dev/mount_firmware` (C) and `~/Dev/mount_panel` (Go gateway). The
@@ -17,8 +17,8 @@ migration and tests.
 
 ## 1. Scope and governance
 
-Read CLAUDE.md in both repositories, `PRODUCT_AND_ARCHITECTURE.md` and
-`ASTRO01_AUDIT.md` Part I. Owner decisions and approved contracts take precedence over
+Read CLAUDE.md in both repositories, `docs/PRODUCT_AND_ARCHITECTURE.md` and
+`docs/audit/ASTRO01_AUDIT.md` Part I. Owner decisions and approved contracts take precedence over
 implementation and tests. Report conflicts before implementing.
 
 The mount wire protocol is restricted positional CSV over USB CDC. It exposes the
@@ -359,7 +359,7 @@ mechanical completion (observed via STATE `positioning_completed` / `termination
 [`PROTO01_COMMON.md`](PROTO01_COMMON.md) §5. Mount text bounds (decoded): `name`/`device_id`
 ≤ 16, `firmware_version` ≤ 32. The CAPS/STATE/requests worst-case payloads stay ≤ 223 bytes
 (well under `PROTO_MAX_LINE`); the exact per-message budgets are tabulated in
-`ASTRO01_AUDIT.md` §I.13.
+`docs/audit/ASTRO01_AUDIT.md` §I.13.
 
 ---
 
@@ -394,7 +394,7 @@ teardown, reconnect, failed-handshake authorization revocation (cache preserved)
 `HANDSHAKE_REQUIRED`, `boot_id` restart detection, stale responses, and gateway
 invalidation. On a logical session replacement the firmware additionally invalidates the
 renewable MoveAxis authorizations (selectively — base tracking and unrelated corrections
-survive); the gateway reconciliation sequence is in `ASTRO01_AUDIT.md` §D.4. Not repeated
+survive); the gateway reconciliation sequence is in `docs/audit/ASTRO01_AUDIT.md` §D.4. Not repeated
 here.
 
 ---
@@ -456,7 +456,7 @@ unchanged. No test is weakened, no tolerance relaxed, no timeout extended to obt
 
 ## 15. Approved decisions (resolved)
 
-The MOUNT v3 catalog is approved with the decisions in `ASTRO01_AUDIT.md` Part I and the
+The MOUNT v3 catalog is approved with the decisions in `docs/audit/ASTRO01_AUDIT.md` Part I and the
 B.0 register (D27–D37), all final. Highlights: 18-command catalog and 4/10–13 result codes
 (D27/D36); 15-field CAPS with no gear/MRES/canonical/chopper/pulse on the wire (D31);
 18-field coherent STATE with no astronomical/canonical fields (D32); explicit limits setter

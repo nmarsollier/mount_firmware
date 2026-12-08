@@ -89,8 +89,15 @@ structure and how to run individual cases.
 ## Documentation
 
 - [CLAUDE.md](CLAUDE.md) — project rules and development guidelines.
+- [docs/README.md](docs/README.md) — navigation and directory responsibilities.
+- [docs/WORKFLOW.md](docs/WORKFLOW.md) — canonical development workflow.
+- [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) — build/flash/test procedures.
+- [docs/VALIDATION.md](docs/VALIDATION.md) — validation summary.
 - [docs/PRODUCT_AND_ARCHITECTURE.md](docs/PRODUCT_AND_ARCHITECTURE.md) — product, domain and architecture.
-- [docs/PROTO01_SPECIFICATION.md](docs/PROTO01_SPECIFICATION.md) and [docs/PROTO01_COMMON.md](docs/PROTO01_COMMON.md) — the mount wire protocol.
+- [docs/ROADMAP.md](docs/ROADMAP.md) — global roadmap.
+- [docs/adr/](docs/adr/) — architecture decision records (D01–D37).
+- [docs/specifications/PROTO01_SPECIFICATION.md](docs/specifications/PROTO01_SPECIFICATION.md) and [docs/specifications/PROTO01_COMMON.md](docs/specifications/PROTO01_COMMON.md) — the mount wire protocol.
+- [docs/audit/ASTRO01_AUDIT.md](docs/audit/ASTRO01_AUDIT.md) — historical audit.
 - [test/README.md](test/README.md) — test suites and profiles.
-- [docs/TMC.md](docs/TMC.md) — TMC2209 driver.
-- [docs/MOTOR_17HM19-1684S.md](docs/MOTOR_17HM19-1684S.md) — stepper motor.
+- [docs/reference/TMC.md](docs/reference/TMC.md) — TMC2209 driver.
+- [docs/reference/MOTOR_17HM19-1684S.md](docs/reference/MOTOR_17HM19-1684S.md) — stepper motor.
