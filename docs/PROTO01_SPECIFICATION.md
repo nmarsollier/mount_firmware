@@ -1,28 +1,46 @@
-# PROTO01 — Internal mount wire protocol: technical specification
+# PROTO01 — Internal mount wire protocol: technical specification (MOUNT v3)
 
-**Status:** consolidated baseline for owner approval, not authorization to modify motion contracts.
+**Status:** normative MOUNT v3 contract (`proto = 3`). Consolidated from the approved
+MOUNT v3 target in `docs/ASTRO01_AUDIT.md` Part I (D27–D37) and the committed firmware
+implementation in `main/proto/`. Historical decisions remain in `docs/ASTRO01_AUDIT.md`;
+this document is the device specification, not the decision trail.
 
-**Repositories:** `~/Dev/mount_firmware` and `~/Dev/mount_panel` (verify actual paths; owner also referred to `/Dev/mount_panel`). Both repositories are in scope. Gateway documentation references this document.
+**Repositories:** `~/Dev/mount_firmware` (C) and `~/Dev/mount_panel` (Go gateway). The
+gateway keeps a byte-for-byte snapshot at `mount_panel/docs/reference/proto01/mount/`.
 
-**Common rules.** Framing, grammar, handshake shape, request identity and
-idempotency, line size, parser, precision, session lifecycle and the common
-result codes `0–4` are normative in
-**[`PROTO01_COMMON.md`](PROTO01_COMMON.md)** and are not repeated here (§3, §4,
-§7, §9, §10, §11, §12 and the common codes in §8 point to it). This document
-defines the mount-specific catalog, enums, domain result codes, domain
-semantics, migration and tests.
+**Common rules.** Framing, grammar, handshake shape, request identity and idempotency,
+line size, parser, precision, session lifecycle and the common result codes `0–4` are
+normative in **[`PROTO01_COMMON.md`](PROTO01_COMMON.md)** and are not repeated here
+(§3, §4, §7, §8, §9, §10, §11, §12 point to it). This document
+defines the mount-specific v3 catalog, enums, domain result codes, domain semantics,
+migration and tests.
 
 ## 1. Scope and governance
 
-Read CLAUDE.md in both repositories and PRODUCT_AND_ARCHITECTURE.md. Owner decisions and approved contracts take precedence over implementation and tests. Report conflicts before implementing.
+Read CLAUDE.md in both repositories, `PRODUCT_AND_ARCHITECTURE.md` and
+`ASTRO01_AUDIT.md` Part I. Owner decisions and approved contracts take precedence over
+implementation and tests. Report conflicts before implementing.
 
-Replace internal mount JSON with restricted positional CSV over USB CDC. Preserve REF02 and MA05: one generator, Q28.36, cache-safe GPTimer, canonical 256, 20,000 pulses/s per axis, fixed MRES and chopper per session, MoveAxis ±2 deg/s without ramps, experimental MRES sizing at 3 deg/s, exact mechanical HOME, Slew policies, STOP, guiding, tracking, geometry and per-profile NVS limits. MA06 and MA08 remain out of scope. No new tasks, queues, motion subsystems or serialization frameworks. External Alpaca and web JSON remain; EAF/FAN/AMB accessory JSON remains. Firmware owns capabilities and limits.
+The mount wire protocol is restricted positional CSV over USB CDC. It exposes the
+mechanical control surface only: absolute finite positioning, one unified continuous
+velocity mechanism (base + manual + timed correction), renewable MoveAxis authorization,
+timed corrections, STOP, SET HOME, PARK/UNPARK, explicit operational limits, RESET and a
+coherent STATE snapshot. Astronomical calculation (site, time, sidereal time, equatorial↔
+mechanical conversion, GOTO planning, side-of-pier, tracking rates, guide directions) is
+gateway-owned (D06/D07/D08/D34); the firmware owns physical characteristics, mechanical
+limits, velocity ceilings, motion execution and the mechanical reference.
 
 ## 2. Coordinated migration and compatibility
 
-Audit actual consumers including accessory detection before changing shared transport. Work from stable checkpoints on coordinated branches; no dual mount protocol or build flag. Preserve request/response with one outstanding request, no unsolicited push, no application CRC over USB CDC. Validate version and mount identity before Connected=true. No legacy mount auto-fallback. No commit or flash without owner approval.
-
-The revised audit reports atomic site triple, two-axis guiding and MoveAxis updates; no gateway consumer combines CONFIG groups or TRACKING with MoveAxis. The explicit split is an intentional, approved contract change. Serialize the entire read-modify-write sequence for individual site/guide setters under existing gateway synchronization, not just each wire request. One serial connection does not imply one HTTP caller. Verify persistence failure semantics; do not claim transactional NVS without evidence.
+MOUNT v3 (`proto = 3`) replaces MOUNT v2 (`proto = 2`, ids 0–20) with a renumbered,
+18-command catalog. No build flag, no dual dispatch, no permanent compatibility layer;
+the handshake rejects incompatible versions with `INCOMPATIBLE_PROTOCOL`. The three
+accessory firmwares (EAF/FAN/AMB) keep their own protocols unchanged (D37). The firmware
+speaks v3 only; the gateway client migrates on the coordinated branch and is not
+operationally deployed until the coordinated activation increment (ASTRO01.7.6) — no
+intermediate deployment removes GOTO/HOME/tracking/DestinationSideOfPier functionality,
+and the firmware C astronomy is preserved (AST-000) until its validated Go replacement is
+operational.
 
 ## 3. Unified message grammar
 
@@ -33,565 +51,427 @@ Defined in [`PROTO01_COMMON.md`](PROTO01_COMMON.md) §1. Not repeated here.
 ## 4. Handshake
 
 Shape, field order, `proto` equality comparison, the gateway `Connected` gate, and
-failed/malformed-handshake authorization revocation (cache preserved) are defined
-in [`PROTO01_COMMON.md`](PROTO01_COMMON.md) §2. Mount-specific field values:
+failed/malformed-handshake authorization revocation (cache preserved) are defined in
+[`PROTO01_COMMON.md`](PROTO01_COMMON.md) §2. Mount-specific field values:
 
 | Field | Value |
 |---|---|
-| `proto` | `2` |
+| `proto` | `3` |
 | `device_type` | `0` (mount) |
 | `device_id` | profile id (`nrm-ha`/`bft`/`monturita`) — the only identity |
 | `firmware_version` | `0.1.0` |
 | `boot_id` | decimal uint32 |
 
-Example (compatible, id 1, proto 2, NRM-HA):
+Example (compatible, id 1, proto 3, NRM-HA):
 
 ```
-0,1,2\n            →  0,1,0,2,0,nrm-ha,0.1.0,383890973\n
+0,1,3\n            →  0,1,0,3,0,nrm-ha,0.1.0,383890973\n
 ```
 
 Example (incompatible):
 
 ```
-0,1,1\n            →  0,1,3,2\n
+0,1,2\n            →  0,1,3,3\n
 ```
+
+The incompatible response carries exactly one success field — the firmware's `proto`
+(`3`) — after the result code (`3`). The gateway decodes this path independently of the
+success path and reports both versions on mismatch.
 
 ---
 
-## 5. Command catalog (E157)
+## 5. Command catalog (D27)
 
-Every command has a fixed arity. Arity below is the number of fields after the
-`cmd,id` prefix (request) or after `cmd,id,result` (success response).
+Every command has a fixed arity. Arity below is the number of fields after the `cmd,id`
+prefix (request) or after `cmd,id,result` (success response). On failure every command
+responds `<cmd>,<id>,<result>` with no success fields (except HANDSHAKE `result=3`, which
+adds `proto`).
 
 | # | Command | Request args | Success args | Notes |
 |---|---|---|---|---|
 | 0 | HANDSHAKE | 1 (`client_proto`) | 5 | §4; failure carries `proto` |
-| 1 | CAPABILITIES | 0 | 27 | §5.2 |
-| 2 | STATE | 0 | 27 | §5.3 |
-| 3 | CONFIG_GET | 0 | 7 | §5.4 |
-| 4 | CONFIG_SITE | 3 | 1 | §5.5 |
-| 5 | CONFIG_GUIDE | 2 | 1 | §5.6 |
-| 6 | CONFIG_UTC | 1 | 1 | §5.7 |
-| 7 | TRACKING | 1 | 0 | §5.8 |
-| 8 | MOVE_AXIS | 2 | 0 | §5.9 |
-| 9 | MOVE_AXIS_BOTH | 2 | 0 | §5.10 |
-| 10 | STOP | 1 | 0 | §5.11 |
-| 11 | GOTO | 4 | 0 | §5.12 |
-| 12 | GUIDE | 2 | 0 | §5.13 |
-| 13 | HOME | 0 | 0 | §5.14 |
-| 14 | PARK | 0 | 0 | §5.14 |
-| 15 | UNPARK | 0 | 0 | §5.14 |
-| 16 | SYNC | 2 (`ra,dec`) | — | §5.15 (always rejects) |
-| 17 | RESET | 0 | 0 | §5.16 |
-| 18 | MOVE | 3 | 0 | §5.17 |
-| 19 | LIMITS | 1 | 0 | §5.18 |
-| 20 | QUERY_SIDE | 2 | 1 | §5.19 |
-
-On failure every command responds `<cmd>,<id>,<result>` with no success fields
-(except HANDSHAKE, which adds `proto` on `result=3`).
+| 1 | CAPS | 0 | 15 | §5.2 |
+| 2 | STATE | 0 | 18 | §5.3 |
+| 3 | CONFIG_GET | 0 | 5 | §5.4 |
+| 4 | CONFIG_LIMITS | 4 | 1 | §5.5 |
+| 5 | SLEW_TO | 2 | 0 | §5.6 |
+| 6 | TRACKING_START | 3 | 0 | §5.7 |
+| 7 | TRACKING_UPDATE | 2 | 0 | §5.7 |
+| 8 | TRACKING_STOP | 0 | 0 | §5.7 |
+| 9 | SLEW_AND_TRACK | 5 | 0 | §5.8 |
+| 10 | MOVE_AXIS | 2 | 0 | §5.9 |
+| 11 | MOVE_AXIS_RENEW | 2 | 2 | §5.10 |
+| 12 | PULSE_GUIDE | 3 | 0 | §5.11 |
+| 13 | STOP | 0 | 0 | §5.12 |
+| 14 | SET_HOME | 0 | 0 | §5.13 |
+| 15 | PARK | 0 | 0 | §5.13 |
+| 16 | UNPARK | 0 | 0 | §5.13 |
+| 17 | RESET | 0 | 0 | §5.13 |
 
 ### 5.1 `0 HANDSHAKE` — see §4
 
-### 5.2 `1 CAPABILITIES` (read)
+### 5.2 `1 CAPS` (read) — 15 fields
 
 Request: `1,<id>`
 
 Response (success): `1,<id>,0,` then, in order:
 
-`<name>,<geometry>,<gear_ratio>,<full_step_deg>,<canonical_microsteps>,<slew0>,<slew1>,<slew2>,<slew3>,<move0>,<move1>,<move2>,<move3>,<move4>,<move_max>,<accel_dps2>,<decel_dps2>,<gentle_distance_deg>,<ra_hard_min>,<ra_hard_max>,<dec_hard_min>,<dec_hard_max>,<ra_def_min>,<ra_def_max>,<dec_def_min>,<dec_def_max>,<flags>`
+`<name>,<geometry>,<ra_reference_offset_deg>,<ra_hard_min>,<ra_hard_max>,<dec_hard_min>,
+<dec_hard_max>,<ra_def_min>,<ra_def_max>,<dec_def_min>,<dec_def_max>,<max_slew_dps>,
+<max_continuous_dps>,<accel_dps2>,<decel_dps2>`
 
 - `name` — display name (text; `NRM-HA` / `BFT` / `Monturita`).
-- `geometry` — §6.2. `gear_ratio`, `full_step_deg` — float, 4 decimals.
-- `canonical_microsteps` — uint (256, `AXIS_CANONICAL_MICROSTEPS`; the internal
-  position unit, not the physical driver resolution).
-- `slew0..3` — the four slew speed ceilings (deg/s, 6 decimals).
-- `move0..4` — the five predefined MoveAxis speeds (2x/8x/32x/128x/256x sidereal,
-  6 decimals). Interface options only; the continuous range is `move_max`.
-- `move_max` — `MOTORS_MOVE_AXIS_MAX_DPS` (2.0, 6 decimals). The true MoveAxis
-  limit; the gateway advertises Alpaca `AxisRates` from this.
-- `accel_dps2`, `decel_dps2` — float, 4 decimals.
-- `gentle_distance_deg` — float, 4 decimals.
-- `ra_hard_*`, `dec_hard_*`, `ra_def_*`, `dec_def_*` — mechanical and default
-  limits (deg, 4 decimals).
-- `flags` — a bitfield of the boolean capabilities, LSB first: bit 0 `guide`,
-  1 `home`, 2 `park`, 3 `unpark`, 4 `move_axis`, 5 `slew`, 6 `tracking`, 7 `sync`
-  (always 0 — deferred), 8 `meridian_flip`.
+- `geometry` — §6.2 (`0` german / `1` fork).
+- `ra_reference_offset_deg` — float, 6 decimals (D01; the RA angle from HOME to the
+  meridian, the mechanical scale the Go geometry consumes).
+- `ra/dec_hard_min/max` — mechanical (hard) axis limits, float, 6 decimals.
+- `ra/dec_def_min/max` — default operational limits, float, 6 decimals.
+- `max_slew_dps` — maximum finite slew velocity, float, 9 decimals.
+- `max_continuous_dps` — maximum admitted continuous velocity, float, 9 decimals.
+- `accel_dps2`, `decel_dps2` — slew acceleration/deceleration, float, 6 decimals.
 
-Identity (`device_type`, `device_id`, `firmware_version`, `boot_id`) is in the
-handshake and is not repeated here. `name` is the only display field kept in
-CAPABILITIES. The former `axes` (`["ra","dec"]`) and `tracking_modes` lists are
-**removed**: the axis enum (§6.6) is fixed at exactly RA/DEC, and the tracking
-modes are the fixed enum (§6.4); the gateway does not consume either list.
+**Excluded (internal, D31):** gear ratio, full-step angle, canonical microsteps, MRES,
+chopper, pulse frequency/budget, quantization rules, slew/move speed tables and
+`gentle_distance_deg`. The firmware owns mechanical capabilities; the gateway must not
+duplicate them. Identity (`device_type`, `device_id`, `firmware_version`, `boot_id`) is
+carried by the handshake, not CAPS.
 
-### 5.3 `2 STATE` (read)
+### 5.3 `2 STATE` (read) — 18 fields
 
 Request: `2,<id>`
 
 Response (success): `2,<id>,0,` then, in order:
 
-`<state>,<tracking>,<boot_id>,<ra_steps>,<dec_steps>,<ra_axis_deg>,<dec_axis_deg>,<ra>,<dec>,<lst>,<pier_side>,<ra_speed_dps>,<dec_speed_dps>,<microsteps>,<guiding>,<guide_truncated>,<at_home>,<at_park>,<position_uncertain>,<power>,<time_valid>,<ra_min>,<ra_max>,<dec_min>,<dec_max>,<config_rev>,<uptime_ms>`
+`<state>,<ra_deg>,<dec_deg>,<tracking_maintained>,<move_axis_ra_active>,
+<move_axis_dec_active>,<pulse_guide_ra_active>,<pulse_guide_dec_active>,<at_home>,
+<position_uncertain>,<power>,<operation_id>,<positioning_completed>,<termination_reason>,
+<config_rev>,<boot_id>,<ra_velocity_dps>,<dec_velocity_dps>`
 
-- `state` — §6.3. `tracking` — §6.4. `pier_side` — §6.5.
-- `boot_id` — **decimal uint32** (same representation everywhere; E148). Present in
-  STATE so the gateway can detect a restart on every poll without re-handshaking.
-- `ra_steps`, `dec_steps` — int64 canonical steps (exact).
-- `ra_axis_deg`, `dec_axis_deg`, `ra`, `dec`, `lst` — float, 6 decimals (§11).
-- `ra_speed_dps`, `dec_speed_dps` — float, 6 decimals. Preserved **commanded**
-  velocity telemetry; not verified instantaneous signed velocity (MA06 is deferred).
-- `microsteps` — uint (active physical driver resolution, 2..128).
-- `guiding`, `guide_truncated`, `at_home`, `at_park`, `position_uncertain`, `power`,
-  `time_valid` — `0`/`1`.
-- `ra_min/ra_max/dec_min/dec_max` — float, 4 decimals (operational limits).
-- `config_rev` — uint. `uptime_ms` — uint64.
+- `state` — §6.3. `ra_deg`, `dec_deg` — executed mechanical axis position, float, 6
+  decimals (degrees; no astronomical coordinates, no canonical steps on the wire, D32).
+- `tracking_maintained` — `1` when a maintained tracking session is active, `0` for
+  correction-only or none (D23/D32).
+- `move_axis_ra_active`, `move_axis_dec_active` — per-axis manual correction active.
+- `pulse_guide_ra_active`, `pulse_guide_dec_active` — per-axis timed correction active.
+- `at_home` — **exact** canonical origin (`position_valid && ra_canonical == 0 &&
+  dec_canonical == 0`), no tolerance, no gateway derivation (E373).
+- `position_uncertain` — reference validity. `power` — driver liveness.
+- `operation_id` — uint32, the originating transaction id of the last admitted principal
+  movement (D33).
+- `positioning_completed` — finite positioning phase completed (E375).
+- `termination_reason` — §6.5 (D33/E368/E375/E382).
+- `config_rev`, `boot_id` — uint32 (config identity + reboot identity).
+- `ra_velocity_dps`, `dec_velocity_dps` — the **admitted commanded velocity reference**
+  (E370/E376), float, 9 decimals: finite positioning → the signed cruise reference; fine
+  correction / safe stopping / REST / PARKED / ERROR → `0`; TRACKING → effective `B+M+P`.
+  Never instantaneous measured velocity (MA06 deferred).
 
-### 5.4 `3 CONFIG_GET` (read)
+The 18 fields are one coherent snapshot read under the existing locks; the gateway parses
+them in one pass and never reconstructs lifecycle fields from unrelated observations.
+
+**Excluded (D32/E360):** `tracking`, astronomical RA/DEC, LST, SideOfPier, `time_valid`,
+canonical `ra_steps`/`dec_steps`, `microsteps`, `at_park`, `uptime_ms`. Operational limits
+come from CONFIG_GET (§5.4).
+
+### 5.4 `3 CONFIG_GET` (read) — 5 fields
 
 Request: `3,<id>`
 
-Response (success): `3,<id>,0,<config_rev>,<lat>,<lon>,<elevation>,<guide_rate_ra>,<guide_rate_dec>,<utc>`
+Response (success): `3,<id>,0,<config_rev>,<ra_min>,<ra_max>,<dec_min>,<dec_max>`
 
-- `lat`, `lon` — float, 6 decimals. `elevation` — int (no range enforced).
-- `guide_rate_ra`, `guide_rate_dec` — float, 6 decimals, [0,1].
-- `utc` — text, ISO-8601 `YYYY-MM-DDTHH:MM:SSZ` (safe ASCII; §10.3).
+- `config_rev` — uint32. `ra_min/ra_max/dec_min/dec_max` — the operational (persisted,
+  runtime-overridable) limits, float, 6 decimals. Site, UTC and guide-rate configuration
+  are gateway-owned (D08/D34) and absent from the wire.
 
-### 5.5 `4 CONFIG_SITE` (write)
+### 5.5 `4 CONFIG_LIMITS` (write) — 4 → 1
 
-Request: `4,<id>,<lat>,<lon>,<elevation>`
+Request: `4,<id>,<ra_min>,<ra_max>,<dec_min>,<dec_max>`
 
 Response (success): `4,<id>,0,<config_rev>`
 
-Writes the site atomically (all three fields, all-or-nothing). Replaces the old
-per-field site write; the gateway's single-field setters become read-modify-write.
-`lat` ∈ [-90,90], `lon` ∈ [-180,180].
+Writes the complete four-limit candidate atomically: validate all fields first (finite,
+`min < max`, within hard physical bounds), refuse on any invalid field, else persist to
+NVS, apply and bump `config_rev`. Requires mechanical rest (REST); otherwise
+`INVALID_STATE` (§C.6). The current executed position is not required to lie inside the
+new limits.
 
-### 5.6 `5 CONFIG_GUIDE` (write)
+### 5.6 `5 SLEW_TO` (write) — 2 → 0
 
-Request: `5,<id>,<guide_rate_ra>,<guide_rate_dec>`
+Request: `5,<id>,<ra_deg>,<dec_deg>` — absolute mechanical destination in axis degrees
+(signed float, 6 decimals). No speed parameter: the firmware uses `max_slew_dps`.
+Response: `5,<id>,0`. Requires REST and a valid reference (`POSITION_UNCERTAIN` otherwise).
+`operation_id` = this transaction id (D33).
 
-Response (success): `5,<id>,0,<config_rev>`
+### 5.7 `6/7/8 TRACKING_START/UPDATE/STOP` (write)
 
-Writes both guide rates atomically against the active resolution (rejects if either
-is outside [0,1] — `OUT_OF_RANGE` — or incompatible with the committed resolution —
-`GUIDE_RATE_TOO_HIGH`). A value of `0` means "guiding disabled for that axis".
+- `TRACKING_START` `6,<id>,<ra_velocity_dps>,<dec_velocity_dps>,<max_expected_velocity_dps>`
+  — establishes the maintained session. `max_expected_velocity_dps` is nonnegative,
+  `≤ max_continuous_dps`, and `≥ max(|ra_velocity_dps|, |dec_velocity_dps|)`; the complete
+  candidate (dimensioning + signed base velocities) is validated before any side effect.
+  `operation_id` = this transaction id (D33).
+- `TRACKING_UPDATE` `7,<id>,<ra_velocity_dps>,<dec_velocity_dps>` — hot-updates the base
+  velocities of the active session; never changes MRES/chopper or starts a new session.
+  Requires TRACKING; otherwise `INVALID_STATE` (D28).
+- `TRACKING_STOP` `8,<id>` — closes the active session (stop, confirm rest, publish REST).
+  Requires TRACKING; otherwise `INVALID_STATE`.
 
-### 5.7 `6 CONFIG_UTC` (write)
+### 5.8 `9 SLEW_AND_TRACK` (write) — 5 → 0
 
-Request: `6,<id>,<utc>`
+Request: `9,<id>,<ra_deg>,<dec_deg>,<ra_velocity_dps>,<dec_velocity_dps>,
+<max_expected_velocity_dps>` — absolute finite positioning followed by maintained
+tracking, reusing the SLEW_TO and TRACKING_START fields. Requires REST. `operation_id` =
+this transaction id (D33).
 
-Response (success): `6,<id>,0,<utc>`
+### 5.9 `10 MOVE_AXIS` (write) — 2 → 0
 
-`utc` is applied (sets the system clock, marks `time_valid`) but **not persisted**.
-The response returns the current clock the firmware now holds, so the gateway can
-confirm the clock. `config_rev` is incremented on a successful UTC write, unchanged
-from the JSON protocol (decision 5).
+Request: `10,<id>,<axis>,<velocity_dps>` — `axis` §6.4 (`0` RA / `1` DEC); `velocity_dps`
+signed float (9 decimals), `|velocity_dps| ≤ MOTORS_MOVE_AXIS_MAX_DPS` (the functional
+MoveAxis ceiling, 2.0). Requires REST or TRACKING. A nonzero velocity creates/replaces the
+per-axis manual correction and its renewable authorization; zero cancels and invalidates
+it. The wire `id` is the **originating authorization id** (D30): the gateway reuses it as
+the `MOVE_AXIS_RENEW` argument. It becomes the principal `operation_id` only when this
+MOVE_AXIS **initiates** the continuous session; a manual correction within an already-active
+session does not replace the principal operation identity (D30/D33).
 
-### 5.8 `7 TRACKING` (write)
+### 5.10 `11 MOVE_AXIS_RENEW` (write) — 2 → 2
 
-Request: `7,<id>,<mode>` (`mode` §6.4)
+Request: `11,<id>,<ra_authorization_id>,<dec_authorization_id>` (both uint32).
 
-Response: `7,<id>,0`
+Response (success): `11,<id>,0,<ra_outcome>,<dec_outcome>` — each outcome `0` (renewed or
+no renewal requested) or `13` (`INVALID_AUTHORIZATION`). The two axes are evaluated
+independently; `authorization_id == 0` means "no renewal" and yields outcome `0`. A
+structurally valid processed renewal always answers command-level `0`; an internal failure
+answers command-level `4` (`INTERNAL`), never a per-axis `13` (E492). Renewal never
+modifies velocity, never creates a correction and never establishes a session (E381). An
+expired/cancelled/superseded authorization cannot be reactivated; only a fresh explicit
+`MOVE_AXIS` establishes a new authorization (D24/D30).
 
-### 5.9 `8 MOVE_AXIS` (write, single axis)
+### 5.11 `12 PULSE_GUIDE` (write) — 3 → 0
 
-Request: `8,<id>,<axis>,<dps>` (`axis` §6.6; `dps` signed float,
-`|dps| ≤ MOTORS_MOVE_AXIS_MAX_DPS` = 2.0, decimal grammar in §10; `0` stops that axis, leaving
-the other axis's rate unchanged)
+Request: `12,<id>,<axis>,<velocity_dps>,<duration_ms>` — `axis` §6.4; `velocity_dps` signed
+float (9 decimals); `duration_ms` uint32, `1..30000`. Requires TRACKING (otherwise
+`INVALID_STATE`); `duration_ms` outside `1..30000` is `OUT_OF_RANGE`. Replaces the prior
+timed correction on that axis.
 
-Response: `8,<id>,0`
+### 5.12 `13 STOP` (write) — 0 → 0
 
-### 5.10 `9 MOVE_AXIS_BOTH` (write, both axes atomically)
+Request: `13,<id>` — Response: `13,<id>,0`. Halts all motion; no `scope` argument (the v2
+`all`/`manual` distinction is folded into the command set). STOP is available even during
+ERROR (DEF-05) and does not clear a latched fault.
 
-Request: `9,<id>,<ra_dps>,<dec_dps>`
+### 5.13 `14 SET_HOME`, `15 PARK`, `16 UNPARK`, `17 RESET`
 
-Response: `9,<id>,0`
+- `SET_HOME` `14,<id>` — establishes the mechanical reference from the current position;
+  requires confirmed rest, no active fault, and explicit user authorization (§C.6).
+  PARKED blocks SET HOME (UNPARK first). Never auto-issued; not a fault-clear.
+- `PARK` `15,<id>` — Response `15,<id>,0`.
+- `UNPARK` `16,<id>` — Response `16,<id>,0`; PARKED only.
+- `RESET` `17,<id>` — Response `17,<id>,0` (or `17,<id>,4` if the reboot timer cannot be
+  created); the firmware reboots ~200 ms later.
 
-Atomic both-axis update; a value outside ±2.0 rejects the whole request (never
-clamps). `(0,0)` stops the manual session and restores the saved tracking. This is
-one of the combined atomicities the gateway relies on.
-
-### 5.11 `10 STOP`
-
-Request: `10,<id>,<scope>` (`scope`: 0 = all, 1 = manual)
-
-Response: `10,<id>,0`
-
-`all` stops every motion including tracking; `manual` stops the manual session and
-restores the saved tracking.
-
-### 5.12 `11 GOTO`
-
-Request: `11,<id>,<ra>,<dec>,<speed>,<side>`
-
-- `ra` hours [0,24), `dec` deg [-90,90], `speed` 1..4, `side` §6.7 (0 = auto).
-
-Response: `11,<id>,0`
-
-Rejected without a valid clock (`TIME_NOT_SYNCED`), when no axis solution exists
-(`TARGET_UNREACHABLE`), or when an explicit side is invalid on a fork
-(`MERIDIAN_FLIP_UNSUPPORTED`).
-
-### 5.13 `12 GUIDE`
-
-Request: `12,<id>,<direction>,<duration_ms>` (`direction` §6.8; `duration_ms`
-1..30000)
-
-Response: `12,<id>,0`
-
-Rejected outside READY/TRACKING (`NOT_READY`), with `duration_ms` outside
-1..30000 (`DURATION_OUT_OF_RANGE`), or toward an axis whose guide rate is zero
-(`GUIDE_RATE_ZERO`).
-
-### 5.14 `13 HOME`, `14 PARK`, `15 UNPARK`
-
-Request: `13,<id>`, `14,<id>`, `15,<id>` — Response: same with `,0`.
-
-### 5.15 `16 SYNC`
-
-Request: `16,<id>,<ra>,<dec>` — always `16,<id>,22` (`SYNC_UNSUPPORTED`; deferred feature).
-The gateway never issues it and maps Alpaca `Sync` to `NotImplemented`.
-
-### 5.16 `17 RESET`
-
-Request: `17,<id>` — Response: `17,<id>,0` (then the firmware reboots ~200 ms later).
-
-### 5.17 `18 MOVE`
-
-Request: `18,<id>,<axis>,<degrees>,<speed>` — relative finite move on one axis.
-
-- `axis` §6.6; `degrees` nonzero signed float (deg); `speed` 1..4.
-
-Response: `18,<id>,0` (rejects `degrees == 0` with `DEGREES_ZERO`).
-
-### 5.18 `19 LIMITS`
-
-Request: `19,<id>,<param>` (`param` §6.9) — Response: `19,<id>,0`.
-
-### 5.19 `20 QUERY_SIDE`
-
-Request: `20,<id>,<ra>,<dec>` — Response (success): `20,<id>,0,<side>` (`side` §6.5,
-never `unknown`). Read-only prediction; no motion. On a fork it is rejected
-(`MERIDIAN_FLIP_UNSUPPORTED`); without a valid clock it returns `TIME_NOT_SYNCED`;
-with no axis solution it returns `TARGET_UNREACHABLE`.
-
-### 5.20 Exact examples
+### 5.14 Exact examples
 
 ```
-# HANDSHAKE (compatible):      0,1,2\n            →  0,1,0,2,0,nrm-ha,0.1.0,383890973\n
-# HANDSHAKE (incompatible):    0,1,1\n            →  0,1,3,2\n
-# STATE (tracking + sidereal): 2,2\n              →  2,2,0,2,1,383890973,123456789,-987654321,-12.345000,45.670000,5.500000,-33.400000,3.141500,0,0.004178,0.000000,128,0,0,0,0,0,1,1,-100.0000,100.0000,-150.0000,150.0000,3,123456\n
-# CONFIG_SITE (write site):    4,3,-32.890800,-68.827200,750\n  →  4,3,0,4\n
-# MOVE_AXIS_BOTH (joystick):   9,4,0.534793,-0.133698\n  →  9,4,0\n
-# GOTO without a clock:        11,5,5.500000,-33.400000,3,0\n  →  11,5,10\n
+# HANDSHAKE (compatible):     0,1,3\n              →  0,1,0,3,0,nrm-ha,0.1.0,383890973\n
+# HANDSHAKE (incompatible):   0,1,2\n              →  0,1,3,3\n
+# SLEW_TO (axis degrees):     5,2,90.000000,0.000000\n  →  5,2,0\n
+# SLEW_AND_TRACK:             9,3,90.000000,0.000000,0.004178074,0.000000000,0.010000000\n  →  9,3,0\n
+# MOVE_AXIS (RA −0.5 dps):    10,4,0,-0.500000000\n  →  10,4,0\n
+# MOVE_AXIS_RENEW (both ok):  11,5,4,0\n            →  11,5,0,0,0\n
+# MOVE_AXIS_RENEW (ra stale): 11,6,999,0\n          →  11,6,0,13,0\n
+# PULSE_GUIDE (DEC, 250 ms):  12,7,1,0.001000000,250\n  →  12,7,0\n
+# STOP:                       13,8\n               →  13,8,0\n
 ```
 
 ---
 
 ## 6. Stable numeric enumerations
 
-Wire-stable, independent of any internal C enum numbering. A change to an internal
-enum must not change the wire value.
+Wire-stable, independent of any internal C enum numbering. A change to an internal enum
+must not change the wire value.
 
-### 6.1 device_type
-Common enumeration (PROTO01_COMMON §3): `0` mount, `1` accessory. The mount
-reports `0`.
+### 6.1 `device_type`
+Common enumeration (PROTO01_COMMON §3): `0` mount, `1` accessory. The mount reports `0`.
 
-### 6.2 geometry
+### 6.2 `geometry`
 `0` german, `1` fork.
 
-### 6.3 state
-`0` ready, `1` slewing, `2` tracking, `3` parked, `4` error.
+### 6.3 `state`
+`0` REST, `1` SLEWING, `2` TRACKING, `3` PARKED, `4` ERROR.
 
-### 6.4 tracking
-`0` none, `1` sidereal, `2` lunar, `3` solar.
+### 6.4 `axis`
+`0` RA, `1` DEC.
 
-### 6.5 pier_side
-`0` east, `1` west, `2` unknown (fork, or no settled side).
+### 6.5 `termination_reason`
+`0` NONE, `1` COMPLETED, `2` STOPPED, `3` LIMIT, `4` FAULT.
 
-### 6.6 axis
-`0` ra, `1` dec.
-
-### 6.7 GOTO side
-`0` auto, `1` east, `2` west.
-
-### 6.8 guide direction
-`0` north, `1` south, `2` east, `3` west.
-
-### 6.9 LIMITS param
-`0` set_home, `1` set_ra_left, `2` set_ra_right, `3` set_dec_left, `4` set_dec_right,
-`5` clear_limits.
-
-### 6.10 STOP scope
-`0` all, `1` manual.
+### 6.6 MOVE_AXIS_RENEW outcome
+Per-axis: `0` renewed (or no renewal requested), `13` INVALID_AUTHORIZATION.
 
 ---
 
 ## 7. Request identity and idempotency
 
-Defined in [`PROTO01_COMMON.md`](PROTO01_COMMON.md) §4 (bounded idempotency
-cache, complete-response replay, lookup/collision precedence, rejected-action
-caching, handshake-before-replay, no auto-retry). Mount-specific scope: the ten
-action handlers — STOP(10), GOTO(11), GUIDE(12), HOME(13), PARK(14), UNPARK(15),
-SYNC(16), RESET(17), MOVE(18), LIMITS(19) — are cached; reads and
-CONFIG/TRACKING/MOVE_AXIS writes are not.
+Defined in [`PROTO01_COMMON.md`](PROTO01_COMMON.md) §4 (bounded idempotency cache,
+complete-response replay, lookup/collision precedence, rejected-action caching,
+handshake-before-replay, no auto-retry). Mount-specific scope (D27/E486): **all 14 write
+commands are cached** — CONFIG_LIMITS, SLEW_TO, TRACKING_START, TRACKING_UPDATE,
+TRACKING_STOP, SLEW_AND_TRACK, MOVE_AXIS, MOVE_AXIS_RENEW, PULSE_GUIDE, STOP, SET_HOME,
+PARK, UNPARK, RESET. Reads (HANDSHAKE, CAPS, STATE, CONFIG_GET) are not cached. A replayed
+`MOVE_AXIS_RENEW` re-emits the recorded `(ra_outcome, dec_outcome)` without re-executing,
+so a duplicate never extends a deadline a second time (E486).
 
 ---
 
-## 8. Result codes (E150)
+## 8. Result codes (D36/E372/E384)
 
-One authoritative catalog. `0` = success. All nonzero values are stable and are
-mapped to Alpaca errors and human-readable messages **in the gateway**; the
-human-readable text is never transmitted.
+One authoritative catalog. `0` = success. All nonzero values are stable and are mapped to
+Alpaca errors and human-readable messages **in the gateway**; the human-readable text is
+never transmitted.
 
 Common codes `0–4` (`OK`, `INVALID_REQUEST`, `HANDSHAKE_REQUIRED`,
 `INCOMPATIBLE_PROTOCOL`, `INTERNAL`) are defined in
-[`PROTO01_COMMON.md`](PROTO01_COMMON.md) §10. **Discrepancy to resolve before
-execution:** the mount firmware does not yet use `4 INTERNAL` — it maps its
-internal failures (e.g. "Stop failed") to `13 ERROR_STATE`
-(`main/proto/proto_csv.c` `proto_mount_result_code`). Adopting `4` is a
-firmware change, not a wire-shape change. Mount-domain codes:
+[`PROTO01_COMMON.md`](PROTO01_COMMON.md) §10. Mount-domain codes:
 
 | Code | Name | Meaning |
 |---|---|---|
-| 10 | TIME_NOT_SYNCED | GOTO/QUERY_SIDE without a valid clock |
-| 11 | TARGET_UNREACHABLE | no valid axis solution (goto / side-of-pier) |
-| 12 | MERIDIAN_FLIP_UNSUPPORTED | explicit goto side, or pier-side query, on a fork (no pier side) |
-| 13 | ERROR_STATE | mount in unrecoverable error (motor fault / no power) |
-| 14 | NOT_READY | PulseGuide outside READY/TRACKING, or motors not ready |
-| 15 | GUIDE_RATE_ZERO | PulseGuide toward an axis whose guide rate is zero |
-| 16 | DURATION_OUT_OF_RANGE | guide `duration_ms` outside 1..30000 |
-| 17 | DEGREES_ZERO | `MOVE` with zero degrees |
-| 18 | OUT_OF_RANGE | a well-formed field value outside its documented range, or a requested motion exceeding a mechanical limit (rate, RA, DEC, lat, lon, guide rate, invalid UTC, guide crossing a limit/pole) |
-| 19 | PARKED | operation refused while parked |
-| 20 | BUSY | mount busy with another operation |
-| 21 | INVALID_AXIS | axis not RA(0)/DEC(1) |
-| 22 | SYNC_UNSUPPORTED | sync is deferred / rejected |
-| 23 | GUIDE_RATE_TOO_HIGH | guide-rate pair incompatible with the active resolution |
+| 0 | OK | success |
+| 1 | INVALID_REQUEST | malformed line, wrong arity, non-numeric/overflow/non-finite field, unknown command/enum, invalid axis value, embedded NUL, malformed escape |
+| 2 | HANDSHAKE_REQUIRED | non-handshake command before a successful handshake |
+| 3 | INCOMPATIBLE_PROTOCOL | handshake version mismatch |
+| 4 | INTERNAL | internal failure (hardware fault, reboot-timer failure, mutex unavailable) |
+| 10 | OUT_OF_RANGE | a well-formed numerical value outside its permitted operational domain (velocity ceiling, duration) |
+| 11 | INVALID_STATE | required execution state not satisfied (not REST/TRACKING/PARKED as required; busy) |
+| 12 | POSITION_UNCERTAIN | a movement refused because the mechanical reference is uncertain |
+| 13 | INVALID_AUTHORIZATION | a renewal for an expired/cancelled/superseded/unknown authorization id |
 
-Parsing failures collapse to `INVALID_REQUEST` (1) — the gateway is a single client
-and needs no per-parse-cause distinction. Domain errors (10–23) are preserved and
-map to Alpaca (`ErrInvalidValue` for value errors, `ErrNotImplemented` for
-`SYNC_UNSUPPORTED`/`MERIDIAN_FLIP_UNSUPPORTED`, `ErrNotConnected` for
-`HANDSHAKE_REQUIRED`). Raw internal enums (`MotorResultCode`, `MountResult`
-strings) are never serialized; there is no extra translation layer.
-
-**Unrecoverable `cmd`/`id`.** When `cmd` and `id` are both parseable, a bad line
-answers `<cmd>,<id>,1`. When either cannot be recovered, the firmware answers the
-uncorrelated sentinel `0,0,1`; the gateway treats `id=0` responses as protocol
-errors and discards them (it never correlates against id 0). No misleading
-correlation identifier is generated.
+`INVALID_REQUEST` (1) covers malformed syntax and structure; `OUT_OF_RANGE` (10) covers a
+finite value outside its domain; the two are distinct and are preserved by the gateway.
+`POSITION_UNCERTAIN` (12) is emitted by admission checks that read `position_uncertain`,
+not by a `MotorResultCode`. Immediate acceptance (`result == 0`) is distinct from later
+mechanical completion (observed via STATE `positioning_completed` / `termination_reason`).
 
 ---
 
 ## 9. Maximum line size
 
 `PROTO_MAX_LINE = 512` and checked serialization are defined in
-[`PROTO01_COMMON.md`](PROTO01_COMMON.md) §5. Mount text bounds (decoded):
-`name`/`device_id` ≤ 16, `firmware_version` ≤ 32, `utc` ≤ 40. The
-CAPABILITIES/STATE worst-case budgets (≈ 250 / ≈ 240 bytes) are unchanged and
-stay under half of `PROTO_MAX_LINE`.
+[`PROTO01_COMMON.md`](PROTO01_COMMON.md) §5. Mount text bounds (decoded): `name`/`device_id`
+≤ 16, `firmware_version` ≤ 32. The CAPS/STATE/requests worst-case payloads stay ≤ 223 bytes
+(well under `PROTO_MAX_LINE`); the exact per-message budgets are tabulated in
+`ASTRO01_AUDIT.md` §I.13.
 
 ---
 
 ## 10. Parser
 
-Defined in [`PROTO01_COMMON.md`](PROTO01_COMMON.md) §6: framing, numeric/boolean/
-empty-field grammar, the 24-byte inclusive numeric bound, percent-encoding, strict
-UTF-8, control bytes, incomplete-line timeout, error correlation, and checked
-serialization. Not repeated here.
+Defined in [`PROTO01_COMMON.md`](PROTO01_COMMON.md) §6: framing, numeric/boolean/empty-field
+grammar, the 24-byte inclusive numeric bound, percent-encoding, strict UTF-8, control bytes,
+incomplete-line timeout, error correlation, and checked serialization. Not repeated here.
 
 ---
 
 ## 11. Numeric precision
 
-Precision rules (exact int64 steps, fixed-decimal float serialization) are in
-[`PROTO01_COMMON.md`](PROTO01_COMMON.md) §7. The per-field decimal counts are
-stated in §5 (six decimals for angles/speeds/rates/coordinates/LST; four for
-gear/full-step/limits/accel-decel).
+Precision rules (exact integer serialization, fixed-decimal float serialization) are in
+[`PROTO01_COMMON.md`](PROTO01_COMMON.md) §7. Per-field decimal counts (D35/E362):
 
-Celestial RA and LST are periodic with period 24 h and are normalised to
-`[0, 24)`; a stored value of `24.0` is emitted as `0.0` so the wire never
-carries the out-of-range boundary. This normalisation is mount-specific and does
-not apply to mechanical counters or axis angles, which are transmitted exactly.
+- positions (`ra_deg`, `dec_deg`) and limits — **6 decimals**;
+- velocities (`ra_velocity_dps`, `dec_velocity_dps`, `max_slew_dps`,
+  `max_continuous_dps`, MOVE_AXIS/PULSE_GUIDE/TRACKING velocity fields) — **9 decimals**;
+- acceleration (`accel_dps2`, `decel_dps2`) — **6 decimals**;
+- duration — integer milliseconds.
 
+Incoming values may carry fewer decimals; outgoing values are formatted at the declared
+precision. Wire precision is distinct from internal float precision and physical accuracy.
 
 ---
 
 ## 12. Session lifecycle and recovery
 
-Defined in [`PROTO01_COMMON.md`](PROTO01_COMMON.md) §8: `handshake_done`,
-DTR-deassert teardown, reconnect, failed-handshake authorization revocation
-(cache preserved), `HANDSHAKE_REQUIRED`, `boot_id` restart detection, stale
-responses, and gateway invalidation. Not repeated here.
+Defined in [`PROTO01_COMMON.md`](PROTO01_COMMON.md) §8: `handshake_done`, DTR-deassert
+teardown, reconnect, failed-handshake authorization revocation (cache preserved),
+`HANDSHAKE_REQUIRED`, `boot_id` restart detection, stale responses, and gateway
+invalidation. On a logical session replacement the firmware additionally invalidates the
+renewable MoveAxis authorizations (selectively — base tracking and unrelated corrections
+survive); the gateway reconciliation sequence is in `ASTRO01_AUDIT.md` §D.4. Not repeated
+here.
 
 ---
 
-## 13. Migration strategy (E155, E158)
+## 13. Migration strategy (D37/E369)
 
-- **No build flag** and no dual JSON/CSV protocol. The migration lives on a
-  dedicated `proto01` branch, branched from the current MA05 checkpoint.
-- Firmware, gateway and tests migrate in coordinated, reviewable steps; the final
-  build contains exactly one wire protocol and no compatibility layer.
-- The external Alpaca REST and web JSON interfaces are unchanged; only the internal
-  USB wire protocol changes.
-- The gateway keeps the three accessory firmwares on their existing JSON protocol;
-  the mount connection uses CSV. The shared `internal/proto` transport gains a CSV
-  framing path; the accessories keep the JSON path (out of scope).
-- After migration the gateway's mount client reads typed CSV fields instead of
-  `encoding/json` structs; the firmware's JSON parser and length framing are removed.
-
-### Implementation checklist (after approval)
-
-**Firmware (`mount_firmware`):** CSV framing, parser/serializer, dispatch, numeric
-ids and result codes, handshake + versioning, host + CDC tests, remove JSON.
-
-**Gateway (`mount_panel`):** CSV transport and client, handshake on connect and
-reconnect, compatibility validation, typed requests/responses, numeric error
-mapping, `boot_id` restart detection (invalidate stale state), updated caps/state
-models, advertise the true MoveAxis range through Alpaca `AxisRates` as `[0, move_max]`
-(nonnegative magnitude bounds; MoveAxis accepts signed rates within ±`move_max`), expose
-the five sidereal presets (2x/8x/32x/128x/256x) from `move0..4`, tests. The
-firmware remains authoritative for capabilities, mechanical parameters and limits
-— no hardcoded per-profile values in the gateway.
-
-Remove from the gateway the stale `MountCaps`/`SlewRamp` fields the firmware no
-longer sends — `slew_microsteps`, `caps.pier_side`, `slew.min_speed_dps`,
-`slew.short_distance_deg`, `slew.gentle_max_dps`, `slew.accel_distance_deg`,
-`slew.decel_distance_deg` — and the hardcoded `Microsteps = 64` display value
-(`internal/mount/status.go`), which the firmware now reports dynamically as
-`state.microsteps`.
-
-Validation: build and test both repos, then an end-to-end CDC run between the new
-firmware and the new Go client. Report changes separately per repository. No commit
-without owner approval.
+- MOUNT v2 (ids 0–20) is replaced by MOUNT v3 (ids 0–17) with no build flag, no dual
+  dispatch, and no compatibility layer.
+- The firmware speaks v3 only; the gateway client migrates on the coordinated branch.
+  Implementation (code on the branch) is distinct from operational deployment: integrated
+  validation is 7.5.5, astronomical activation and the coordinated operational deployment
+  are 7.6, and the obsolete C astronomy is removed only in 7.7 after the Go replacement is
+  validated (AST-000).
+- The external Alpaca REST and web JSON interfaces are unchanged; only the internal USB
+  wire protocol changes. Accessories keep their own protocols (D37).
+- Astronomical commands/fields removed from the wire (GOTO, HOME, QUERY_SIDE, tracking
+  modes, site/UTC/guide configuration, relative MOVE, SYNC) become gateway-owned Go
+  responsibilities; no existing Alpaca behavior is removed before its replacement is
+  operational.
 
 ---
 
 ## 14. Validation plan
 
-Convert the existing CDC tests and add parser cases:
+**Common conformance (mandatory, unchanged).** The shared framing, parser, handshake, idempotency,
+session-recovery and transport conformance cases are normative in
+[`PROTO01_COMMON.md`](PROTO01_COMMON.md) §12 and apply unchanged: LF/CRLF/CR framing, embedded NUL,
+over-long lines, incremental assembly, several lines per read, recovery after an invalid line,
+incomplete-line timeout abandon, truncated-prefix correlation; every numeric width and the strict
+grammar; handshake success and incompatibility (including the reported `proto`); identical replay,
+cross-command and same-command-different-args collision, id `0` bypass, cache survival across a failed
+handshake; `HANDSHAKE_REQUIRED` before handshake, disconnect/reconnect, `boot_id` restart detection,
+stale-response discard, teardown during an in-flight handler; one outstanding request, concurrent
+caller serialization, nonblocking duplicate-response discard, distinct transport errors, checked short
+write, cancellation, and valid-session connectivity.
 
-- Every command, success and rejection.
-- Wrong field count, empty/extra fields, unknown command, unknown enum.
-- Overflow, `NaN`/`inf`, embedded NUL, malformed percent-encoding.
-- CR/CRLF, truncated line, line > `PROTO_MAX_LINE`.
-- Fragmented reads (one field split), several lines in one read, recovery after an
-  invalid line.
-- Correlation by `id`; unrecoverable `id`; handshake mismatch; reconnect; firmware
-  reset; stale pending response; `HANDSHAKE_REQUIRED` before handshake.
-- Numeric precision round-trips and the RA 24 h boundary.
-- Functional equivalence to the old protocol (MoveAxis 2 deg/s, exact HOME, STOP,
-  tracking, PulseGuide, GoTo, PARK, limits, chopper, per-profile limits).
+**Gateway protocol unit tests (mandatory).** The `mount_panel` client (`internal/mountproto`) is
+covered by literal-wire tests (expected bytes from this specification, never the production encoder):
 
-Existing JSON tests to convert: `test_capabilities.py`, `test_state.py`,
-`test_cfg.py`, `test_csv.py`, `test_man.py`, `test_got*.py`, `test_mer.py`,
-`test_prk.py`, `test_ref.py`, `test_stp.py`, `test_trk*.py`, `test_val.py`,
-`test_move_axis_continuous.py`, `test_phd_calibration.py`,
-`test_position_diagnostic.py`. Coverage is not dropped. The CDC suite keeps the
-HOME-preservation rules from the project `CLAUDE.md` unchanged.
+- **Wire contract** — all 18 commands, success and rejection, exact arity and field order, signed
+  values and precision (6/9 decimals), nonfinite/malformed input, result codes
+  `0/1/2/3/4/10/11/12/13`, CAPS (15 fields), STATE (18 fields) and CONFIG_GET (5 fields) decoding,
+  `operation_id` identity, the originating MOVE_AXIS authorization id, combined `MOVE_AXIS_RENEW`
+  outcomes (command-level `INTERNAL` vs per-axis `13`), and truncated/malformed responses.
+- **Handshake** — success, `INCOMPATIBLE_PROTOCOL` (reported `proto`, genuinely different versions),
+  wrong `device_type`/`device_id`, bad arity, non-numeric fields, text-bound overflow.
+- **Error taxonomy** — malformed vs finite out-of-domain vs invalid-state vs uncertain-reference vs
+  internal vs invalid-authorization; no firmware dynamic admission duplicated; no auto-recovery or
+  expired-authorization resurrection.
+- **Consumer** — maintained tracking vs manual-only continuous motion; session-bound command
+  preparation; GOTO pre-validation before interrupting tracking; partial-command cache invalidation;
+  coherent session/site/time observation; advancing manual UTC; JSON configuration persistence
+  (atomic replacement, nullable coordinates, validation before commit, no lost update).
 
-### Gateway protocol unit tests (mandatory)
-
-Extend the existing `mount_panel` unit suite (`internal/*_test.go`). Existing
-command-level coverage is limited to `DestinationSideOfPier`
-(`internal/mountproto/query_test.go`); the migration extends it to the whole §5
-catalog. Reuse the existing `fakePort` (`internal/proto/client_test.go`) and
-`scriptedPort` (`internal/mountproto/query_test.go`) patterns and the
-`go.bug.st/serial.Port` interface. No mocking framework, no dependency-injection
-rework, no test-only interfaces, no firmware emulator, no hardware, no coverage
-targets.
-
-**Transport (`internal/proto`).** CSV line framing: a `Read` is never a message
-boundary (lines split across reads), several complete lines in one read, the exact
-`PROTO_MAX_LINE` boundary, over-long lines rejected, malformed lines (embedded NUL,
-stray `\r`, bad numeric field) rejected, resync to the next LF. A `Write` returning
-`n < len` with `err == nil` is a transport failure, never silently accepted (E161).
-Timeout, context cancellation, disconnect, and blocked-write interruption all
-surface as distinct transport errors — never as a fabricated device response (E160).
-Duplicate and stale responses: a second response for an already-satisfied request is
-dropped without blocking the reader (E159); a response for an unknown or completed
-id is discarded. Correlation is keyed on **both** `cmd` and `id`: a response whose
-`id` matches but whose `cmd` differs is never delivered to that request. Concurrent
-callers are serialised (one request in flight) with correct id allocation.
-
-**Wire contract (`internal/mountproto`).** Table-driven tests for every command in
-§5. Expected wire bytes are literal strings derived from this specification, never
-produced by the production encoder. Each case asserts the exact request line and
-decodes the response: fixed arity, field order, types, numeric ranges (sign,
-overflow and boundary values), enum values, booleans, precision (six/four decimals)
-and result codes (0 and every applicable §8 code). Separate cases for truncated and
-malformed responses.
-
-**Session lifecycle (`internal/mount`, `internal/mountproto`).** Handshake success;
-`INCOMPATIBLE_PROTOCOL` (and the reported `proto`); incorrect `device_type`/
-`device_id`; a command before a successful handshake (`HANDSHAKE_REQUIRED`);
-disconnect; reconnect (fresh handshake); firmware restart detected via a changed
-`boot_id` (stale state invalidated); stale pending response discarded. Alpaca must
-not report `Connected` without a valid protocol session (E162): physical port open ≠
-valid session ≠ Alpaca Connected. Motion commands are never auto-retried after an
-ambiguous timeout.
-
-**Functional translation (`internal/mount`, `internal/alpaca_mount`).** Capability
-flags → Alpaca `can*`; the continuous MoveAxis range advertised as `[0, move_max]`
-(nonnegative magnitude bounds; MoveAxis accepts signed rates within ±`move_max`),
-not from the presets (E163); the five manual presets
-(2x/8x/32x/128x/256x) as options; active `microsteps` from `state.microsteps` (not a
-hardcoded constant); German vs fork geometry (pier side, meridian flip, fork
-pier-side `unknown`); numeric result codes mapped to Alpaca error numbers.
-Concurrent single-field site/guide setters serialise their read-modify-write;
-`MOVE_AXIS_BOTH`, `CONFIG_SITE` and `CONFIG_GUIDE` stay atomic.
-
-**Accessory regression (`internal/eafproto`).** The EAF/FAN/AMB devices keep their
-JSON protocol. Their detection, framing, request correlation and error handling must
-pass unchanged after the mount switches to CSV; the shared transport must not regress
-`eafproto`. Preserve the existing JSON accessory tests and add a guard that the CSV
-mount path and the JSON accessory path do not interfere.
-
-**Review findings (verified against the current gateway, fixed in this migration).**
-
-- **E159** — `internal/proto/client.go` `dispatch` uses a blocking `ch <- body` on a
-  buffered-1 channel; a duplicate response for the same id blocks the reader.
-- **E160** — `failAll` fabricates `{"ok":false,"error":…}` and delivers it as a
-  device response; `mountproto.request` then surfaces a transport failure as a
-  device `*Error`.
-- **E161** — `RoundTrip` ignores the `n` returned by `port.Write`; a short write
-  corrupts the frame silently.
-- **E162** — the gateway treats "serial port open + capabilities read" as connected;
-  no handshake/version/identity gate separates the three states.
-- **E163** — `alpaca_mount/properties.go:247` derives `AxisRates` from
-  `move_axis_speeds_dps` (≈0.008…1.07) instead of the continuous limit
-  `move_max` (±2.0).
-
-**Run and report.** `go test ./internal/...` and `go test -race ./internal/...` must
-pass, and the full unit suite plus the project build run on the appropriate platform
-commands. The `test/alpaca` integration suite stays separate (build tag
-`integration`, real hardware). Record exact results and any platform restrictions;
-set no coverage percentage targets.
+**Accessory regression.** The EAF/FAN/AMB protocols are unchanged and their suites must pass
+unchanged. No test is weakened, no tolerance relaxed, no timeout extended to obtain a pass.
 
 ---
 
-
-
 ## 15. Approved decisions (resolved)
 
-The PROTO01 specification is approved with the following decisions, all final:
+The MOUNT v3 catalog is approved with the decisions in `ASTRO01_AUDIT.md` Part I and the
+B.0 register (D27–D37), all final. Highlights: 18-command catalog and 4/10–13 result codes
+(D27/D36); 15-field CAPS with no gear/MRES/canonical/chopper/pulse on the wire (D31);
+18-field coherent STATE with no astronomical/canonical fields (D32); explicit limits setter
++ SET HOME split (D27/C.6); absolute positioning only, no relative move (D14); gateway-owned
+astronomy (D06/D07/D08/D34); renewable MoveAxis authorization reusing the transaction id
+(D30); precision 6/9/6 + integer ms (D35); protocol version 3 (D37). No open owner decisions
+remain.
 
-1. **Protocol version** — initial CSV protocol version `2` (the JSON revision is `1`).
-2. **Command and result catalog** — the §5 command ids and §8 result codes are approved, verified against existing domain behavior during implementation.
-3. **CONFIG/CONTROL split** — the explicit command split (§5.4–§5.10) is approved; no consumer combines CONFIG groups or TRACKING with MoveAxis.
-4. **Redundant lists removed** — `axes` and `tracking_modes` are removed from CAPABILITIES; the axis (§6.6) and tracking (§6.4) enums are authoritative.
-5. **UTC `config_rev`** — preserved: `CONFIG_UTC` increments `config_rev` on success, unchanged from the JSON protocol.
-6. **SYNC** — the `ra,dec` request arguments are preserved, and SYNC remains rejected with `SYNC_UNSUPPORTED`.
-7. **Precision and cap** — six-decimal coordinate serialization and `PROTO_MAX_LINE = 512` (§9, §11).
-8. **Idempotency** — collision rejection (cached id with a different command or arguments → `INVALID_REQUEST`) and no automatic ambiguous motion retries (§7).
-9. **Accessories** — the EAF/FAN/AMB JSON protocols are preserved unchanged (§13).
-10. **Gateway tests** — all gateway unit test requirements in §14 are mandatory.
-
-No open owner decisions remain. Implementation-time verifications (not decisions):
-exact per-command result codes and error precedence, TinyUSB/Go
-disconnect/session semantics, and text bounds are covered by §14's tests.
+---
 
 ## 16. Acceptance and reporting
 
-Build three firmware profiles; run host/CDC suites; build and test mount_panel including accessory regressions and concurrent site/guide setters. Exercise real Go client against CDC, incompatible versions, reset/reconnect, malformed/fragmented/oversized lines, stale responses, same-ID collisions, unknown outcomes after timeout, signed elevation and uint64 boundaries, precision and periodic wrap. Preserve permanent motion regression coverage. Report exact results and commands per repository; measure message lengths, code and buffer reductions. No changing tolerances or product rules to pass tests.
-
-Update this specification in place after owner decisions. Consolidate architectural decisions in PRODUCT_AND_ARCHITECTURE.md without duplicating wire catalog. Remove temporary report only after consolidation. Do not start MA06 or MA08. No commit or flash without owner authorization.
+Build three firmware profiles; run host/PROTO01/CDC suites; build and test the gateway
+including accessory regressions. Exercise the Go client against CDC (incompatible versions,
+reset/reconnect, malformed/fragmented/oversized lines, stale responses, same-ID collisions,
+unknown outcomes after timeout, signed values and precision boundaries). Report exact
+results and commands per repository. No changing tolerances or product rules to pass tests;
+no commit or flash without owner authorization.

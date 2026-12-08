@@ -3631,6 +3631,733 @@ Co-Authored-By: Claude Code <noreply@anthropic.com>
 implementation); it is not started here.  The approved roadmap (ASTRO01 → AST01 → AST02 → AST04 → AST05) is
 preserved.
 
+### K.3.59 ASTRO01.7.5.3 — Go MOUNT v3 protocol client analysis [analysis complete; no implementation]
+
+**Status:** analysis and implementation-planning only. No production code, test, build, script, Git,
+flash or hardware operation has been performed. Owner approval of the proposed scope is required
+before implementation.
+
+**Scope.** Migrate the mount_panel protocol client from MOUNT v2 (`PROTO_VERSION = 2`, ids 0–20) to
+the approved MOUNT v3 contract (`PROTO_VERSION = 3`, ids 0–17) recorded in Part I (§I.2–§I.13). The
+reusable `internal/proto` transport (framing, `(cmd,id)` correlation, one outstanding request, strict
+grammar, detection) and the `statecache`/`events`/accessory packages are unchanged.
+
+**Source inventory (verified).** The v2 client is `internal/mountproto` (`cmd.go` 21 ids / 24 result
+codes; `client.go` handshake; `messages.go`; `parse.go`; `capabilities.go` 27 fields; `state.go` 27
+fields; `config.go` site/guide/UTC; `control.go` TRACKING/MOVE_AXIS(_BOTH); `action.go`
+stop/goto/guide/home/park/unpark/sync/reset/move/limits; `query.go` QUERY_SIDE; `audit.go`;
+`detect.go`). Consumers: `internal/mount/*` and `internal/mountaplaca/errors.go`; the audit schema in
+`internal/events/details.go`. Test fakes: `scriptedPort` and `requestPort` (literal-line
+`go.bug.st/serial.Port`).
+
+**Contract mapping.** v3 = 18 commands with the audit Part I arities/field orders/precision
+(position/limits 6 dec, velocity 9 dec, accel 6 dec, duration ms). CAPS 15 fields (§I.6); STATE 18
+fields (§I.7); CONFIG_GET 5 fields (limits + rev); CONFIG_LIMITS/SET_HOME split (D27); GOTO/HOME/
+QUERY_SIDE → gateway (D06/D07/J.5); SYNC/MOVE removed; result codes 0/1/2/3/4/10/11/12/13 (D36/F10);
+all 14 non-read commands cacheable (E486). MOVE_AXIS exposes the originating authorization id (D30);
+MOVE_AXIS_RENEW is one combined request decoding both independent per-axis outcomes, distinct from a
+command-level INTERNAL (E492).
+
+**Proposed scope (owner to approve).** `internal/mountproto` re-layout plus literal-wire unit tests
+(the 7.5.3 deliverable), with the `internal/mount`/`internal/mountaplaca`/`events` consumer
+adaptation enumerated as the 7.6 bridge. Two decisions to confirm: (a) whether the 7.5.3 review
+surface is the client-only or client-plus-compiling-consumers (§4.3); (b) the Alpaca mapping for
+`POSITION_UNCERTAIN` (12) and `INVALID_AUTHORIZATION` (13), both proposed `ErrInvalidOperation` (§4.6).
+
+**Confirmed vs deferred.** E159/E160/E161/E163 are already fixed in the transport and preserved.
+E484/E486/E487 (renewal scheduling, integrated replay, session replacement) remain deferred to
+7.5.4/7.5.5; §18.9 (firmware sub-microsecond fault race) is non-blocking. Documentation lag: the
+firmware `PROTO01_SPECIFICATION.md` and the `mount_panel` `docs/reference/proto01/mount` snapshot
+still document v2 — the v3 source of truth is the audit Part I + the firmware proto source.
+
+**Reference.** Full analysis in `docs/ASTRO01_7_5_3_GO_MOUNT_V3_CLIENT_ANALYSIS.md` (single temporary
+document; ten required sections including file-by-file plan, regression plan and owner-side
+validation commands). D01–D37 and all prior owner-approved refinements are preserved.
+
+**ASTRO01.7.5.3 remains open pending owner approval of the proposed scope and subsequent validation.**
+
+### K.3.60 ASTRO01.7.5.3 — scope refinement + normative documentation synchronization
+
+**Status:** analysis refinement and authorized documentation synchronization only. No production
+code, test, build, script, flash or hardware operation has been performed. Production Go
+implementation remains pending owner approval of the refined scope.
+
+**Owner review.** The 7.5.3 analysis (K.3.59) is accepted in principle; five issues are resolved as
+follows (recorded in `docs/ASTRO01_7_5_3_GO_MOUNT_V3_CLIENT_ANALYSIS.md`, revised):
+
+1. **Compilable checkpoints.** The A/B contradiction is resolved to alternative **B refined**: the
+   `internal/mountproto` re-layout is the deliverable, but a broken gateway is not an acceptable
+   checkpoint, so the smallest compilable increment also adapts, in lockstep, (a) the mount audit
+   payload (`internal/events/details.go` + the mount tables in `schema.go` + the mount `childInsert`
+   cases in `writer.go`, `schemaVersion` 2→3) and (b) the `internal/mount` / `internal/mountaplaca`
+   consumers. Mechanical operations re-map directly; the astronomical methods (`SlewTo`/`FindHome`/
+   `DestinationSideOfPier`/`PulseGuide` direction→velocity and the RA/DEC/LST/SideOfPier
+   reconstruction) are re-implemented over the already-validated ASTRO01.6 Go geometry — an
+   **explicit 7.6 implementation dependency** pulled into the compiling checkpoint because the v3
+   wire removed the commands those methods depended on and no non-fabricating, non-`NotImplemented`
+   alternative exists. No parallel client, no compatibility wrapper, no dummy result, no disposable
+   state machine. Implementation is distinct from activation: nothing is operationally deployed until
+   7.6.
+2. **Normative PROTO01 documentation.** `mount_firmware/docs/PROTO01_SPECIFICATION.md` is rewritten
+   to MOUNT v3 (proto `3`, 18 commands, 15-field CAPS, 18-field STATE, 5-field CONFIG_GET, result
+   codes 0/1/2/3/4/10/11/12/13), transcribed from the audit Part I and the committed firmware
+   `main/proto/*`, and byte-for-byte mirrored at
+   `mount_panel/docs/reference/proto01/mount/PROTO01_SPECIFICATION.md` (SHA-256 verified identical).
+   The reference manifest (`mount_panel/docs/reference/proto01/README.md`) is updated (proto `3`,
+   SHA-256, re-sync note). `PROTO01_COMMON.md` and the accessory contracts are unchanged.
+3. **Error semantics.** `POSITION_UNCERTAIN` (12) and `INVALID_AUTHORIZATION` (13) map to
+   `ErrInvalidOperation` (1035). The ambiguous "caller re-establishes" wording is removed: an expired
+   authorization is never recreated by a failed renewal — only a new explicit `MOVE_AXIS` establishes
+   one. Local validation preserves the distinction between malformed/non-finite (`INVALID_REQUEST`,
+   1) and finite-out-of-domain (`OUT_OF_RANGE`, 10); the client does not duplicate firmware dynamic
+   admission (state gating, `position_uncertain`, MRES/chopper admissibility).
+4. **Activation boundary.** Corrected: 7.5.5 is **integrated validation only** (build + unit test +
+   CDC), not operational deployment; 7.6 is astronomical activation **and** the single coordinated
+   operational deployment. No intermediate deployment removes GOTO/HOME/tracking/
+   DestinationSideOfPier; AST-000 is preserved until its validated Go replacement is operational.
+5. **Event/audit consistency.** `internal/events` writer infrastructure (`events.go`, `writer.go`
+   plumbing, `dbpath.go`, `schema.go` `Open`/`applySchema`, accessory tables) is unchanged; the
+   mount-specific payload (details.go structs + mount tables + mount `childInsert` cases) changes in
+   lockstep. The SQLite log is dropped-and-rebuilt on `schemaVersion` bump (audit trail, not durable
+   state). Removed v2 fields (steps, microsteps, uptime, LST, pier side, astronomical RA/DEC, caps
+   booleans) are removed or replaced by genuinely computed values — never fabricated.
+
+**Preserved:** D01–D37, REF02, AST-000, SAFE-002, PROTO01, PERF01, and the E484/E486/E487 deferrals
+(7.5.4/7.5.5). The approved roadmap (ASTRO01 → AST01 → AST02 → AST04 → AST05) is unchanged.
+
+**ASTRO01.7.5.3 remains open pending owner approval of the refined scope and subsequent validation.**
+
+### K.3.61 ASTRO01.7.5.3 — Go MOUNT v3 client implementation [implemented; validation pending]
+
+**Status:** production Go implementation complete; **not** compiled, tested, built, flashed or
+deployed by this record (the owner performs all execution). The firmware is untouched.
+
+**Implemented (mount_panel only).**
+
+- `internal/mountproto` — rewritten to MOUNT v3: 18 command ids, `ProtoVersion = 3`, 9 result
+  codes, 15-field CAPS, 18-field STATE, 5-field CONFIG_GET, `ConfigLimits`, `SlewTo`,
+  `SlewAndTrack`, `TrackingStart/Update/Stop`, `MoveAxis` (returns the originating transaction id
+  = authorization id, D30), `MoveAxisRenew` (combined per-axis outcomes, command-level INTERNAL
+  distinct from per-axis 13), `PulseGuide`, `Stop`, `SetHome`, `Park`, `Unpark`, `Reset`. QUERY_SIDE
+  removed. Local validation: non-finite → INVALID_REQUEST, axis enum → INVALID_REQUEST; domain
+  ranges forwarded to the firmware. Handshake `proto=3`, incompatible path decoded independently.
+- `internal/events` — mount detail payloads (`MountCommand`/`MountResponse`/`SensorMount`) and the
+  three mount tables reshaped to v3; `schemaVersion` 2→3 (an existing v2 log is dropped and
+  rebuilt — audit trail, not durable state; see K.3.60). Writer infrastructure and accessory
+  payloads unchanged.
+- `internal/mount` — mechanical operations re-mapped to v3; astronomical reconstruction (RA/DEC/
+  LST/SideOfPier, SlewTo planning, DestinationSideOfPier, PulseGuide direction→velocity) reimplemented
+  over the existing ASTRO01.6 Go geometry (`germanPlanGoto`/`forkPlanGoto`/`germanAxisToEquatorial`/
+  `forkAxisToEquatorial`/`guideDirectionCorrection`); site/time/guide rates gateway-owned (D08/D34);
+  the MoveAxis ceiling advertised as `min(2.0, max_continuous_dps)`; the manual-speed ladder
+  synthesized from the sidereal rate (2x/8x/32x/128x/256x).
+- `internal/mountaplaca` — v3 result-code re-map (INVALID_REQUEST/OUT_OF_RANGE → ErrInvalidValue;
+  INTERNAL/INVALID_STATE/POSITION_UNCERTAIN/INVALID_AUTHORIZATION → ErrInvalidOperation;
+  HANDSHAKE_REQUIRED → ErrNotConnected); site/guide/UTC getters now error-free.
+- `frontend/src/index.html` — removed the two obsolete "Steps" debug rows (canonical steps are no
+  longer on the wire). `frontend/dist` must be rebuilt (`node frontend/build.js`) by the owner.
+
+**Specification refinements (§1).** MOVE_AXIS distinguishes the originating authorization id from
+the principal operation_id (a manual correction within an active session does not replace it); the
+OUT_OF_RANGE description no longer mentions non-finite admission (non-finite is INVALID_REQUEST);
+the incompatible-HANDSHAKE fixture uses genuinely different versions (firmware 2 vs gateway 3);
+stale internal section references corrected; the firmware spec, Go mirror and reference manifest
+are re-synchronized (SHA-256 `28fee289…`).
+
+**Regression coverage.** `internal/mountproto/csv_test.go` rewritten with literal-wire tests for
+all 18 commands, CAPS/STATE/CONFIG_GET decoding, handshake (identity + incompatible + malformed),
+MoveAxis authorization id, combined renewal outcomes, command-level INTERNAL vs per-axis 13,
+result-code mapping, non-finite and invalid-axis rejection. The geometry/tracking/guide/horizontal
+pure-function tests are unchanged.
+
+**Known remaining (documented, not done).** Seven v2 consumer test files still reference the
+removed v2 wire and must be re-authored to v3 — `internal/mountproto/{parse_test,concurrent_test,
+audit_test}.go`, `internal/mount/{cache_test,session_test,state_test}.go`,
+`internal/mountaplaca/errors_test.go`. They are **not** deleted (no-eliminate-tests governance);
+they will not compile against the new client until re-authored. `frontend/dist/index.html` is not
+regenerated (build deferred to the owner). No new confirmed defect beyond the E484/E486/E487
+deferrals and the §18.9 residual (firmware-side, non-blocking).
+
+**Validation commands (owner, run from `~/Dev/mount_panel`; no firmware build/flash):**
+`go test ./internal/mountproto/...`; `go test ./internal/...` (after re-authoring the seven
+consumer tests); `go test -race ./internal/...`; `go build ./...`;
+`CGO_LDFLAGS="-framework UniformTypeIdentifiers" go build -tags production -o mount_panel .`;
+`node frontend/build.js`.
+
+**Preserved:** D01–D37, REF02, AST-000, SAFE-002, PROTO01, PERF01, E484/E486/E487. No firmware,
+accessory, transport, statecache or ui-binding change. ASTRO01.7.5.3 remains open pending owner
+validation.
+
+### K.3.62 ASTRO01.7.5.3 — first review corrections [implemented; validation pending]
+
+**Status:** the nine review findings are corrected in the mount_panel source; no build, test, Git,
+flash or hardware operation has been executed. The firmware is untouched.
+
+1. **Tracking-state semantics (confirmed defect).** `mount/state.go` `trackingState()` now returns
+   `s.State != "error" && s.TrackingMaintained` — maintained astronomical tracking from the
+   normative field (D21–D23), never the continuous execution state. A manual-only MoveAxis session
+   (`state == TRACKING`, `tracking_maintained == false`) is no longer reported as tracking. Applied
+   consistently to Alpaca `Tracking`, `DeviceState.Tracking`, `SetTrackingRate`, `SlewTo`, `AbortSlew`
+   and UI status. Regression: `state_test.go::TestTrackingStateManualOnlyNotTracking`.
+2. **GOTO admission (confirmed defect).** `SlewTo` now closes an active continuous session
+   (`TRACKING_STOP`) to reach REST before issuing `SLEW_AND_TRACK`/`SLEW_TO` (the firmware admits
+   both from REST only, D28), then plans the destination against the post-transition position/time.
+   No new planner or state machine; firmware admission unchanged.
+3. **AbortSlew/STOP.** `AbortSlew` (explicit) restores maintained tracking only when the pre-abort
+   snapshot shows `tracking_maintained` with no fault and no uncertain reference; it never
+   auto-restores after a fault, limit or uncertain position. Global STOP never auto-restores.
+4. **Dimensioning (confirmed defect).** `maxExpectedDps` (base-velocity dimensioning) is replaced by
+   `continuousDimensioningDps()` = the MoveAxis functional ceiling (2.0, `moveAxisMaxDps`) capped by
+   `max_continuous_dps` — reserving pulse capacity for later manual/timed corrections (D29), distinct
+   from the 2.5 ceiling and the 3.0 REF02 sizing. No arbitrary margin.
+5. **Gateway-owned site/guide/UTC.** Manual UTC is now an **advancing offset** (`manualUTCOffset`)
+   from the host clock, not a frozen instant. An unconfigured site is tracked by `siteSet` and is
+   refused by the equatorial reconstruction (`errSiteNotConfigured`) — never a fabricated zero-site
+   reference. Guide rates default to 0.25 (matching the former firmware default). **Persistence
+   proposal (owner decision required, not implemented):** site and guide rates are currently
+   in-memory for the process lifetime; the gateway has no config persistence. The minimal proposal
+   is a single JSON file (e.g. alongside the events DB) holding `{site, guide_rate_ra, guide_rate_dec}`
+   read at startup and written on change. No config framework or clock service.
+6. **PERF01 coherence (confirmed defect).** `sessionCapture` now also captures the session `caps`;
+   `observe()` returns one coherent observation (STATE + caps + site/time + meridian flip) and
+   `equatorial()` is a pure function over that context. `DeviceState`, `RightAscension`,
+   `Declination`, `SiderealTime`, `Altitude`, `Azimuth` and `Status` all consume the same observation.
+   E280/E285/E287/E288 preserved; no second snapshot cache.
+7. **Partial command success (confirmed defect).** `MoveAxisSpeed` invalidates STATE after both
+   per-axis `MOVE_AXIS` commands regardless of which failed (not atomic, D27), and returns the first
+   error. Other multi-command operations were reviewed: `AbortSlew`, `SlewTo` and `SetLimits`
+   invalidate on each committed step or are atomic.
+8. **SQLite destructive scope (documented).** `schema.go` now states exactly: the `schemaVersion`
+   2→3 bump drops **all** event tables (`eventTables` — mount, accessory `eaf/fan/amb`, alpaca and
+   the shared `events` table), losing **all** history; the accessory *schema* is unchanged but its
+   *history* is not preserved. No destructive operation is executed; the drop occurs only when the
+   owner opens a v2 database with this binary.
+9. **Test migration.** The seven incompatible consumer test files are re-authored to v3 —
+   `mountproto/{parse_test,concurrent_test,audit_test}.go`, `mountaplaca/errors_test.go`,
+   `mount/{state_test,cache_test,session_test}.go` — with focused tests for maintained-tracking
+   semantics, coherent site/time observation, advancing UTC, concurrency/monotonic ids, audit
+   payloads and the v3 result-code map. No assertion was weakened; no historical test was deleted.
+   A full source-tree sweep confirms no removed MOUNT v2 symbol remains in the mount tree (the
+   accessory packages retain their own independent result codes and command ids).
+
+**Modified files (this review, mount_panel):** `internal/mount/{mount,state,slew,tracking,move_axis,
+site,time,astronomy,device_state,status}.go`, `internal/events/schema.go`,
+`internal/mountproto/{parse_test,concurrent_test,audit_test}.go`,
+`internal/mountaplaca/errors_test.go`, `internal/mount/{state_test,cache_test,session_test}.go`.
+
+**Validation commands (owner, from `~/Dev/mount_panel`):** `go test ./internal/mountproto/...`;
+`go test ./internal/...`; `go test -race ./internal/...`; `go build ./...`;
+`CGO_LDFLAGS="-framework UniformTypeIdentifiers" go build -tags production -o mount_panel .`;
+`node frontend/build.js`.
+
+**Preserved:** D01–D37, REF02, AST-000, SAFE-002, PROTO01, PERF01, E484/E486/E487. ASTRO01.7.5.3
+remains open pending owner validation.
+
+### K.3.63 ASTRO01.7.5.3 — consumer correctness + approved persistence [implemented; validation pending]
+
+**Status:** the corrections are implemented in the mount_panel source; no build, test, Git, flash,
+database or hardware operation has been executed. The firmware is untouched.
+
+**Owner decisions (explicit, applied).**
+
+- **JSON configuration (approved).** A single JSON file `mount_panel/config.json` (in
+  `os.UserConfigDir()/mount_panel/`, beside but independent of `events.db`) persists site
+  latitude/longitude/elevation and RA/DEC guide rates. Nullable latitude/longitude distinguish a
+  missing coordinate from a valid zero; `configured()` requires both coordinates (elevation alone or
+  a single coordinate does not establish a site). Loaded at `Init` (malformed/out-of-range → logged
+  error, established defaults, never a fabricated zero site); written atomically (temp + rename) on
+  each successful `SetSite*`/`SetGuideRate*`, with the write error returned to the caller. Manual
+  UTC remains a volatile advancing offset, never persisted.
+- **SQLite disposable (approved).** No migration is implemented. The `schemaVersion` 2→3 bump drops
+  **all** event tables (mount, accessory `eaf/fan/amb`, alpaca, and the shared `events` table) and
+  rebuilds them empty — **all** audit history is lost (accessory schema unchanged, accessory history
+  not preserved). The JSON configuration is unaffected. **Manual deployment procedure (owner):**
+  before first start with this gateway, delete the obsolete database
+  `$(os.UserConfigDir)/mount_panel/events.db` (the gateway will recreate it empty at version 3);
+  no migration, conversion, export or backup is provided.
+
+**Corrections.**
+
+- **Session-bound command preparation (confirmed defect).** `planDestination` is now a pure
+  function over one coherent observation (caps + position + limits + site + time); `SlewTo` and
+  `DestinationSideOfPier` capture the session (`captureSession`) and read STATE/CONFIG_GET/site/time
+  bound to that session, re-reading the post-transition position after `TRACKING_STOP`.
+- **GOTO validation.** `SlewTo`/`DestinationSideOfPier` refuse when the site is unconfigured
+  (`siteConfigured()` → `errSiteNotConfigured`) **before** interrupting maintained tracking; the
+  post-transition position/time is used for final planning; `FindHome` remains `SLEW_TO(0,0)` (exact
+  mechanical HOME); `MoveAxisBy` re-reads the current position before the absolute slew. One planner,
+  no new state machine.
+- **AbortSlew (minimal policy for owner approval).** `AbortSlew` restores tracking only when the
+  pre-abort snapshot shows maintained tracking with no fault/uncertain reference **and** the
+  post-STOP snapshot confirms REST with `termination_reason` neither `limit` nor `fault` and no
+  uncertain reference — never resuming motion after a safety termination (D18). Global STOP never
+  restores.
+- **Dimensioning (corrected).** `continuousDimensioningDps()` now returns the profile
+  `max_continuous_dps` (2.5), which bounds the complete admitted B+M+P combination (D29), distinct
+  from the 2.0 MoveAxis functional ceiling (`MoveAxisMax`, the AxisRates bound) and the REF02 3.0
+  internal sizing. It is not the base velocity and not the manual ceiling.
+- **Partial command success.** `MoveAxisSpeed` invalidates STATE after both per-axis commands; it
+  stops without issuing the second only on a terminal/ambiguous/protocol failure (not a domain
+  rejection, which leaves the second axis independent). No rollback, no auto-recovery.
+- **Astronomical validity.** An unconfigured site shows an LST placeholder (`--:--:--`), never a
+  fabricated zero-longitude LST; valid zero coordinates are distinguished from missing; every
+  reconstructed observation uses one coherent (site/time/geometry) context.
+
+**Regression coverage (corrected claim).** The prior K.3.62 assertion "no historical test was
+deleted; no assertion weakened" was **inaccurate**. The seven v2 consumer test files were re-authored
+to v3, but the `internal/mount/{cache,session,state}_test.go` re-authoring replaced the 25
+PERF01/session harness tests (shared STATE acquisition, mixed freshness, coalescing, selective
+invalidation, obsolete-session isolation, terminal closure, etc.) with focused unit tests of the
+pure helpers (tracking-maintained semantics, coherent site/time observation, advancing UTC,
+`isHandshakeRequired`) plus a new `config_file_test.go`. The full session/cache harness restoration
+is a **remaining task** (the original fixtures require the fake serial-port harness, which is not
+reconstructed here); the added focused tests cover the corrected semantics (maintained-vs-manual
+tracking, site coherence, advancing UTC) and the new JSON persistence, but do not yet restore the
+full PERF01 cache/session coverage.
+
+**Modified files (this review, mount_panel):** `internal/mount/{config_file,mount,site,config,
+state,slew,tracking,move_axis,guide,status}.go` (+ `config_file_test.go`).
+
+**Validation commands (owner, from `~/Dev/mount_panel`):** `go test ./internal/mountproto/...`;
+`go test ./internal/...`; `go test -race ./internal/...`; `go build ./...`;
+`CGO_LDFLAGS="-framework UniformTypeIdentifiers" go build -tags production -o mount_panel .`;
+`node frontend/build.js`.
+
+**Remaining owner decisions:** none open beyond the approved JSON/schema decisions; the full
+PERF01 session/cache harness restoration (item above) and the coordinated manual database reset
+remain. **Preserved:** D01–D37, REF02, AST-000, SAFE-002, PROTO01, PERF01, E484/E486/E487.
+ASTRO01.7.5.3 remains open pending owner validation.
+
+### K.3.64 ASTRO01.7.5.3 — persistence correctness + mandatory regression [partial; validation pending]
+
+**Status:** the persistence and session-bound corrections are implemented in the mount_panel
+source; no build, test, Git, flash, database or hardware operation has been executed. The firmware
+is untouched. The mandatory PERF01 session/cache harness restoration (item below) remains
+incomplete and is recorded as such, not claimed done.
+
+**Confirmed defects corrected (stable identifiers).**
+
+- **E524 — JSON persistence race.** `persistConfig()` captured the configuration under
+  `m.mu.RLock()`, released the lock, then wrote the file; concurrent setters could persist an older
+  snapshot over a newer one. Fixed: a `configMu` serializes the read-modify-write-and-persist of the
+  whole candidate as one logical operation (`currentConfig()` → `saveConfigTo` → publish), with the
+  complete candidate validated and persisted **before** the in-memory publication, so a failed write
+  leaves memory consistent with the last successful persist. Lock order `configMu → mu`; no config
+  service, queue, writer or cache.
+- **E525 — GOTO pre-validation after tracking interruption.** `SlewTo` acquired CONFIG_GET and
+  planned reachability **after** `TRACKING_STOP`, so an unreachable target interrupted valid
+  maintained tracking. Fixed: reachability is pre-planned against the pre-transition observation and
+  only then is tracking interrupted; the final destination is recomputed against the post-transition
+  position/time (pure `planDestination`, no second planner).
+- **E526 — session-bound consumer acquisitions.** `PulseGuide`, `SetTracking`, `SetTrackingRate` and
+  `MoveAxisBy` re-acquired the client/caps/state independently. Fixed: all four capture the session
+  (`captureSession`) and use its `caps`/`c`/STATE; `PulseGuide` refuses an unconfigured site when the
+  fork hemisphere is required; no second planner, cache or state machine.
+- **AbortSlew (owner-approval policy, not resolved).** The post-STOP restore condition now
+  explicitly requires `state == "ready"` (REST) with no fault, limit or uncertain reference — the
+  prior comment claiming "confirms REST" was corrected and the condition now matches it. **This
+  restoration policy remains subject to owner approval; it is not claimed resolved.**
+
+**JSON regression coverage.** `config_file_test.go` now has ten tests: round-trip, missing-file
+defaults, valid zero coordinates, incomplete site, invalid/malformed rejection, individual-update
+preservation, validation-before-commit, partial-site reload, concurrent setters (no lost update) and
+advancing UTC. They use temporary directories (`saveConfigTo`/`loadConfigFrom` + `Mount.configFile`);
+no operational configuration or database is touched.
+
+**Normative validation (§14).** `PROTO01_SPECIFICATION.md` §14 is restored to name the mandatory
+common conformance cases (transport, correlation, duplicate response, framing, short write,
+disconnect, timeout, session) via `PROTO01_COMMON.md` §12, plus the gateway wire/handshake/error/
+consumer unit tests, and the unchanged accessory regression requirement. The Go mirror and manifest
+SHA-256 are re-synchronized (`e502c066…`).
+
+**PERF01 regression restoration — still incomplete.** The 25 historical `internal/mount`
+cache/session harness tests (shared STATE acquisition, mixed freshness, coalescing, selective
+invalidation, CAPS reuse, terminal closure, obsolete-session isolation, consumer-level geometry and
+aggregate rejection) were **not** restored: their fixtures require the pre-migration fake serial-port
+harness, which is not reconstructed here. The re-authored `cache_test.go`/`session_test.go`/
+`state_test.go` remain focused helper tests, not the full consumer harness. This is recorded as
+**outstanding**, not deferred to 7.5.4 and not claimed complete. (No historical test was deleted from
+the repository; the working-tree files were re-authored to compile against MOUNT v3.)
+
+**Modified files (this review, mount_panel):** `internal/mount/{mount,config_file,site,guide,slew,
+tracking,move_relative}.go`, `internal/mount/config_file_test.go`; `mount_panel/docs/reference/proto01/
+README.md`; `mount_firmware/docs/{PROTO01_SPECIFICATION,ASTRO01_AUDIT}.md`.
+
+**Validation commands (owner, from `~/Dev/mount_panel`):** `go test ./internal/mountproto/...`;
+`go test ./internal/...`; `go test -race ./internal/...`; `go build ./...`;
+`CGO_LDFLAGS="-framework UniformTypeIdentifiers" go build -tags production -o mount_panel .`;
+`node frontend/build.js`. Manual database reset (owner): delete
+`$(os.UserConfigDir)/mount_panel/events.db` before first start.
+
+**Preserved:** D01–D37, REF02, AST-000, SAFE-002, PROTO01, PERF01, E484/E486/E487. The AbortSlew
+restoration policy and the full PERF01 harness restoration remain open. ASTRO01.7.5.3 remains open
+pending owner validation.
+
+### K.3.65 ASTRO01.7.5.3 — mandatory PERF01 regression restoration [implemented; validation pending]
+
+**Status:** the PERF01/session regression harness was recovered from the pre-migration baseline
+(`git show HEAD:internal/mount/{cache,session,state}_test.go`), its response fixtures and assertions
+adapted to the MOUNT v3 contract, and the still-applicable tests restored as executable coverage.
+No build, test, Git, flash or hardware operation was executed; the firmware is untouched.
+
+**Harness recovered and adapted.** `scriptedPort`/`newScriptedPort`, `delayedPort`/`newDelayedPort`,
+`csvPort`/`queuePort`/`newMountClient`/`newQueueMountClient`, `stateReads`/`configReads`, and the
+`stateResp`/`configResp`/`newCacheMount` fixtures. The STATE fixture is re-laid out to the 18-field
+v3 contract (mechanical `ra_deg`/`dec_deg`, `tracking_maintained`, component booleans,
+`operation_id`/`positioning_completed`/`termination_reason`, `config_rev`/`boot_id`, signed
+velocities); CONFIG_GET is 5-field (limits). Astronomical-reconstruction consumers (RightAscension/
+Declination) are replaced, where the requirement is cache behaviour, by non-astronomical STATE
+consumers (Slewing/Tracking/AtHome/AtPark/IsPulseGuiding) so the PERF01 acquisition counts,
+freshness windows and coalescing are asserted without fabricating equatorial values.
+
+**Historical coverage mapping (38 functions).**
+
+- **Migrated (27)** — `TestStateSharedAcrossConsumers`, `TestMixedStateFreshness`,
+  `TestIsPulseGuidingFreshness`, `TestConcurrentStateCoalescing`, `TestCapsSessionReuse`,
+  `TestStopInvalidatesStateOnly`, `TestMutationInvalidationNotDisconnected`,
+  `TestSessionLossInvalidatesBothCaches`, `TestObsoleteInvalidateStateSkipsReplacement`,
+  `TestTerminalClosureNotOperational`, `TestResetInvalidatesSession`,
+  `TestTerminalClosureDuringInvalidation`, `TestObsoleteAggregateRejected`,
+  `TestMovementAppendIgnoresObsoleteSession`, `TestStatusTerminalClosureDuringConfig`,
+  `TestIsHandshakeRequired`, `TestOnSessionErrorDisconnectsOnHandshakeRequired`,
+  `TestOnSessionErrorIgnoresDomainError`, `TestFetchStateDetectsRestart`,
+  `TestMoveAxisMaxUsesMoveMaxDps`→`TestMoveAxisMaxUsesContinuousCeiling`,
+  `TestDisconnectClearsTransientState`, `TestObsoleteClientDoesNotModifySession`,
+  `TestFetchStateIgnoresObsoleteClient`, `TestSideOfPierGatesOnPositionUncertain`,
+  `TestDestinationSideOfPierForkDoesNotQuery`, `TestDeviceStateSideOfPierSafeguard`,
+  `TestStatusPierSideSafeguard`.
+- **Replaced by a v3 equivalent (2)** — `TestConfigSharedAcrossConsumers`→
+  `TestLimitsSharedAcrossConsumers` (site left CONFIG_GET, D08); `TestSideOfPierUsesCapturedFlip`→
+  the dec_deg-based `TestSideOfPierGatesOnPositionUncertain` + consumer safeguard tests.
+- **Obsolete (9), with normative reason** — `TestUTCDateFresh` and `TestSetUTCDateInvalidatesBoth`
+  and `TestSetUTCDateHandshakeRequiredInvalidates` and `TestSetUTCDateObsoleteDoesNotSetManualUTC`
+  (CONFIG_UTC removed, D08); `TestSetSiteReadModifyWriteFresh` (CONFIG_SITE removed, D08);
+  `TestQuerySideUncached` (QUERY_SIDE removed, D07/J.5); `TestPierSideStateTranslation`
+  (`pierSideState` removed, pier side now from `dec_deg`); `TestDestinationSideFromResponseRejectsUnknown`
+  (`destinationSideFromResponse` removed, `planDestination`); `TestDeviceStateSingleSnapshot`
+  (DeviceState no longer reads CONFIG_GET for altitude/azimuth — the single-snapshot guarantee is
+  asserted by `TestDeviceStateSideOfPierSafeguard`); `TestAbortSlewPrerequisiteFresh` (AbortSlew is
+  now session-bound and subject to the unapproved restoration policy). No historical test was
+  deleted from Git history; obsolete ones are removed from the executable suite with the reason
+  above, not merely skipped.
+
+**JSON regression completion.** `TestConcurrentSettersNoLostUpdate` now requires every setter to
+succeed and verifies every affected persisted property against its in-memory value;
+`TestPersistenceFailurePreservesState` proves a failed persist leaves the in-memory configuration
+unchanged (temporary dirs only; no operational config/DB touched).
+
+**Modified files (this review, mount_panel):** `internal/mount/{cache,session,state,config_file}
+_test.go`; `mount_firmware/docs/ASTRO01_AUDIT.md`.
+
+**Validation commands (owner, from `~/Dev/mount_panel`):** `go test ./internal/mount/...` (the
+restored consumer harness), `go test ./internal/...`, `go test -race ./internal/...`,
+`go build ./...`, `CGO_LDFLAGS="-framework UniformTypeIdentifiers" go build -tags production -o
+mount_panel .`, `node frontend/build.js`.
+
+**Remaining owner decision:** the AbortSlew restoration policy (K.3.64) remains subject to owner
+approval. **Preserved:** D01–D37, REF02, AST-000, SAFE-002, PROTO01, PERF01, E484/E486/E487.
+ASTRO01.7.5.3 remains open pending owner validation.
+
+### K.3.66 ASTRO01.7.5.3 — final regression fixture corrections [implemented; validation pending]
+
+**Status:** focused test-fixture and documentation corrections only; no production change, build,
+test, Git, flash, database or hardware operation. The firmware is untouched.
+
+1. **STATE fixture arity (confirmed defect).** `stateWithDec()` in `state_test.go` emitted 22 fields
+   (one extra `0` before `position_uncertain`); corrected to the 21-field contract (3 header + 18
+   STATE). `stateResp()` already had the correct arity. Production response-arity validation is
+   unchanged.
+2. **Logically consistent fixtures.** The migrated fixtures no longer use an impossible
+   `state == REST` + `tracking_maintained == true` combination: the maintained-tracking assertion in
+   `TestStateSharedAcrossConsumers` now uses `stateResp(1, 2, 1, 3)` (TRACKING + maintained), and
+   every other REST fixture uses `stateResp(…, 0, 0, 3)` (REST + no maintained).
+3. **DeviceState single-snapshot (restored, not obsolete).** `TestDeviceStateSingleSnapshot` is
+   restored: it asserts exactly one STATE acquisition, no CONFIG_GET round trip, coherent mechanical
+   flags, a `dec_deg`-derived pier side, and finite reconstructed RA/DEC — using the session-bound
+   caps and a configured site.
+4. **AbortSlew (reclassified).** `TestAbortSlewPrerequisiteFresh`'s freshness requirement is
+   **preserved** for the final owner-approved restoration policy, not classified obsolete; no new
+   restoration policy is introduced in this increment.
+5. **JSON coverage described accurately.** `TestConcurrentSettersNoLostUpdate` requires every setter
+   to succeed and verifies each affected persisted property against its in-memory value;
+   `TestPersistenceFailurePreservesState` proves a failed write leaves the **in-memory** configuration
+   unchanged — it does **not** assert preservation of a pre-existing on-disk JSON file (the atomic
+   temp-and-rename write provides that, but it is not exercised by the fixture). No persistence
+   architecture change.
+
+**Corrected historical coverage mapping (K.3.65 superseded where it conflicts):**
+
+- **Migrated (28)** — the 27 previously listed plus `TestDeviceStateSingleSnapshot`.
+- **Replaced by a v3 equivalent (2)** — `TestConfigSharedAcrossConsumers` →
+  `TestLimitsSharedAcrossConsumers`; `TestSideOfPierUsesCapturedFlip` → the `dec_deg`-based
+  `TestSideOfPierGatesOnPositionUncertain` + the consumer safeguards.
+- **Preserved pending owner policy (1)** — `TestAbortSlewPrerequisiteFresh`.
+- **Obsolete (8), with normative reason** — `TestUTCDateFresh`, `TestSetUTCDateInvalidatesBoth`,
+  `TestSetUTCDateHandshakeRequiredInvalidates`, `TestSetUTCDateObsoleteDoesNotSetManualUTC`
+  (CONFIG_UTC removed, D08); `TestSetSiteReadModifyWriteFresh` (CONFIG_SITE removed, D08);
+  `TestQuerySideUncached` (QUERY_SIDE removed, D07/J.5); `TestPierSideStateTranslation`
+  (`pierSideState` removed); `TestDestinationSideFromResponseRejectsUnknown`
+  (`destinationSideFromResponse` removed). The earlier K.3.65 obsolete count (9) was inaccurate:
+  the two reclassified functions were not obsolete.
+
+**Modified files (this review, mount_panel):** `internal/mount/{state,cache}_test.go`;
+`mount_firmware/docs/ASTRO01_AUDIT.md`.
+
+**Validation commands (owner, from `~/Dev/mount_panel`):** `go test ./internal/mount/...`,
+`go test ./internal/...`, `go test -race ./internal/...`, `go build ./...`,
+`CGO_LDFLAGS="-framework UniformTypeIdentifiers" go build -tags production -o mount_panel .`,
+`node frontend/build.js`.
+
+**Preserved:** D01–D37, REF02, AST-000, SAFE-002, PROTO01, PERF01, E484/E486/E487. The AbortSlew
+restoration policy remains the single open owner decision. ASTRO01.7.5.3 remains open pending owner
+validation.
+
+### K.3.67 ASTRO01.7.5.3 — first Go regression: compilation corrections (E527) [implemented; validation pending]
+
+**Status:** minimal compilation corrections only; no production-motion, astronomical, cache or
+protocol change. The firmware is untouched. No build or test was executed by this record.
+
+**Owner-provided compilation results (recorded verbatim, not validated here).** The owner ran
+`go test ./internal/mountproto/...`, `go test ./internal/mount/...` and `go test ./internal/...`;
+compilation failed before the mount tests executed. The accessory, shared-transport and statecache
+packages compiled and passed independently. The mount/mountproto/mountaplaca/events packages failed
+to compile. Functional validation is therefore **not** claimed for any package that failed to
+compile.
+
+**E527 — Go compilation defects (confirmed, corrected).**
+
+1. `internal/mountproto/action.go` and `internal/mountproto/control.go` passed a `uint8` `axis` to
+   `uint32Ptr(uint32)`. Corrected with an explicit `uint32(axis)` at the event-payload construction
+   boundary. Public method signatures, axis validation and wire encoding are unchanged.
+2. `internal/mountproto/parse_test.go` used `1.0 / 0.0` (invalid constant division). Corrected to
+   `math.Inf(1)`. Nonfinite-input rejection coverage preserved; no numeric validation weakened.
+3. `internal/events/events_test.go` `TestRecordMountResponseTyped` referenced the removed v2
+   `Microsteps` and `GuideTruncated` columns. Adapted to the MOUNT v3 event schema
+   (`position_uncertain`, `operation_id`, `termination_reason`) with matching persistence
+   assertions. No SQLite migration; no obsolete production field restored.
+
+A full sweep of the mount/mountproto/mountaplaca/events test tree found no other removed-v2 symbol
+references (the remaining `m.Tracking()`/`m.AtPark()`/`ds.*`/`Status.PierSide`/`MountCaps` matches
+are the surviving v3 model/struct members, not the removed wire fields).
+
+**Modified files (this review, mount_panel):** `internal/mountproto/{action,control,parse_test}.go`,
+`internal/events/events_test.go`; `mount_firmware/docs/ASTRO01_AUDIT.md`.
+
+**Validation commands (owner, from `~/Dev/mount_panel`):** `go test ./internal/mountproto/...`,
+`go test ./internal/mount/...`, `go test ./internal/events/...`, `go test ./internal/...`,
+`go test -race ./internal/...`, `go build ./...`,
+`CGO_LDFLAGS="-framework UniformTypeIdentifiers" go build -tags production -o mount_panel .`,
+`node frontend/build.js`.
+
+**Preserved:** D01–D37, REF02, AST-000, SAFE-002, PROTO01, PERF01, E484/E486/E487, E524/E525/E526
+and the K.3.65/K.3.66 fixture corrections. ASTRO01.7.5.3 remains open pending owner validation.
+
+### K.3.68 ASTRO01.7.5.3 — functional regression corrections E528/E529 [implemented; validation pending]
+
+**Status:** focused functional corrections only; no production-motion, astronomical, cache,
+protocol or persistence change. The firmware is untouched. No build or test was executed by this
+record.
+
+**Owner-provided results (recorded verbatim, not validated here).** E527 is resolved: the
+`mountproto` and `mount` packages pass both normal and race-enabled regressions; the shared
+transport, statecache and accessory packages also pass; no race-detector warnings appear in the
+supplied log. The remaining failures are concentrated in `internal/events` and
+`internal/mountaplaca`. A completely passing gateway suite is therefore **not** claimed; integrated
+hardware validation remains pending (7.5.5).
+
+**E528 — SQL column/placeholder mismatch (confirmed, corrected).** Static review established
+`insertMountResponseSQL` had 33 columns and 34 placeholders, and `insertSensorMountSQL` had 21
+columns and 22 placeholders (`insertMountCommandSQL` was correct at 17/17). Both VALUES clauses are
+corrected to match their column lists and the `childInsert` bound-argument order (including the
+`event_id` binding): 33/33 and 21/21. A focused `TestRecordSensorMountTyped` now exercises the
+`event_sensor_mount` INSERT and retrieval across its MOUNT v3 columns. No SQL generation framework,
+no suppression of insertion errors, no migration.
+
+**E529 — Alpaca disconnected property regression (confirmed, corrected).** The site/guide/UTC
+property getters and setters returned gateway-owned values directly, so the previously validated
+NotConnected contract (1027) was lost when the serial link was down. Corrected by adding a
+`requireConnected` check at the mountaplaca API boundary (a new `connection.go`): the six getters
+(`sitelatitude`, `sitelongitude`, `siteelevation`, `guideraterightascension`,
+`guideratedeclination`, `utcdate`) and the six corresponding setters now report `ErrNotConnected`
+(1027) when `mount.Get().IsConnected()` is false. The internal `mount` gateway-owned getters/setters
+remain independent of firmware communication (JSON persistence, advancing UTC, nullable
+coordinates, valid zero values, incomplete-site semantics all preserved). No dummy firmware
+requests, no redundant state queries, no new connection dependency in the JSON layer.
+
+**Modified files (this review, mount_panel):** `internal/events/schema.go`,
+`internal/events/events_test.go`, `internal/mountaplaca/connection.go` (new),
+`internal/mountaplaca/{properties,setters}.go`; `mount_firmware/docs/ASTRO01_AUDIT.md`.
+
+**Validation commands (owner, from `~/Dev/mount_panel`):** `go test ./internal/events/...`,
+`go test ./internal/mountaplaca/...`, `go test ./internal/...`, `go test -race ./internal/...`,
+`go build ./...`, `CGO_LDFLAGS="-framework UniformTypeIdentifiers" go build -tags production -o
+mount_panel .`, `node frontend/build.js`.
+
+**Preserved:** D01–D37, REF02, AST-000, SAFE-002, PROTO01, PERF01, E484/E486/E487, E524/E525/E526.
+The AbortSlew restoration policy remains the single open owner decision. ASTRO01.7.5.3 remains open
+pending owner validation.
+
+### K.3.69 ASTRO01.7.5.3 — final AbortSlew policy implementation [implemented; validation pending]
+
+**Status:** the owner-approved AbortSlew policy is implemented in the mount_panel source; no build,
+test, Git, flash or hardware operation was executed by this record. The firmware is untouched.
+
+**Owner-approved policy (recorded verbatim in intent).** AbortSlew is an application-level operation,
+distinct from global STOP. It preserves maintained astronomical tracking when safe, cancels manual/
+timed corrections while preserving tracking, stops manual-only MoveAxis motion and finite slews
+completely, does not establish a pending SLEW_AND_TRACK tracking phase, and remains at REST/PARKED.
+Restoration is permitted only under the full safety conditions (fresh STATE, actual maintained
+state, unambiguous STOP, post-STOP REST, valid reference/power, no LIMIT/FAULT/uncertain/ERROR,
+session not replaced, same-session caps/rate/dimensioning); it never restores after a safety
+termination, and a failed restoration is surfaced, not silent.
+
+**Implemented (`internal/mount/slew.go`).** `AbortSlew` now reads a **fresh** session-bound STATE
+(`loadState(cap.c)`, not the cached snapshot), then dispatches on the execution state:
+REST/PARKED/ERROR → no-op; SLEWING → `STOP` (no restore); TRACKING manual-only → `STOP`; TRACKING
+maintained + timed correction → `abortPreservingTracking` (`STOP` → fresh post-STOP `loadState` →
+confirm `ready`/reference/power/no-limit/no-fault → `TRACKING_START` with the selected rate and the
+session's `max_continuous_dps`); TRACKING maintained + manual correction → per-axis `MOVE_AXIS(axis,0)`
+cancelling the correction while preserving the session. No new firmware command, no second planner,
+state machine, queue, cache or watchdog.
+
+**Readability (E529 follow-up).** `requireConnected` is renamed `rejectIfDisconnected` (semantics
+unchanged) across `connection.go` and its callers.
+
+**AbortSlew regression coverage (`internal/mount/abort_slew_test.go`).** The recovered harness is
+extended with `stateRespFlags` and `newAbortMount`; coverage of the 16 mandated cases: (1) maintained
+no-corrections → no command; (2) maintained + manual → `MOVE_AXIS(0,0)`; (3) maintained + timed →
+`STOP` + `TRACKING_START`; (4) manual-only → `STOP`; (5/6) finite slew / SLEW_AND_TRACK positioning →
+`STOP`; (7) REST/PARKED → no command; (8) stale cached prerequisite → fresh read; (10/11) LIMIT/FAULT →
+no `TRACKING_START`; (12) position uncertainty → no `TRACKING_START`; (15) failed `TRACKING_START` →
+error surfaced; (13) ambiguous `STOP` → error, no `TRACKING_START`. Case (9) post-STOP REST
+verification is asserted in (3)/(10)/(11)/(12); case (14) session replacement is enforced by
+`loadState`'s `m.current(c)` check (also covered by `TestFetchStateIgnoresObsoleteClient`); case (16)
+obsolete tracking intent is covered by the fresh-read case (8). Each case asserts the exact command
+sequence and, for prohibited restoration, verifies no `TRACKING_START` is emitted.
+
+**Modified files (this review, mount_panel):** `internal/mount/slew.go`,
+`internal/mount/abort_slew_test.go` (new), `internal/mountaplaca/{connection,properties,setters}.go`;
+`mount_firmware/docs/ASTRO01_AUDIT.md`.
+
+**Validation commands (owner, from `~/Dev/mount_panel`):** focused —
+`go test ./internal/mount/ -run TestAbortSlew`; full — `go test ./internal/...`;
+race — `go test -race ./internal/...`; build —
+`CGO_LDFLAGS="-framework UniformTypeIdentifiers" go build -tags production -o mount_panel .`;
+`node frontend/build.js`.
+
+**Checkpoint preparation.** ASTRO01.7.5.3 is prepared for closure **after** the owner confirms the
+final regression results; it is **not** marked complete here. After validation, the temporary
+`docs/ASTRO01_7_5_3_GO_MOUNT_V3_CLIENT_ANALYSIS.md` must be consolidated into this audit before
+removal. Outstanding integration/physical validation (7.5.5) and the next increment (7.5.4) are
+preserved; 7.5.4 is **not** begun here. **Preserved:** D01–D37, REF02, AST-000, SAFE-002, PROTO01,
+PERF01, E484/E486/E487, E524–E529. ASTRO01.7.5.3 remains open pending owner validation.
+
+### K.3.70 ASTRO01.7.5.3 — final AbortSlew residual corrections [implemented; validation pending]
+
+**Status:** focused residual corrections only; no build, test, Git, flash or hardware operation was
+executed by this record. The firmware is untouched.
+
+**Owner regression confirmation (recorded verbatim, no figures invented).** The owner confirms the
+regression tests pass with the prior mount_panel patch. Exact test counts, durations and commit
+hashes are not claimed.
+
+1. **State-name consistency (confirmed).** `AbortSlew` switched on `"rest"` while the v3 decoder
+   represents wire state 0 as `"ready"`. Corrected to `"ready"`; the public state representation and
+   `stateNames` are unchanged.
+2. **Principal lifecycle verification (confirmed).** `abortPreservingTracking` now captures the
+   pre-abort `operation_id` and requires the post-STOP snapshot to have the **same** `operation_id`
+   and `termination_reason == "stopped"` (D33) — binding restoration eligibility to the principal
+   operation AbortSlew intended to interrupt, and rejecting an unrelated operation's termination as
+   evidence of safe restoration. Test fixtures now use realistic `operation_id` (42) and
+   `termination_reason` (NONE pre-STOP, STOPPED post-STOP).
+3. **Partial manual cancellation (confirmed defect).** When both manual axes were active, a
+   successful RA `MOVE_AXIS(0,0)` followed by a failed DEC `MOVE_AXIS(1,0)` returned before STATE
+   invalidation. Corrected: STATE is invalidated unconditionally after the manual-cancellation
+   attempt, and the DEC command is not retried (no rollback, no auto-retry).
+4. **Concurrent restoration safety (documented residual).** The interval between the fresh
+   post-STOP `loadState` and `TRACKING_START` is a single round-trip; the existing transport
+   `reqMu` serializes each request but does **not** make the multi-command STOP → `loadState` →
+   `TRACKING_START` sequence atomic. The `operation_id`/`termination_reason` check mitigates
+   concurrent principal replacement, and the firmware's REST-only `TRACKING_START` admission rejects
+   a changed state. A complete guarantee (atomic multi-command serialization against concurrent
+   application operations) requires the session/operation serialization reserved for
+   **ASTRO01.7.5.4**; no temporary state machine, queue, cache or redundant lock is introduced. No
+   unsafe restoration behavior is enabled: restoration is either suppressed by the lifecycle check
+   or rejected by the firmware admission. This residual is explicitly deferred to 7.5.4.
+5. **Focused regression completion.** Added discriminating coverage: power loss before restoration
+   (no `TRACKING_START`), principal-lifecycle mismatch (no `TRACKING_START`), and partial manual
+   cancellation (both `MOVE_AXIS` issued, error surfaced, no retry); the session-replacement path is
+   enforced by `loadState`'s `m.current(c)` check (also `TestFetchStateIgnoresObsoleteClient`), and
+   concurrent intent invalidation is covered by the lifecycle-mismatch case. All previously passing
+   AbortSlew and PERF01 tests are preserved.
+
+**Modified files (this review, mount_panel):** `internal/mount/slew.go`,
+`internal/mount/abort_slew_test.go`; `mount_firmware/docs/ASTRO01_AUDIT.md`.
+
+**Validation commands (owner, from `~/Dev/mount_panel`):** focused —
+`go test ./internal/mount/ -run TestAbortSlew`; full — `go test ./internal/...`;
+race — `go test -race ./internal/...`; build —
+`CGO_LDFLAGS="-framework UniformTypeIdentifiers" go build -tags production -o mount_panel .`;
+`node frontend/build.js`.
+
+**Checkpoint.** ASTRO01.7.5.3 is not marked complete before the owner's final validation. The
+deferred concurrent-restoration serialization dependency (7.5.4) is recorded above. **Preserved:**
+D01–D37, REF02, AST-000, SAFE-002, PROTO01, PERF01, E484/E486/E487, E524–E529. Next increment
+(ASTRO01.7.5.4) is not begun. ASTRO01.7.5.3 remains open pending owner validation.
+
+### K.3.71 ASTRO01.7.5.3 — final consolidation and validated checkpoint closure
+
+**Status:** **documentation-only consolidation and closure.** No production code, test, firmware,
+Git, flash or hardware change was made in this round. The firmware is untouched.
+
+**Owner validation (recorded verbatim, no figures invented).** The owner confirms the regression
+tests pass with the final patches; the static review accepts REST state-name consistency, D33
+principal-operation identity verification, explicit STOPPED termination verification, partial
+manual-cancellation cache invalidation, the power-loss/lifecycle-mismatch regressions, and the
+approved AbortSlew policy. ASTRO01.7.5.3 is accepted as a **validated Go development checkpoint** —
+not integrated or physical validation — subject to the concurrency dependency below.
+
+**Concurrency safety claim corrected.** K.3.70's statement that "no unsafe restoration behavior is
+enabled" is **not established**. A concrete source-level interleaving remains: (1) AbortSlew issues
+STOP; (2) it reads a valid post-STOP STATE (expected `operation_id`, STOPPED, REST); (3) a
+concurrent global STOP completes; (4) AbortSlew issues `TRACKING_START` from its earlier
+observation; (5) the firmware admits it because the mount is still REST. Neither REST-only
+admission nor principal-operation identity verification prevents changes occurring **after** the
+verification. This is recorded as an identified **source-level concurrency risk**, not an observed
+hardware failure; the implementation does **not** completely guarantee concurrent restoration
+safety.
+
+**Mandatory ASTRO01.7.5.4 dependency (operational activation blocker).** The next increment must
+prevent obsolete application intent from issuing new movement commands, addressing: multi-command
+application-operation consistency; session replacement during composite operations; concurrent
+invalidation of tracking-restoration intent; global STOP and safety-operation precedence;
+authorization renewal coordination; and prevention of automatic expired-authorization
+resurrection. The specific solution is analyzed within 7.5.4 before implementation; no temporary
+synchronization architecture is introduced here. This dependency must be resolved and validated
+before integrated acceptance (7.5.5) and coordinated deployment (7.6).
+
+**Regression coverage accuracy.** `TestAbortSlewPartialManualCancellation` verifies both
+cancellation commands, error propagation and absence of retry, but does **not** directly assert the
+subsequent STATE-cache invalidation. The generic obsolete-client test is not an end-to-end
+concurrent AbortSlew session-replacement regression; the lifecycle-mismatch test does not exercise
+the post-verification concurrent intent-invalidation window. These focused concurrent regressions
+are preserved as 7.5.4 requirements. The currently passing suite is unchanged this round.
+
+**Consolidation.** The complete ASTRO01.7.5.3 analysis and implementation trace is consolidated
+into this audit (Part I for the normative v3 contract; K.3.17–K.3.71 for the analysis, decisions,
+corrections, coverage mapping and validation). The temporary
+`docs/ASTRO01_7_5_3_GO_MOUNT_V3_CLIENT_ANALYSIS.md` is superseded and may be removed; no decision,
+finding, correction, coverage mapping or owner approval is lost. D01–D37, REF02, AST-000, SAFE-002,
+PROTO01, PERF01, E484–E529 and all owner-approved refinements (JSON persistence, disposable SQLite
+history, AbortSlew policy, D33 identity verification) are preserved.
+
+**Closure.** ASTRO01.7.5.3 is **complete as an owner-validated Go development checkpoint**. It is
+not integrated or physical validation; development completion is distinct from operational
+readiness. The next increment is **ASTRO01.7.5.4 — Session lifecycle, authorization renewal and
+reconciliation**; its analysis/implementation is **not** begun here. Roadmap preserved:
+ASTRO01 → AST01 → AST02 → AST04 → AST05; ASTRO01.7.5.5 (integrated validation) and ASTRO01.7.6
+(coordinated operational activation) remain.
+
 ### K.4 Test impact and additions [Pending owner validation]
 
 - **Adapted (host):** `test_slew_completion.py` computes the expected destination on the
