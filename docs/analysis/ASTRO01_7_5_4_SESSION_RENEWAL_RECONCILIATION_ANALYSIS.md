@@ -1,729 +1,687 @@
 # ASTRO01.7.5.4 — Session lifecycle, authorization renewal and reconciliation (analysis)
 
-**Status:** analysis and documentation only. No production code, test, build, script,
-Git, flash, database or hardware operation has been performed. The firmware is frozen;
-the gateway is at the ASTRO01.7.5.3 validated checkpoint.
+**Status:** analysis and gateway implementation only. Production Go code and deterministic
+regressions have been written but **not executed, built or validated**; the firmware is
+frozen and unchanged. No test, build, script, Git, SQL, flash, database or hardware
+operation has been performed. Implementation does not constitute validation.
 
 **Scope.** The next increment must (a) schedule MoveAxis authorization renewal on the
 gateway so manual continuous motion survives the firmware's 250 ms renewable
 authorization lifetime, and (b) prevent obsolete application intent from issuing new
-movement commands after it has been invalidated (the mandatory AbortSlew residual and
-its generalization to every composite motion operation). This document is the source
-analysis and architectural proposal required before any implementation. It does **not**
-implement, and it does not authorise, production or test changes.
+movement commands after it has been invalidated. This document is the final A3 design and
+implementation record. Nothing here is presented as validated.
 
-**Deferred findings this increment resolves by design (not yet implemented).** E484
-(renewal scheduling), E486 (integrated replay), E487 (session replacement). Two new
-findings are allocated below (E530, E531). D01–D37, REF02, AST-000, SAFE-002, PROTO01
-and PERF01 are preserved.
+**Revision 3 (final design).** A3 is the selected direction; A1 and A2 are not reopened.
+This revision resolves the owner's final design details: (1) the pending-STOP admission
+policy (register invalidation at request, reject new movement while pending, allow only
+after successful completion); (2) authorization publication *within* the transport
+serialization boundary (removing `authWire`); (3) renewal admission against
+pending-termination; (4) a monotonic no-catch-up worker schedule with no redundant
+`inFlight` flag; (5) incompatible-composite interactions resolved by the firmware's D28
+admission rather than a new gateway lock; (6) corrected failure/reconciliation accuracy
+(`onSessionError` disconnects only on `handshake_required`; real MOUNT v3 result names);
+(7) a completed deterministic regression plan.
+
+**Revision 4 (implementation).** The A3 design is implemented in the Go gateway (§Implementation
+record) with one mandatory correction to §2.3: the pending-STOP counter decrements on
+**completion (success or explicit rejection)**, not only on success, so a failed STOP
+never leaves a cumulative residue and a subsequent successful STOP leaves no residual —
+the firmware's own latched-ERROR or closed-admission state is what refuses new motion
+after a rejection, and the gateway surfaces the error rather than treating it as clean
+termination.
+
+**Revision 5 (independent review corrections).** An independent review of the written
+implementation identified the following confirmed defects, all corrected here (recorded
+in the audit K.3.81): (1) session isolation — authorization publication, clearing,
+renewal application, pending-STOP decrement, renewal-worker start/kick and epoch
+advancement now all verify the originating client under `m.mu`, so an obsolete session
+cannot mutate a replacement session; (2) partial `MoveAxisSpeed` success — each accepted
+nonzero axis now starts/kicks renewal independently; (3) responses are validated
+(result ok, not malformed, correct arity and, for renewal, valid outcome fields) before
+publication; (4) renewal outcome publication moved inside `reqMu` (the post-response
+hook) with compare-and-apply; (5) renewal errors are classified — `handshake_required`
+invalidates the logical session, a local veto is ignored, other failures follow the
+existing session lifecycle; (6) `limitsMu` now also covers the reset-to-default path and
+the from-current read-modify-write is session-bound; (7) the STOP-rejection claim is
+corrected: `internal` = latched ERROR, `invalid_state` = closed admission without ERROR.
+No new finding identifier was allocated — these are corrections to the unvalidated A3
+implementation, not new product findings.
+
+**Revision 6 (focused follow-up review).** A focused static review accepted the
+session-identity checks, independent renewal startup, serialized renewal publication and
+renewal `handshake_required` handling, and identified the following further corrections
+(recorded in the audit K.3.82): (1) `MoveAxisSpeed` now processes the session-relevant
+outcome of *both* executed requests before returning, so a second-axis `handshake_required`
+is never masked by a first-axis ordinary domain rejection, and `isDomainRejection` no
+longer classifies `handshake_required` as a benign per-axis rejection; (2) the async
+renewal regressions use a command-aware transport seam so the prompt renewal worker cannot
+misalign a fixed response sequence; (3) the renewal-outcome validation is consolidated
+into `mountproto.RenewOutcomes` (a single authoritative path) and the mount no longer
+carries a parallel parser; (4) `clearLimitsToDefault` binds its capability defaults to the
+same captured session as the write; (5) session-isolation regressions exercise a genuine
+replacement session, including a reused transaction id; (6) the `stop.go` rejection comment
+is synchronized with the firmware result-code contract (`internal` = latched ERROR,
+`invalid_state` = closed admission without ERROR). No new finding identifier was allocated.
+Remaining limitation (reported, not resolved): the mount's publication hooks retain a
+one-line structural guard (result ok, not malformed, arity) because a fully single-path
+would require moving `mountproto`'s result classification into the transport's `reqMu`
+section — a disproportionate change for a bounded guard.
+
+**Revision 7 (focused test corrections only).** No production code changed. The
+deterministic regressions were corrected so they do not assume a fixed transaction-id
+order (a prompt renewal may consume an intermediate id), read shared session state through
+`currentAuthIDs(c)`/`m.mu` rather than directly, establish a controlled replacement-session
+renewal worker to verify obsolete `ensureRenewal`/`kickRenewal` are no-ops on its identity,
+stop channel and kick channel, and verify — via the command-aware transport seam — that an
+accepted partial-success authorization is actually submitted for renewal. Recorded in the
+audit K.3.83. Remaining coverage limitations are unchanged and explicit: operation-level
+interleavings (actual AbortSlew vs a global invalidator, timer no-catch-up, overlapping
+STOP, delayed STOP from an obsolete session) and renewal-timing validation remain deferred
+to owner execution; no exhaustive concurrency-correctness claim is made.
+
+**Closure (ASTRO01.7.5.4 closed).** The owner confirms the Go validation commands
+(`go build ./...`, `go vet ./...`, the focused race-enabled regression, `go test -race
+./internal/...`, `go test ./internal/...`) completed successfully. This is owner-confirmed
+execution, not independently inspected logs; exact counts/durations/coverage are not
+restated. A race-enabled pass does not establish exhaustive concurrency correctness, and a
+Go pass does not establish physical CDC timing, integrated replay, or real-device renewal
+timing — those are deferred to ASTRO01.7.5.5 and physical validation (audit K.3.84). The
+follow-on integrated-validation plan is
+`docs/analysis/ASTRO01_7_5_5_INTEGRATED_VALIDATION_ANALYSIS.md`.
+
+**Deferred findings resolved by design (not implemented).** E484 (renewal scheduling),
+E486 (integrated replay), E487 (session replacement). E530 is preserved; its remedy is A3
+as refined here. D01–D37, REF02, AST-000, SAFE-002, PROTO01 and PERF01 are preserved. No
+new finding identifier is allocated.
 
 ---
 
-## 1. Current source inventory
+## 1. Source inventory (abridged — unchanged from revision 2)
 
-### 1.1 Firmware (`~/Dev/mount_firmware`, C)
+Firmware: `proto_init.c` (DTR teardown + selective auth invalidation), `proto_dispatch.c`
+(handshake gate, dispatch, collision), `proto_control.c:71-141` (MOVE_AXIS/RENEW),
+`proto_action.c:21-55,156-229` (idempotency cache; STOP/SET_HOME/PARK/UNPARK/RESET),
+`motors_motion_task.c:477-739` (authorize/renew/expire/invalidate), `motors_stop.c:126-171`
+(STOP barrier). Gateway: `proto/csv.go:45-289` (`reqMu`, `roundTrip`, `beforeWrite`
+under `reqMu`, `closed` guard, `c.fail()`); `events/writer.go:75-83` (audit hook blocks
+on a bounded channel under `events.mu.RLock`); `mountproto/cmd.go` (command ids; result
+codes `0 ok, 1 invalid_request, 2 handshake_required, 3 incompatible_protocol, 4 internal,
+10 out_of_range, 11 invalid_state, 12 position_uncertain, 13 invalid_authorization`);
+`mountproto/{control,action,client}.go`; `mount/{mount,slew,move_axis,tracking,stop,
+guide,park,reset,limits,move_relative}.go`. `onSessionError` disconnects **only** on
+`handshake_required` (`mount.go:297-303, 453-456`).
 
-**Transport / session / dispatch**
+---
 
-| Concern | Location |
+## 2. Application-intent model and the pending-STOP admission policy
+
+### 2.1 Intent context and invalidation
+
+A motion operation captures an **intent context** `{c, epoch}` at its **entry**, coherently
+with its session capture under `m.mu.RLock`, before any observation. `intentEpoch` is the
+monotonic generation of the current motion intent. A small set of **invalidators**
+(§2.2) increments it; compatible base/manual/pulse (B+M+P) operations do **not** increment
+it, so concurrent compatible operations proceed and are ordered by the firmware's D28
+admission.
+
+### 2.2 The pending-STOP policy (approved)
+
+Global STOP is the only invalidator with a *pending* phase; PARK, RESET and tracking
+disable have distinct semantics (§2.3). The policy:
+
+1. **Register** the invalidation when STOP is *requested* (increment `intentEpoch` and set
+   a pending flag).
+2. **Invalidate** previously-captured incompatible motion intents (the epoch increment).
+3. **Reject** new movement requests initiated while STOP remains pending — do **not**
+   queue them for execution after STOP.
+4. **Allow** genuinely new movement only after **successful** STOP completion, subject to
+   the normal session and firmware admission.
+5. **Do not** interpret an explicit rejection or an ambiguous STOP completion as
+   successful termination.
+
+### 2.3 Minimal mechanism: `stopPendingCount`
+
+- `stopPendingCount int` under `m.mu` (a counter, not a state machine, not a command
+  queue). It is a **gate on new movement**, not a permanent motion inhibit.
+- `m.Stop()`: `stopPendingCount++` and `intentEpoch++` **atomically with a
+  session-identity check** (`beginStop` returns false if the client is no longer current,
+  so a STOP racing a session replacement cannot leak an increment), then `c.Stop()`.
+- On **completion** — success (result `ok`) *or* explicit rejection (`internal`, etc.) —
+  `stopPendingCount--`: the request is no longer pending. This is a "pending requests"
+  counter, not a "termination confirmed" latch, so a rejected or failed STOP never leaves
+  an accidental permanent increment and a subsequent successful STOP leaves no residual
+  count. After a rejection the firmware either latched ERROR (`internal` ← HARDWARE_ERROR)
+  or closed admission without latching ERROR (`invalid_state` ← NOT_READY, generator rest
+  not confirmed); in both cases it refuses new motion independently, and the gateway
+  surfaces the error rather than treating it as clean termination. (This is the mandatory
+  correction of Revision 4 — the earlier "decrement only on success" would have become a
+  cumulative failure latch.)
+- On **ambiguous** completion (timeout/transport failure): `c.fail()` → `watch` →
+  `disconnect` resets the counter; the session is dead, so the gate is moot.
+- On `handshake_required`: `onSessionError` → `disconnect` resets the counter.
+- `disconnect` always resets `stopPendingCount = 0`.
+
+**Overlapping STOP requests.** Two concurrent STOPs each increment; each successful
+completion decrements. The counter (not a boolean) ensures a new movement is rejected
+while *any* STOP is still pending; a boolean cleared by the first completion would admit
+movement while a second STOP was still draining.
+
+**Distinct invalidator semantics.** PARK is synchronous — after `PARK` returns `ok` the
+mount is PARKED and the firmware refuses motion, so PARK needs no pending gate (only the
+epoch increment to invalidate concurrent composites). RESET disconnects. Tracking disable
+(`SetTracking(false)`) terminates only the tracking component and does **not** gate new
+manual/pulse motion (B+M+P preserved outside the termination boundary): it only increments
+the epoch. Only global STOP has the pending-gate.
+
+### 2.4 Admission predicate
+
+The motion-operation predicate, checked inside `reqMu` before the write (§4), is:
+
+```text
+m.current(c) && !sessionDead(c) && intentEpoch.Load() == capturedEpoch && stopPendingCount == 0
+```
+
+The `stopPendingCount == 0` term is what rejects a new movement initiated while STOP is
+pending (its epoch equals the post-increment epoch, so the epoch term alone would admit it).
+
+---
+
+## 3. Authorization publication — apply within the transport serialization boundary
+
+### 3.1 The problem with a guarded post-response store
+
+A delayed MOVE_AXIS outcome can overwrite later state: `MOVE_AXIS 125` succeeds, its
+outcome is delayed, `STOP 126` succeeds and clears `authID`, then the delayed `125` is
+applied. An `authWire` guard fixes this only if *every* authorization-affecting command
+(including STOP and the internal TRACKING_STOP/STOP prerequisites that do not increment
+the epoch) also advances the marker — which requires exposing the wire id of commands that
+currently discard it (`Stop`, `TrackingStop` return `error` only). That is more durable
+state and more signature churn than the problem warrants.
+
+### 3.2 Recommended: publish inside `reqMu`
+
+Give the transport's `roundTrip` an optional **post-response hook** invoked **inside
+`reqMu`** after a successful (`ok`) response is received and parsed, and **before `reqMu`
+is released**. The mount passes, for every authorization-affecting command, a closure that
+updates the per-axis `authID` store under `m.mu`:
+
+- `MOVE_AXIS` nonzero success → `authID[axis] = resp.ID` (the wire id **is** the
+  authorization id, D30);
+- `MOVE_AXIS` zero success → `authID[axis] = 0`;
+- any command whose firmware effect terminates the continuous session (STOP, tracking
+  termination, PARK, RESET, session reset — per the firmware termination matrix C.5)
+  → clear both axes;
+- `MOVE_AXIS_RENEW` → per-axis compare-and-apply (§3.3).
+
+Because the store runs before `reqMu` is released, **store order equals admission order**:
+a "delayed application" window cannot exist, and `authWire` (and any other additional
+ordering state) is unnecessary. This is the minimum-sufficient state: the only durable
+authorization state is `authID[2]` (plus the in-flight renewal's ephemeral sent ids in its
+closure).
+
+**Verified preconditions.**
+
+- **`NextID` allocation order == wire admission order.** `NextID` is called inside
+  `roundTrip` after `reqMu.Lock` (`csv.go:195-202`), so ids are allocated in `reqMu`
+  order; the write follows in the same critical section. A request rejected after
+  allocation (framing/`ctx`) consumes an id but is never written, so the *written* commands
+  are a monotonic subsequence in the same order — monotonicity, not contiguity, is what
+  matters.
+- **Identifier rollover.** `NextID` wrap fails the session (`csv.go:94-100`); `authID` is
+  session-scoped and cleared on `disconnect`, so rollover cannot collide within a session.
+- **Lock order.** The hook introduces `reqMu → m.mu.Lock` (write). No path holds `m.mu`
+  and then acquires `reqMu` (`loadState`/`readState`/`readConfig` release `m.mu` before any
+  round-trip; `captureSession` never calls the transport; `disconnect` calls `c.Close()`,
+  which does not take `reqMu`, `csv.go:102-113`). The admission predicate takes
+  `m.mu.RLock` (before the write) and the hook takes `m.mu.Lock` (after the response) at
+  disjoint points of the same critical section — sequential, not nested. Acyclic, no
+  deadlock.
+
+### 3.3 Renewal compare-and-apply (retained)
+
+The renewal's *sent* ids are captured at tick time and can be stale by the time the
+renewal is admitted (a cancel/replace completed while the renewal was queued on `reqMu`).
+The post-response hook therefore still compares against the current id: on a per-axis
+`13`, clear `authID[axis]` **only if** `authID[axis] == sentID[axis]`; otherwise the `13`
+refers to an already-superseded id and is discarded. On `0` the valid axis is untouched.
+This is a *different* race from delayed application (it is stale capture, not delayed
+store) and is not removed by §3.2.
+
+---
+
+## 4. Renewal admission, cancellation, and the store
+
+Distinguish three cases (all handled by the predicate + compare-and-apply):
+
+1. **Authorization already superseded in firmware.** The renewal is admitted; the firmware
+   returns `13` for that axis; the compare-and-apply clears `authID[axis]` only if it still
+   equals the sent id. No resurrection.
+2. **Authorization invalidated in Go while its terminating command is still pending.** The
+   terminating command (e.g. `MOVE_AXIS(axis,0)`, or a STOP) has not yet been admitted, so
+   the Go `authID[axis]` is not yet cleared. A renewal admitted before the terminator either
+   extends the authorization (harmless — the terminator follows and clears it) or, admitted
+   after, returns `13`. Safe by construction; no special handling.
+3. **Authorization still valid on the unaffected axis.** Returns `0`; the axis continues to
+   renew independently (D24/D30).
+
+**Do not extend while a global termination is pending.** The renewal predicate is
+session-only plus the pending gate:
+
+```text
+m.current(c) && !sessionDead(c) && stopPendingCount == 0
+```
+
+(no epoch term — renewal is not a motion intent). This avoids extending an authorization
+whose global STOP is pending, and it never vetoes an unaffected axis. A stale axis's `13`
+must never block the still-valid axis, and no expired/rejected authorization is ever
+recreated by an automatic `MOVE_AXIS`.
+
+---
+
+## 5. Renewal worker — monotonic schedule and lifecycle
+
+### 5.1 Schedule (no catch-up, no redundant flag)
+
+A single goroutine performs one synchronous `MOVE_AXIS_RENEW` round-trip at a time — this
+alone already prevents overlapping renewals, so **no `inFlight` flag is needed**.
+
+`time.Ticker` is **not** used, because a tick that fires during a blocking round-trip
+remains buffered and would be consumed immediately on the next iteration (an unintended
+catch-up). Instead the worker uses a **relative-reschedule** rule:
+
+- initial `nextAt = now`;
+- on the initial kick (first authorization stored) issue a renewal immediately and set
+  `nextAt = now + cadence`;
+- otherwise sleep until `nextAt`, issue one renewal, then set `nextAt = now + cadence`.
+
+Rescheduling relative to **completion** (`now + cadence`), never relative to the previous
+start, guarantees at most one renewal in flight and no accumulated backlog; a slow
+round-trip simply delays the next renewal. The nominal cadence is `cadence` (100 ms)
+between completions; the firmware's 250 ms lifetime bounds the acceptable drift
+(measured, §20). The initial kick and the periodic boundary share one schedule: a kick
+fires the first renewal and re-anchors the timer, so prompt initial renewal and the 100 ms
+cadence do not conflict.
+
+### 5.2 Worker lifecycle fields (each justified)
+
+| Field | Justification |
 |---|---|
-| DTR-deassert teardown + selective auth invalidation | `main/proto/proto_init.c:12-27` (`proto_on_conn`) |
-| Session reset (handshake gate + idempotency ring) | `main/proto/proto_session.c:94-101` (`proto_session_reset`) |
-| Idempotency lookup / record | `main/proto/proto_session.c:114-192` |
-| Handshake handler (proto gate, incompatible path) | `main/proto/proto_dispatch.c:11-46` |
-| Dispatch + handshake-gate + cross-command collision | `main/proto/proto_dispatch.c:74-142` |
-| MOVE_AXIS / MOVE_AXIS_RENEW handlers | `main/proto/proto_control.c:71-141` |
-| STOP / SET_HOME / PARK / UNPARK / RESET handlers | `main/proto/proto_action.c:156-229` |
-| STATE 18-field snapshot | `main/proto/proto_state.c:11-53` |
-| Cached-write admit / finish | `main/proto/proto_action.c:21-55` |
-| USB CDC line-state callback (DTR) | `main/usb_cdc/usb_cdc_init.c:27-39` |
-| RX task (single task, drains FIFO → `proto_feed`) | `main/usb_cdc/usb_cdc_rx.c:39-69` |
+| `c *mountproto.Client` | session binding — every renewal and store re-checks `current(c)`/`sessionDead(c)` |
+| `stopCh chan struct{}` | actual goroutine termination: closed on `disconnect` |
+| `kickCh chan struct{}` (cap 1) | non-blocking prompt-initial-renewal signal (first-renewal latency) |
+| `nextAt time.Time` | monotonic no-catch-up schedule (internal to the loop) |
+| *(no `inFlight` flag)* | the single goroutine already serialises renewals |
+| *(optional `doneCh`)* | observability only; never a precondition for reconnection |
 
-**Motors — renewable authorization, continuous session, lifecycle**
+### 5.3 Goroutine termination vs session isolation
 
-| Concern | Location |
-|---|---|
-| `MOTORS_MOVE_AXIS_AUTH_MS = 250` | `main/motors/motors.h:92` |
-| `MOTORS_MOVE_AXIS_MAX_DPS = 2.0` (functional ceiling) | `main/motors/motors.h:75` |
-| `MOTORS_MOVE_AXIS_MRES_DPS = 3.0` (MRES dimensioning) | `main/motors/motors.h:83` |
-| `MOTION_COORDINATOR_POLL_MS = 50` | `main/motors/motors_motion_task.c:28` |
-| Per-axis auth record `s_auth[2]` (guarded by `motors_state_lock`) | `main/motors/motors_motion_task.c:252-254` |
-| Authorize (ceiling, auth-id requirement, atomic establish) | `main/motors/motors_motion_task.c:477-586` |
-| Renew (half-open `deadline_us > now`) | `main/motors/motors_motion_task.c:592-631` |
-| Expire check (coordinator; removes expired manual component) | `main/motors/motors_motion_task.c:637-688` |
-| Selective invalidation (DTR-deassert) | `main/motors/motors_motion_task.c:693-739` |
-| Continuous begin / apply / reset | `main/motors/motors_motion_task.c:331-469` |
-| Continuous start (atomic session + identity) | `main/motors/motors_motion_task.c:772-843` |
-| Snapshot (coherent 18-field capture) | `main/motors/motors_motion_task.c:1368-1438` |
-| Lifecycle set / mark termination (first-wins) | `main/motors/motors_motion_task.c:267-283, 1473-1483` |
-| Coordinator loop (expire check → finalize) | `main/motors/motors_motion_task.c:2024-2044` |
-| STOP barrier | `main/motors/motors_stop.c:126-171` |
-| Fault latch (clears continuous session + auths) | `main/motors/motors_enter_error_state.c:43-70` |
-| Control mutex (FreeRTOS mutex) | `main/motors/motors_stop.c:30-41` |
-
-### 1.2 Gateway (`~/Dev/mount_panel`, Go)
-
-**Transport (`internal/proto`)**
-
-| Concern | Location |
-|---|---|
-| `CSVClient`; one outstanding request via `reqMu` | `internal/proto/csv.go:45-62` |
-| `roundTrip` — `reqMu` across id alloc + write + wait | `internal/proto/csv.go:194-289` |
-| `DefaultTimeout = 5 s`; timeout/`ctx`/write failure → `c.fail()` (session teardown) | `internal/proto/csv.go:20, 243-288, 164-175` |
-| Correlation keyed on `(cmd, id)`; nonblocking duplicate discard | `internal/proto/csv.go:24-29, 141-162` |
-| Id alloc monotonic; wrap = fail | `internal/proto/csv.go:94-100` |
-| Detection (serialized scan, atomic port claim, handshake timeout 1500 ms) | `internal/proto/detect.go:42-89` |
-
-**Mount protocol client (`internal/mountproto`)**
-
-| Concern | Location |
-|---|---|
-| Command ids / result codes / arity | `internal/mountproto/cmd.go:4-87` |
-| Handshake + identity (proto 3, device_type, boot_id) | `internal/mountproto/client.go:45-108` |
-| `request` — audit + arity + result classification | `internal/mountproto/client.go:121-176` |
-| `MoveAxis` returns originating `authID` (= wire id) | `internal/mountproto/control.go:51-69` |
-| `MoveAxisRenew` combined per-axis outcomes | `internal/mountproto/control.go:76-108` |
-| `SlewTo` / `SlewAndTrack` / `PulseGuide` / `Stop` / `SetHome` / `Park` / `Unpark` / `Reset` | `internal/mountproto/action.go:9-95` |
-| `State` / `Caps` / `ConfigGet` / `ConfigLimits` | `internal/mountproto/{state,capabilities,config}.go` |
-
-**Mount model (`internal/mount`)**
-
-| Concern | Location |
-|---|---|
-| `Mount` struct: `mu`, `configMu`, `conn`, `bootID`, caches, `caps` | `internal/mount/mount.go:58-101` |
-| Freshnesses (UI 800 ms, Alpaca 100 ms, pulse 50 ms, config 1000 ms) | `internal/mount/mount.go:22-27` |
-| `Connect` / `tryConnect` / `watch` / `disconnect` | `internal/mount/mount.go:163-249` |
-| `loadState` restart detection (`boot_id` change → disconnect) | `internal/mount/mount.go:339-365` |
-| `onSessionError` (HANDSHAKE_REQUIRED → disconnect) | `internal/mount/mount.go:297-303` |
-| `captureSession` / `current` / `sessionDead` / `readState` / `readConfig` | `internal/mount/mount.go:260-265, 367-504` |
-| `MoveAxis` — **discards the authorization id** | `internal/mount/move_axis.go:13-28` |
-| `MoveAxisSpeed` — two per-axis MOVE_AXIS, **discards both auth ids** | `internal/mount/move_axis.go:36-58` |
-| `SetTracking` / `SetTrackingRate` | `internal/mount/tracking.go:6-58` |
-| `SlewTo` (composite: pre-plan → TRACKING_STOP → loadState → SLEW_AND_TRACK/SLEW_TO) | `internal/mount/slew.go:42-105` |
-| `AbortSlew` (composite) + `abortPreservingTracking` | `internal/mount/slew.go:122-219` |
-| `Stop` | `internal/mount/stop.go:4-15` |
-| `PulseGuide` / `FindHome` / `Park` / `Unpark` / `Reset` / `SetLimits` / `MoveAxisBy` | `internal/mount/{guide,park,reset,limits,move_relative}.go` |
-| Snapshot cache (coalescing, generation invalidation) | `internal/statecache/cache.go` |
-
-**Consumers.** `internal/mountaplaca/methods.go` (`putAbortSlew`, `putMoveAxis`),
-`internal/mountaplaca/properties.go`, `internal/ui/app.go` (`MoveAxisSpeed`,
-`MoveAxisBy`, `Stop`). Alpaca `MoveAxis` → `mount.MoveAxis`; UI joystick →
-`mount.MoveAxisSpeed`.
+- **Goroutine termination** = the worker's `select` returns (on `stopCh` or
+  `sessionDead(c)`/`!current(c)`).
+- **Session isolation** = the worker is bound to `c`; after `disconnect` closes `c`, its
+  round-trips fail at the `closed` guard and its stores are gated by `current(c)` (false).
+  An obsolete worker may therefore finish **asynchronously** only because it cannot issue a
+  command that reaches the wire and cannot modify the new session's state.
+- **Reconnection is not blocked**: a new session launches a new worker without waiting for
+  the old worker's `doneCh`; per-session uniqueness is a `renewal` handle under `m.mu`, not
+  a join. The old worker cannot affect the new session (§above).
 
 ---
 
-## 2. Existing guarantees (mechanisms that already satisfy requirements)
+## 6. Incompatible application operations
 
-These are the synchronization primitives, ownership, lock ordering and effective scope
-already in place, which the design below reuses rather than replaces.
+The epoch, incremented only by global invalidators, does not order every incompatible
+composite against every other. **It does not need to**: the required guarantees come from
+the existing contracts and firmware admission, not from a new gateway lock.
 
-**Firmware**
+- **Concurrent GOTO (`SlewTo`) requests.** Both capture the same epoch; the firmware
+  admits one and rejects the other with `invalid_state` (`SLEW_TO`/`SLEW_AND_TRACK` require
+  REST — D28). No implicit replacement; the rejected request is surfaced to the caller.
+- **`AbortSlew` concurrent with a new GOTO or tracking intent.** Their commands are
+  serialized by `reqMu` and the firmware state machine; incompatible admissions return
+  `invalid_state` (`TRACKING_START` requires REST; `SLEW_TO` requires REST). No stale
+  motion: every terminal state (slewing/tracking/ready) is a valid state, and a restore
+  after a LIMIT/FAULT/uncertain reference is refused by the firmware and by the D33 check.
+- **Delayed internal STOP / TRACKING_STOP prerequisites.** They carry the composite's
+  epoch predicate (§2.4), so an *obsolete* composite's prerequisite is vetoed; a *same-
+  epoch* delayed prerequisite is ordered by `reqMu` and rejected by the firmware when it no
+  longer applies (`TRACKING_STOP` requires TRACKING).
+- **`SetTrackingRate`.** `TRACKING_UPDATE` carries the predicate; a concurrent STOP vetoes
+  it; a concurrent rate change is a base-velocity update, not a motion start (last write
+  wins, no safety impact).
+- **Concurrent `SetLimits` read-modify-write.** `CONFIG_LIMITS` (a configuration mutation,
+  requiring REST) carries the predicate in the from-current path so it is ordered against a
+  concurrent invalidator; two same-epoch writers are resolved by the firmware's value
+  validation and last-write-wins — a config-only concern, not motion.
 
-- **Per-axis authorization ownership.** `s_auth[axis] = {id, deadline_us}` guarded by
-  `motors_state_lock` (`motors_motion_task.c:252-254`). The deadline is firmware-owned
-  monotonic time (`esp_timer_get_time()`), never gateway-derived. Renewal writes an
-  absolute new deadline (`:626`); the validity interval is half-open (`deadline_us > now`,
-  `:622`). An expired, cancelled, superseded or unknown id yields `INVALID_AUTHORIZATION`.
-- **Authorization identity = originating transaction id (D30).** `proto_handle_move_axis`
-  passes the wire `id` as the authorization id (`proto_control.c:92`); the gateway reuses
-  it for `MOVE_AXIS_RENEW`. There is no independent generator.
-- **No double-renew.** Renewal never modifies velocity, never creates a correction,
-  never starts a session (`motors_move_axis_renew`, `:622-628`). A replayed
-  `MOVE_AXIS_RENEW` re-emits the recorded `(ra_outcome, dec_outcome)` without
-  re-executing (idempotency ring, `proto_action.c:21-34`, E486).
-- **Expiry removes only the manual component.** `motors_move_axis_expire_check`
-  (`:637-688`) is run by the coordinator every `MOTION_COORDINATOR_POLL_MS` (50 ms)
-  before finalization (`:2035-2037`). A nonzero manual component with no renewable
-  authorization (`id == 0`) is never expired (E461).
-- **Selective invalidation on session replacement (E467/E487).**
-  `motors_invalidate_move_axis_authorizations` (`:693-739`) removes only the renewable
-  manual components + authorizations, preserving base tracking and unrelated timed
-  corrections. It is invoked from `proto_on_conn(false)` on DTR-deassert
-  (`proto_init.c:20-21`).
-- **Fault/STOP/limit/tracking-termination invalidate.** `motors_continuous_reset_locked`
-  clears `s_auth` (`:449-461`), called by the fault path (`motors_enter_error_state.c:58`),
-  STOP (`motors_stop.c:144`), limit termination and session completion.
-- **Lock order.** `control` (FreeRTOS mutex) → `state` (spinlock) → generator `s_lock`
-  (spinlock). No blocking, persistence, logging or serialization inside a spinlock
-  section (K.3.52). `motors_state_snapshot` holds `motors_state_lock` across the generator
-  capture, the continuous components and the published state + lifecycle (E483).
-
-**Gateway**
-
-- **One outstanding request.** `CSVClient.roundTrip` holds `reqMu` across id allocation,
-  audit, write and wait (`csv.go:194-289`); ids increase monotonically; correlation is
-  keyed on `(cmd, id)`; duplicate responses are discarded nonblockingly.
-- **Terminal-failure semantics.** A timeout (5 s), context cancellation, short write or
-  read error invokes `c.fail()` which closes the port and tears the whole session down —
-  a transport failure is never fabricated into a device response (`csv.go:164-175`). This
-  is what makes "one request in flight" tractable: there is no retry, no queueing, and a
-  stuck request cannot block forever without killing the session.
-- **Obsolete-session rejection.** `disconnect`, `loadState`, `readState`, `readConfig`
-  and `movementAppend` all re-verify `m.current(c)` / `sessionDead(c)`
-  (`mount.go:237-249, 339-365, 402-422`). A client that is no longer the current session
-  cannot publish into a replacement session.
-- **Restart detection.** `loadState` compares `STATE.boot_id` to the stored `bootID` and,
-  on mismatch, disconnects and returns `errNotConnected` (`mount.go:353-363`). HANDSHAKE
-  already carries `boot_id`; `Disconnect`/`Reset` clear the caches.
-- **Coalescing + generation invalidation (PERF01).** `statecache.Cache.Get` coalesces
-  concurrent acquisitions on one loader and `Invalidate` bumps the generation so an
-  in-flight acquisition can be neither stored nor returned (`statecache/cache.go:63-187`).
-- **Coherent session-bound observation.** `captureSession` returns `{c, caps, stateCache,
-  configCache, meridianFlip, name}` under `m.mu` (`mount.go:387-399`); `readState`/
-  `readConfig` bind every acquisition to that session.
-
-**What is *not* already guaranteed** (and is the subject of this increment):
-
-- No gateway component ever calls `MOVE_AXIS_RENEW`; `MoveAxis`/`MoveAxisSpeed` discard
-  the authorization id (`move_axis.go:13-58`). A nonzero manual correction therefore
-  expires after `MOTORS_MOVE_AXIS_AUTH_MS` (250 ms) and the firmware removes it.
-- `reqMu` serializes *individual* requests only; it does not make a multi-command
-  composite application operation atomic against a concurrent global STOP, tracking
-  disable, tracking-rate change, PARK, RESET or session replacement.
+**Conclusion:** no indiscriminate epoch increments and no broad composite-wide mutex are
+introduced. The epoch + pending gate address only the *global-invalidator* obsolete-intent
+window (E530); composite-vs-composite incompatibility is already governed by D28 and
+surfaced as `invalid_state`.
 
 ---
 
-## 3. MoveAxis authorization lifecycle (complete)
+## 7. Command and application-intent classification
 
-### 3.1 Firmware
-
-1. **Admission.** `proto_handle_move_axis` parses `{axis, velocity_dps}` and calls
-   `motors_move_axis_authorize(axis, velocity_dps, id)` with the **wire id** as the
-   authorization id (`proto_control.c:71-94`). Rejection order:
-   ERROR → PARKED → invalid axis → non-finite/ceiling (`MOTORS_MOVE_AXIS_MAX_DPS`, 2.0)
-   → `auth_id == 0` with nonzero velocity (`INVALID_AUTHORIZATION`) → active finite op
-   (`BUSY`).
-2. **Establish.** A nonzero velocity, on an inactive session, establishes a MoveAxis
-   session via `motors_continuous_start(MOTORS_MOVE_AXIS_MRES_DPS, /*maintained=*/false,
-   0, 0, manual_ra, manual_dec, auth_id)`; the principal `operation_id` is committed
-   atomically inside it (`motors_motion_task.c:547-563, 772-843`). The authorization is
-   then established under `motors_state_lock` with
-   `deadline_us = now + MOTORS_MOVE_AXIS_AUTH_MS·1000` (`:579-581`). Within an already
-   active session, a nonzero velocity only replaces the manual component
-   (`motors_continuous_set_manual`) and re-establishes the authorization.
-3. **Cancellation.** Zero velocity removes the manual component first, then invalidates
-   the authorization (`:525-545`) — safe ordering (E469).
-4. **Renewal.** `motors_move_axis_renew(axis, auth_id)` (`:592-631`): `auth_id == 0` →
-   OK (no renewal); ERROR → `INVALID_AUTHORIZATION`; otherwise valid iff
-   `s_auth[axis].id == auth_id && s_auth[axis].deadline_us > now` (half-open); a valid
-   renewal writes a new absolute deadline and nothing else.
-5. **Expiry.** `motors_move_axis_expire_check` (`:637-688`) removes the expired manual
-   component (up to `MOTION_COORDINATOR_POLL_MS` = 50 ms after the deadline), then
-   invalidates the authorization.
-6. **Invalidation.** `motors_invalidate_move_axis_authorizations` (DTR-deassert) and
-   `motors_continuous_reset_locked` (STOP/fault/limit/session-end) clear `s_auth`.
-
-### 3.2 Gateway (current)
-
-`mount.MoveAxis` / `mount.MoveAxisSpeed` issue `MOVE_AXIS` and **discard the returned
-`authID`** (`move_axis.go:13-58`). There is no stored per-axis authorization identity, no
-renewal ticker and no call to `mountproto.Client.MoveAxisRenew` anywhere in
-`internal/mount`. Consequence: a nonzero manual correction is removed by the firmware
-within ≈250–300 ms of the last MOVE_AXIS, so sustained joystick/manual motion is
-impossible. This is the concrete manifestation of the deferred E484.
-
-### 3.3 Preserved invariants for the design
-
-- Independent RA and DEC authorization identities (two `s_auth` records; two auth ids).
-- The original admitted MOVE_AXIS transaction id **is** the renewal authorization.
-- One combined `MOVE_AXIS_RENEW {ra_authorization_id, dec_authorization_id}` per request
-  with independent per-axis outcomes.
-- `authorization_id == 0` = omitted axis (outcome 0, not 13).
-- Firmware-owned deadlines; half-open interval; no restoration of an expired/
-  cancelled/superseded authorization.
-- A renewal transaction id is **not** a replacement authorization identity; renewal
-  never starts a movement.
+**Invalidators** (increment `intentEpoch` at method entry; `STOP` also sets the pending
+gate): `m.Stop()`, `m.SetTracking(false)`, `m.Park()`, `m.Reset()`, `disconnect`/session
+replacement. **Motion operations** (capture `{c, epoch}`, every command carries the
+predicate — motion-issuing *and* internal terminating steps): `SlewTo`, `SlewToTarget`,
+`AbortSlew`, `MoveAxis`, `MoveAxisSpeed`, `MoveAxisBy`, `PulseGuide`, `FindHome`,
+`SetTracking(true)`, `SetTrackingRate`. Internal terminating steps (`AbortSlew`'s
+`cap.c.Stop()`, `SlewTo`'s `cap.c.TrackingStop()`) do **not** increment the epoch (no
+self-invalidation) but carry the predicate. `MOVE_AXIS(axis,0)` cancels only its manual
+component (no epoch increment; clears `authID[axis]`). **Reads**: `STATE`, `CAPS`,
+`CONFIG_GET`. **Config/reference mutations**: `CONFIG_LIMITS` (mutation, predicate in the
+from-current path), `SET_HOME` (reference; session-only; D25 + `position_uncertain`
+guard), `UNPARK` (PARKED→REST; session-only, not an invalidator), `PARK`/`RESET`
+(invalidators). No wire, command, result-code or field changes.
 
 ---
 
-## 4. Renewal scheduling and transport contention
+## 8. Failure and reconciliation accuracy
 
-### 4.1 Timing budget
+The gateway distinguishes three outcomes, using the real MOUNT v3 result names:
 
-- Authorization lifetime: `MOTORS_MOVE_AXIS_AUTH_MS` = **250 ms**.
-- Nominal renewal cadence (D24): **100 ms** → nominal headroom **150 ms**.
-- Firmware expiry latency: up to `MOTION_COORDINATOR_POLL_MS` = **50 ms** after the
-  deadline, plus the publication time of the manual-component removal.
-- Effective renewal deadline on the wire: a `MOVE_AXIS_RENEW` must reach the firmware
-  while `now < deadline_us` (i.e. < 250 ms after the previous renewal/admission),
-  otherwise the firmware returns `INVALID_AUTHORIZATION` and the component is removed.
+- **Success** — result `ok` (0).
+- **Explicit protocol rejection** — a non-`ok` result code (`invalid_request`, `internal`,
+  `out_of_range`, `invalid_state`, `position_uncertain`, `invalid_authorization`). Only
+  `handshake_required` (2) triggers `onSessionError` → `disconnect`; the others are
+  surfaced as errors with the session intact. This is the actual `onSessionError`
+  behaviour (`mount.go:297-303`), **not** "every non-OK disconnects".
+- **Terminal transport failure** — timeout, context cancellation, short write or read
+  error → `c.fail()` → port closed → `watch(c)` sees `c.Done()` → `disconnect`. The
+  command's effect is **ambiguous** (it may or may not have been processed before the port
+  dropped).
+- **Protocol error** — malformed response / arity mismatch / unknown result → `ProtocolError`,
+  session intact.
 
-The 150 ms nominal difference is **not** a guaranteed scheduling or transport latency
-budget. It is consumed by: Go scheduler delay (including process suspension and the
-renewal goroutine not being scheduled exactly on the tick), time spent waiting for
-`reqMu` behind other serialized requests (STATE/CAPS reads, Alpaca polling, UI polling,
-other motion commands), the request execution duration itself (framing, USB CDC
-transmission at 115200 baud, firmware RX-task drain → dispatch → `motors_control_lock`
-acquisition → `motors_move_axis_renew`), and the firmware's own admission latency.
+For a STOP specifically, the relevant non-`ok` results are `invalid_request` (not produced
+by a valid gateway), `internal` (HARDWARE_ERROR — ERROR latched or control-mutex failure),
+`invalid_state` (NOT_READY — generator rest not confirmed, admission left closed **without**
+latching ERROR), or `handshake_required` (session expired). Only `ok` is successful
+termination; `stopPendingCount` is decremented on completion — success *or* explicit
+rejection — because the request is then no longer pending, and either a latched ERROR or a
+closed admission independently refuses new motion (§2.3).
 
-### 4.2 What the current transport can and cannot promise
-
-`reqMu` guarantees that at most one request is in flight and that requests are strictly
-ordered. It does **not** guarantee that a renewal issued at tick *t* is admitted before
-`t + 250 ms`. A renewal can be queued behind a slow consumer; the worst case is a
-consumer that holds `reqMu` until the 5 s timeout, but that timeout tears the session
-down (so the renewal fails terminally rather than silently dropping the authorization).
-
-Under expected load the cadence is comfortable: Alpaca operational STATE reads at
-100 ms (`alpacaFreshness`) and UI STATE at 800 ms (`uiFreshness`) are short round-trips
-over a 115200-baud link (≈ tens of bytes each way); the renewal request is 2 numeric
-fields. The quantitative question — whether a 100 ms ticker with `reqMu` contention stays
-safely below 250 ms in the worst observed case — is an **owner-side measurement**, not a
-claim. Required measurements are listed in §11 and §17.
-
-### 4.3 Required scheduling shape (design, not implemented)
-
-- **One renewal loop per mount**, not per axis: a combined `MOVE_AXIS_RENEW` carries both
-  axes (D30 already makes the wire one request). Avoid independent per-axis workers.
-- **Ticker, not a self-rescheduling `time.After` loop:** a 100 ms ticker that issues at
-  most one outstanding renewal and skips a tick when the previous renewal is still
-  pending (no catch-up burst). Because the transport is one-request-in-flight, the ticker
-  must not enqueue; it must drop or coalesce an overdue tick.
-- **Bound the lifetime of the loop to the authorizations:** start when the first
-  authorization is established; stop (and clear local auth ids) when none remain, on
-  cancellation/replacement, on a terminal/ambiguous failure, or on disconnect.
-- **Never renew an obsolete authorization:** before each renewal re-check
-  `m.current(c)` and `sessionDead(c)`; a per-axis `13` (`INVALID_AUTHORIZATION`) clears
-  that axis's stored id and must not be retried; a terminal/ambiguous outcome stops the
-  loop and clears both.
+The approved session establishment and recovery sequence is preserved unchanged:
+detect→handshake→`Caps`; `watch`/`onSessionError`/`boot_id`-change all converge on
+`disconnect`; reconnection is manual. Reconciliation **observes and establishes** actual
+firmware state and never automatically replays movement requests, re-establishes
+tracking/manual/guiding, or issues `SET_HOME`/`RESET`/`UNPARK`/clear-uncertain.
 
 ---
 
-## 5. Application-level operation consistency (composite obsolete-intent windows)
+## 9. Ordering guarantee
 
-### 5.1 The distinction
+Notation: `bump(I)` — `intentEpoch++` (and, for STOP, `stopPendingCount++`) before `I`'s
+transport call; `admit(I)` — `I`'s write under `reqMu`; `check(C)`/`write(C)` — `C`'s
+predicate and write in `C`'s single `reqMu` section; `store(C)` — `C`'s authorization
+store in the post-response hook, still inside `reqMu`. All writes and stores are totally
+ordered by `reqMu`; `bump(I)` precedes `admit(I)`; `check(C)` precedes `write(C)`; the
+store follows the response in the same critical section.
 
-- An **individual serialized request** is one `roundTrip` under `reqMu`; it is atomic in
-  itself but establishes no atomicity across multiple requests.
-- A **composite application operation** is a sequence of protocol requests that together
-  implement one user intent (SlewTo, AbortSlew, MoveAxisSpeed, SetLimits-with-motion).
-- The **currently valid application intent** is the last thing the user asked for.
-- The **active firmware principal operation** is `STATE.operation_id` +
-  `positioning_completed` + `termination_reason` (D33).
-- The **per-axis manual authorization identity** is the originating MOVE_AXIS id (D30).
+**Safety (obsolete intent).** If an operation captured `e0` before `I` registered, then its
+command is never written after `I` is admitted: `I`'s section before `C`'s ⇒ the bump is
+visible to `check(C)` ⇒ veto; `C`'s section before `I`'s ⇒ `I` (later) terminates `C`;
+concurrent bump/check reduces to the second case by atomicity.
 
-The gateway must preserve the distinction: `reqMu` orders requests; it does not make the
-*intent* atomic, and it does not give the gateway authority over firmware execution.
-The firmware remains the execution authority; the gateway only decides *whether* to
-issue the next command of a composite.
+**Pending-STOP rejection.** A new movement admitted after `I` registered but while the
+gate is still set is rejected by the `stopPendingCount == 0` term, even though its epoch
+matches. Only a *successful* STOP clears the gate.
 
-### 5.2 Composite operations and their obsolete-intent windows
+**Authorization store.** `store(C)` is serialized with all other stores by `reqMu`, so a
+delayed MOVE_AXIS outcome can neither overwrite a later authorization nor resurrect one
+cleared by a later STOP/tracking termination. The renewal compare-and-apply is the
+remaining per-axis guard against stale *capture*.
 
-Every composite below reads a fresh observation and later issues a motion command. The
-window between the observation and the final command is where a concurrent global STOP,
-tracking disable, tracking-rate change, PARK, RESET, cancellation of application intent,
-or session replacement can invalidate the intent while the composite still proceeds.
-
-1. **`SlewTo`** (`slew.go:42-105`): `readState`/`readConfig` → `planDestination` (pre) →
-   `TRACKING_STOP` (if tracking) → `loadState` → `planDestination` (final) →
-   `SLEW_AND_TRACK`/`SLEW_TO`. A concurrent STOP or tracking-disable between the final
-   `loadState` and the `SLEW_AND_TRACK` leaves the mount REST, and the firmware admits the
-   slew — motion after the user asked to stop.
-2. **`AbortSlew`** (`slew.go:122-219`): `loadState` → `STOP` → `loadState` →
-   `TRACKING_START`. The mandatory residual (K.3.71): a concurrent global STOP completes
-   after the post-STOP observation but before `TRACKING_START`, and the firmware's
-   REST-only admission accepts the stale restoration.
-3. **`MoveAxisSpeed`** (`move_axis.go:36-58`): two `MOVE_AXIS`. A concurrent STOP between
-   them leaves the second axis moving after the STOP.
-4. **`SetLimits` set-from-current** (`limits.go:43-68`): `fetchState` → `Limits` →
-   `ConfigLimits`. `ConfigLimits` requires REST; the interleaving risk is a rejection
-   (not stale motion), but the read-modify-write is not atomic against a concurrent
-   limit change.
-
-### 5.3 Minimum mechanism (direction, not a parallel state machine)
-
-The requirement is narrow: prevent an invalidated application operation from
-subsequently issuing new motion commands. The smallest mechanism compatible with the
-existing code is an **application-level motion-operation mutex** that serialises
-composite motion operations and the terminating/safety operations (global STOP, tracking
-disable, PARK, RESET, session replacement) against each other, combined with the
-**existing** obsolete-session checks and D33 lifecycle verification. It introduces no
-parallel motion state machine, no command queue, no duplicated firmware state and no
-operation history. Full alternatives, lock order and cancellation are in §9–§10.
+These are ordering guarantees, not latency guarantees: Go scheduling and USB CDC are not
+real-time, and a transmitted command is not retractable (it is admitted while the session
+and intent were current, and any later invalidator is ordered after it).
 
 ---
 
-## 6. Mandatory AbortSlew residual (analysis against current source)
+## 10. Lock order, latency, deadlock (corrected)
 
-Confirmed against the current source. `abortPreservingTracking` (`slew.go:191-219`)
-does: `Stop()` → `invalidateState` → `loadState` (fresh) → check
-`state == "ready" && !PositionUncertain && Power && OperationID == s.OperationID &&
-TerminationReason == "stopped"` → `TrackingStart(...)`. Each of the three calls is a
-separate `reqMu` round-trip; nothing serialises the whole sequence against a concurrent
-`m.Stop()` (a different goroutine servicing an Alpaca/UI STOP), `SetTracking(false)`,
-`SetTrackingRate`, `Park`, `Reset`, or a session replacement.
-
-The interleaving recorded in K.3.71 remains:
-
-1. `AbortSlew` issues `STOP`.
-2. `AbortSlew` observes `STATE` with the expected `operation_id`, `STOPPED`, REST.
-3. A concurrent application-level global STOP completes.
-4. `AbortSlew` issues `TRACKING_START` from its earlier observation.
-5. Firmware REST-only admission accepts it.
-
-Neither the REST-only `TRACKING_START` admission nor the D33 principal-lifecycle check
-prevents a change that occurs **after** the verification. The firmware's REST-only
-admission is genuinely insufficient here, so the fix must be established in Go.
-
-Also analysed (all share the same root cause):
-
-- **Concurrent tracking disable** (`SetTracking(false)` → `TRACKING_STOP`): between the
-  post-STOP `loadState` and `TRACKING_START`, the disable completes; `TRACKING_START`
-  then re-establishes tracking the user just disabled.
-- **Concurrent tracking-rate change** (`SetTrackingRate` → `TRACKING_UPDATE`): the
-  restoration uses `m.currentTrackingRaRateDps()` at issue time, so a rate change landing
-  after the observation is picked up; the residual is that a change landing between the
-  `loadState` and the `TRACKING_START` is superseded — benign but observable.
-- **PARK / RESET / session replacement / terminal transport closure / cancellation of
-  intent**: any of these, landing in the window, either (a) leaves the mount in a state
-  where `TRACKING_START` is refused (PARKED, disconnected, ERROR) or (b) is superseded
-  by the subsequent `TRACKING_START`. Case (b) is the same stale-restoration defect.
-- **Partial manual cancellation** (`slew.go:166-180`): already invalidates STATE on
-  partial success (K.3.70 item 3). The renewal design (§4.3) must additionally clear the
-  cancelled axis's stored authorization id so the loop does not keep renewing it.
-
-The owner-approved AbortSlew policy (maintain tracking when safe; never restore after
-LIMIT, FAULT, uncertain reference, ambiguous completion or invalidated intent) is
-preserved; the fix prevents the invalidated-intent window, it does **not** remove the
-restoration feature.
+- **`reqMu → m.mu`** (predicate `RLock`; post-response store `Lock`) is acyclic: no path
+  acquires `m.mu` and then `reqMu` (`loadState`/`readState`/`readConfig` release `m.mu`
+  before round-trips; `captureSession` never calls the transport; `disconnect` calls
+  `c.Close()`, which does not take `reqMu`).
+- **`reqMu → events.mu.RLock`** is pre-existing (audit hook `beforeWrite` →
+  `events.record` performs a blocking bounded-channel send under `reqMu`,
+  `writer.go:75-83`); a full events channel can block the `reqMu` holder. This is a
+  pre-existing latency contributor, not a deadlock, and it affects STOP latency as it does
+  today.
+- **STOP latency (no strict bound).** `reqMu` provides mutual exclusion, not priority,
+  fairness or a wait bound; a STOP contends with an unbounded queue of waiters. A3 adds no
+  composite-wide lock (unlike A1), so it does not add composite-wide STOP blocking beyond
+  the status quo, but it establishes **no** strict latency bound, and it does not claim a
+  transmitted STOP necessarily terminates (rejection/ambiguity are distinct, §8).
 
 ---
 
-## 7. Session replacement and reconciliation
+## 11. Cache and observation consistency (PERF01 preserved)
 
-The three identities are distinct and must remain so:
-
-- **Host transport session** — the `CSVClient` (open port + reader goroutine + pending
-  map). Closed by `c.fail()`/`c.Close()`.
-- **Firmware logical session** — `handshake_done` + the idempotency ring; reset on
-  DTR-deassert (`proto_session_reset`) and invalidated on any failed/malformed handshake.
-- **Firmware boot identity** — `boot_id` (`proto_boot_id()`), drawn once per boot;
-  change ⇒ restart.
-
-Normative firmware behaviour (PROTO01_COMMON §8, PROTO01_SPECIFICATION §12):
-
-- DTR-deassert is the single logical-session-replacement boundary. It clears the ring,
-  drops `handshake_done`, and **selectively** invalidates renewable MoveAxis
-  authorizations (`proto_init.c:20-21`; `motors_invalidate_move_axis_authorizations`).
-  Base tracking and unrelated timed corrections survive.
-- Ordinary communication loss is **not** a replacement: finite moves may complete (D02),
-  base tracking continues subject to safety (D03), manual authorizations expire by
-  deadline (D24). No global watchdog.
-- A repeated handshake on the same session is not a replacement (§18.7 of the migration
-  analysis); reboot clears all RAM state and is detected by a `boot_id` change.
-
-Gateway reconciliation (D.4) observes and establishes actual state; it is **not**
-automatic motion recovery. The gateway must not replay ambiguous movement requests and
-must not restore previously requested tracking/manual/guiding after reconnection. The
-design must not automatically `SET_HOME`, `RESET`, `UNPARK` or clear an uncertain
-reference. E486 (integrated replay) and E487 (session replacement) remain deferred to
-7.5.5 for integrated CDC validation; this increment only specifies the gateway-side
-reconciliation contract the renewal loop and composite serialization must honour.
+Renewal is not a movement admission; a successful `MOVE_AXIS_RENEW` changes no observable
+STATE field, so no STATE invalidation. The `{authID, stopPendingCount}` store is not a
+cache and does not touch the PERF01 generation. Freshnesses unchanged. The worker never
+renews an obsolete authorization after replacement.
 
 ---
 
-## 8. Cache and observation consistency (PERF01 preserved)
+## 12. Findings
 
-- Renewal is **not** a new movement admission: a successful `MOVE_AXIS_RENEW` does not
-  change any externally observable STATE field (no velocity, no session, no `operation_id`
-  change). Therefore a successful renewal does **not** require STATE invalidation.
-- The 800 ms UI / 100 ms Alpaca / 50 ms pulse / 1000 ms config freshnesses are unchanged.
-- No periodic STATE request is introduced solely to "watch" deadlines: deadlines are
-  firmware-owned; the renewal loop owns only the *issuance* of renewals.
-- No second cache or poller is introduced.
-- The renewal loop must not renew an obsolete authorization after a session replacement;
-  it re-checks `m.current(c)`/`sessionDead(c)` and clears its stored ids on disconnect.
+No new identifier is allocated.
 
----
+| Id | Finding | Evidence | Classification | Safety | Status |
+|---|---|---|---|---|---|
+| E530 | Composite application operations have an obsolete-intent execution window: `SlewTo`, `AbortSlew`, `MoveAxisSpeed`, `MoveAxisBy`, `PulseGuide`, `SetLimits`-from-current observe a fresh state and later issue a motion command with no application-level serialization against a concurrent global STOP / tracking disable / PARK / RESET / session replacement. | `internal/mount/slew.go:42-105,122-219`; `internal/mount/move_axis.go:36-58`; `internal/mount/move_relative.go:7-34`; `internal/mount/guide.go:8-41`; `internal/mount/limits.go:43-68`; `internal/proto/csv.go:194-289` | confirmed (K.3.71 generalised) | high | remedy = A3 (final); implementation pending |
+| E531 | `PROTO01_COMMON.md` carried the stale `proto=2`/v2 registry. | `docs/specifications/PROTO01_COMMON.md` | corrected (doc lag) | non-safety | corrected (K.3.73/K.3.76) |
 
-## 9. Safety and lock-order analysis
-
-### 9.1 Existing lock inventory and ordering
-
-**Firmware.** `motors_control_lock` (FreeRTOS mutex) → `motors_state_lock` (spinlock) →
-generator `s_lock`. Fault path: `state → s_lock`. Continuous path: `control → state`.
-Snapshot: `control → state → s_lock`. No inversion. STOP (`motors_stop.c:126`) takes
-`control`; the fault path (`motors_enter_error_state.c:43`) takes `state` without
-`control` and clears the continuous session + auths.
-
-**Gateway.** `m.mu` (RWMutex) guards `conn`, `caps`, `bootID`, site/time, caches,
-`connected`; `configMu` (Mutex) guards config read-modify-write-and-persist, with lock
-order **`configMu → mu`** (`mount.go:64`). The transport owns `reqMu` (one request),
-`pendingMu` (pending map), `failMu` (fail error). There is no application-level mutex
-that serialises composites.
-
-### 9.2 Proposed mechanism and its lock order
-
-Two additions, each minimal:
-
-**(A) Authorization state + renewal loop.** Store `{raAuthID, decAuthID}` (the two
-originating transaction ids) under `m.mu`, alongside a `renewal` handle (cancel/stop
-channel). A single renewal goroutine, started when the first id becomes nonzero and
-stopped when both are zero or the session is replaced. It ticks at 100 ms and issues one
-combined `MOVE_AXIS_RENEW`; it does not hold any application lock while blocked in the
-transport, so it cannot deadlock against `reqMu`.
-
-**(B) Motion-operation serialization.** A single `motionMu sync.Mutex` serialising
-composite motion operations and the terminating/safety operations. Ordering:
-`motionMu` → (as needed) `configMu` → `mu` → transport `reqMu`. `motionMu` is held only
-across a bounded sequence of round-trips (each bounded by the transport timeout); it is
-never held across `configMu`/`mu` acquisition in reverse order, and it is never held
-while waiting on a condition that requires the transport reader to make progress without
-the transport itself.
-
-### 9.3 Guarantees vs assumptions (per alternative)
-
-**Alternative 1 — single `motionMu` serialising composites + terminating operations
-(total order).**
-
-- *Ownership:* one goroutine at a time holds `motionMu`; the same goroutine performs the
-  composite's round-trips.
-- *Lock order:* `motionMu → (configMu) → mu → reqMu`. No inversion.
-- *STOP precedence:* a global STOP blocks on `motionMu` while a composite holds it. The
-  delay is bounded by the composite's round-trips, each bounded by the 5 s transport
-  timeout; a timeout tears the session down and releases the mutex via `defer`. STOP is
-  never *prevented* from reaching the firmware; it is only delayed by a bounded amount.
-  This is the key trade-off and must be called out, not assumed away.
-- *Cancellation/failure:* the mutex is released on any return path (defer); a terminal
-  failure tears the session, and all subsequent operations fail with `errNotConnected`.
-- *Deadlock:* none — a single mutex with a fixed order and no lock held across blocking
-  I/O other than the transport itself (which never re-enters `motionMu`).
-- *Stale-command window:* eliminated **because** every terminating operation is ordered
-  before or after the composite. A concurrent STOP either completes fully before the
-  composite's observation (so the composite's fresh `loadState` reflects it and
-  suppresses the restore) or fully after (so it stops whatever the composite restored).
-  In both cases the final observable state is "stopped", never "tracking after STOP".
-
-**Alternative 2 — `motionMu` for composites only + intent epoch bumped by
-terminating operations (STOP non-blocking).**
-
-- Terminating operations (STOP/PARK/RESET/disable) do **not** take `motionMu`; they take
-  `reqMu` directly and increment an `intentEpoch` (guarded by `mu`). Composites capture
-  the epoch at start and re-check it (and `m.current(c)`) under `motionMu` immediately
-  before each motion command; a changed epoch aborts the composite without issuing the
-  command.
-- *STOP precedence:* STOP never waits for a composite.
-- *Cost:* one extra field and one re-check per command; the re-check is itself still a
-  check-then-act, but because the epoch is monotonic and the firmware admission is the
-  final authority, the window is narrowed to "epoch read → `reqMu` send" which, combined
-  with a final firmware-admission refusal, is the strongest guarantee obtainable without
-  blocking STOP.
-
-**What neither alternative changes:** the firmware remains the execution authority.
-Neither a mutex nor an epoch can prevent a STOP that the firmware itself races with a
-fault; both rely on the firmware's ERROR/limit/STOP admission as the final safety
-backstop. Neither provides real-time guarantees — Go scheduling and USB CDC are not
-real-time; renewal latency is best-effort (see §4).
-
-### 9.4 Interaction with renewal
-
-The renewal loop's `MOVE_AXIS_RENEW` is non-destructive and can interleave with any
-composite: the firmware serialises renew vs cancel on `motors_control_lock`, and a
-cancel (`MOVE_AXIS 0`) always wins eventually because it is issued after any in-flight
-renewal and invalidates the authorization. The only requirement is that the *gateway*
-clears its stored id on cancel/replacement so the loop does not keep renewing a dead id.
-Under Alternative 1 the loop may hold `motionMu` briefly if it is folded into the same
-ordering; simpler is to leave the loop outside `motionMu` (it only reads id state and
-issues `MOVE_AXIS_RENEW`) and let the id-state transitions be guarded by `m.mu`.
+E484/E486/E487 remain the deferred findings resolved by design. Firmware §18.9 residual is
+out of scope.
 
 ---
 
-## 10. Alternatives and recommendation
+## 13. Unverified hypotheses
 
-| Criterion | A1: single `motionMu` total order | A2: `motionMu` + intent epoch | A0: firmware-admission only (status quo) |
-|---|---|---|---|
-| Safety (no stale motion after STOP) | ✓ (total order) | ✓ (epoch + firmware backstop) | ✗ (K.3.71 residual) |
-| Correctness | ✓ | ✓ (slightly racier, firmware-backed) | ✗ |
-| Protocol compliance | ✓ (no wire change) | ✓ | ✓ |
-| Session isolation | ✓ (reuses `current`/`sessionDead`) | ✓ | ✓ |
-| Renewal latency | unaffected (loop outside `motionMu`) | unaffected | n/a (no loop) |
-| STOP responsiveness | bounded delay (≤ composite, ≤ transport timeout) | non-blocking | immediate |
-| PERF01 preservation | ✓ | ✓ | ✓ |
-| Implementation complexity | lowest (one mutex + reorder) | moderate (epoch + checks) | none |
-| Testability | high (deterministic ordering) | high | — |
-| Maintainability | simple | more moving parts | — |
-
-**Recommendation: A1** — one application-level `motionMu` serialising composite motion
-operations and terminating/safety operations, plus the per-axis authorization state and
-a single 100 ms renewal loop. Rationale: it is the smallest mechanism that closes the
-obsolete-intent window, it reuses the existing obsolete-session and D33 lifecycle
-verification, it adds no state machine/queue/history, and its STOP-latency trade-off is
-explicit and bounded (each composite is a few round-trips, each bounded by the transport
-timeout which, on expiry, tears the session down). A2 is the fallback if the owner
-requires non-blocking STOP; it is rejected as the *default* only because it adds an
-epoch field and a check-then-act that the firmware admission must still backstop, which
-is more machinery for the same end state under KISS/YAGNI.
-
-**Renewal design (applies to both):** store `{raAuthID, decAuthID}`; one loop; 100 ms
-ticker; at most one outstanding renewal; skip-if-pending; per-axis `13` clears that id;
-terminal/ambiguous failure stops and clears both; re-check `m.current(c)`/`sessionDead(c)`
-before each renewal; no STATE invalidation on success.
+H1 (renewal cadence under load, incl. first-renewal and two-axis budgets) — measurement.
+H2 (firmware removal latency). H3 (ordering sufficiency — host tests + 7.5.5 CDC).
+H4 (renewal needs no STATE invalidation) — confirmed by code.
 
 ---
 
-## 11. Findings
+## 14. Protocol traceability
 
-Continuing the audit sequence after E529. No existing finding is duplicated.
-
-| Id | Finding | Contract | Evidence | Classification | Safety | Status |
-|---|---|---|---|---|---|---|
-| E530 | Composite application operations have an obsolete-intent execution window: `SlewTo`, `AbortSlew`, `MoveAxisSpeed` and `SetLimits`-from-current each observe a fresh state and later issue a motion command with no application-level serialization against a concurrent global STOP, tracking disable/rate change, PARK, RESET or session replacement. | D07/D18/D24/D33; PROTO01_COMMON §8 | `internal/mount/slew.go:42-105,122-219`; `internal/mount/move_axis.go:36-58`; `internal/mount/limits.go:43-68`; `internal/mount/stop.go:4-15`; `internal/proto/csv.go:194-289` (`reqMu` serialises requests, not composites) | confirmed (source-level risk; K.3.71 generalised) | high | analysis complete; implementation pending |
-| E531 | `PROTO01_COMMON.md` §2 states "the mount is `2`" and §11 still lists the v2 command/result registry, contradicting the normative MOUNT v3 contract (`proto=3`, 18-command catalog, result codes 0/1/2/3/4/10/11/12/13). | PROTO01_SPECIFICATION §2/§5/§8 | `docs/specifications/PROTO01_COMMON.md:73-76, 400-456` | confirmed (documentation lag, not a wire defect) | non-safety | analysis complete; owner authorization required before any edit |
-
-E484 (renewal scheduling), E486 (integrated replay) and E487 (session replacement) are
-the deferred findings this increment resolves by design; they are analysed in §3–§9 and
-are not renumbered. The firmware-side §18.9 residual (sub-microsecond fault-ordering
-race) is unchanged and out of scope here.
+No wire/protocol change. `MOVE_AXIS` `10,<id>,<axis>,<velocity>` → `10,<id>,0` (wire id =
+authorization id, D30); `MOVE_AXIS_RENEW` `11,<id>,<ra>,<dec>` → `11,<id>,0,<ra>,<dec>`
+(`0`/`13`); cached-write idempotency (E486); STATE 18 fields (D32/D33); session lifecycle
+(PROTO01_COMMON §8). The only transport change is an internal Go post-response/admission
+hook signature.
 
 ---
 
-## 12. Unverified hypotheses
+## 15. Implementation sequence (not authorised)
 
-1. **Renewal cadence under load (H1).** That a 100 ms ticker issuing one combined
-   `MOVE_AXIS_RENEW` through `reqMu`, under concurrent Alpaca (100 ms) + UI (800 ms)
-   STATE polling and occasional motion commands, stays below 250 ms in the worst
-   observed case. Requires owner-side measurement; see §17.
-2. **Firmware removal latency (H2).** That `MOTION_COORDINATOR_POLL_MS` = 50 ms is the
-   dominant post-deadline removal latency and that a renewal near the 250 ms boundary is
-   rejected by the half-open check before the coordinator removes the component. The
-   code supports this, but the end-to-end admission→removal latency is not measured.
-3. **A1 bounded-STOP-delay acceptability (H3).** That a STOP blocked on `motionMu` for at
-   most a composite's round-trips (each ≤ 5 s timeout, and a timeout tears the session)
-   is operationally acceptable. This is a product judgement, not a code fact.
-4. **Renewal does not need STATE invalidation (H4).** That a successful renewal changes
-   no externally observable STATE field. Confirmed by the code (`motors_move_axis_renew`
-   writes only `deadline_us`), but the assumption that the gateway will never need to
-   observe the deadline itself should be re-checked if a diagnostic is ever added.
-
----
-
-## 13. Protocol traceability
-
-- **MOVE_AXIS** `10,<id>,<axis>,<velocity_dps>` → `10,<id>,0`; the wire `id` is the
-  originating authorization id (D30). Gateway: `mountproto/control.go:51-69`.
-- **MOVE_AXIS_RENEW** `11,<id>,<ra_auth_id>,<dec_auth_id>` →
-  `11,<id>,0,<ra_outcome>,<dec_outcome>` with each outcome `0` or `13`; command-level
-  `INTERNAL` (4) on an internal failure, never a per-axis `13` (E492). Gateway:
-  `mountproto/control.go:76-108`. Firmware: `proto_control.c:98-141`.
-- **Idempotency** of MOVE_AXIS_RENEW: cached complete response replays without
-  re-executing, so a duplicate never extends a deadline twice (E486).
-  `proto_session.c:114-192`.
-- **STATE** 18 fields incl. `operation_id`, `positioning_completed`, `termination_reason`,
-  `boot_id`, `move_axis_*_active` (D32/D33). `proto_state.c:11-53`.
-- **Session lifecycle** (handshake gate, DTR-deassert teardown, `boot_id` restart
-  detection, stale-response discard): PROTO01_COMMON §8; firmware `proto_init.c`,
-  `proto_session.c`; gateway `mount.go:339-365`, `csv.go`.
+1. **Transport hooks.** Veto-capable admission predicate (under `reqMu`, before the write)
+   and a post-response hook (under `reqMu`, after `ok`, before release); keep the audit
+   hook separate.
+2. **Intent state.** `intentEpoch` atomic + `stopPendingCount int` under `m.mu` +
+   `authID[2] uint32` under `m.mu`; coherent `{c, epoch}` capture; `disconnect` bumps and
+   resets under its `m.mu.Lock`.
+3. **Invalidators.** `Stop` (bump + `stopPendingCount++`), `SetTracking(false)`, `Park`,
+   `Reset`, `disconnect` (bump); decrement `stopPendingCount` only on successful STOP.
+4. **Authorization store via post-response hook.** Apply MOVE_AXIS/termination outcomes
+   inside `reqMu` (§3.2); clear on STOP/tracking termination per the firmware termination
+   matrix; per-axis renewal compare-and-apply (§3.3).
+5. **Renewal worker.** Single session-bound goroutine (§5): kick-on-first-authorization,
+   relative-reschedule `now+cadence`, session-only + `stopPendingCount==0` predicate,
+   per-axis compare-and-apply, stop on `disconnect`, no `inFlight` flag, no catch-up.
+6. **Composites.** Pass the `{c, epoch}` predicate to every command (motion-issuing and
+   internal terminating) of the motion operations; gate `CONFIG_LIMITS` in the
+   from-current path.
+7. **Reconciliation.** On reconnect clear stores, stop the worker, never auto-restore/
+   auto-`SET_HOME`/`RESET`/`UNPARK`/clear-uncertain.
+8. **Regression** per §16.
 
 ---
 
-## 14. Proposed implementation sequence (not authorised)
-
-1. **Authorization identity capture.** Record the returned `authID` from
-   `mountproto.Client.MoveAxis` in `Mount` per axis; clear on zero/cancel/terminal
-   failure/session replacement (reuse the existing `disconnect`/`invalidateState` paths).
-2. **Renewal loop.** One goroutine, 100 ms ticker, at most one outstanding
-   `MOVE_AXIS_RENEW`, skip-if-pending, per-axis `13` → clear that id, terminal/ambiguous
-   → stop + clear both; `m.current(c)`/`sessionDead(c)` re-check each tick.
-3. **`motionMu`.** Add the mutex; wrap the composite operations (`SlewTo`, `AbortSlew`,
-   `MoveAxisSpeed`, `SetLimits`-from-current) and the terminating operations (`Stop`,
-   `SetTracking`, `Park`, `Reset`) with the fixed `motionMu → (configMu) → mu → reqMu`
-   order; release on every path via `defer`.
-4. **Re-verify intent at the final command.** Inside each composite, immediately before
-   the final motion command, re-confirm `m.current(c)`, `sessionDead(c)` and (for
-   restorations) the D33 `operation_id`/`termination_reason` — now authoritative under
-   `motionMu`.
-5. **Reconciliation contract.** On reconnect/replacement, clear stored auth ids and stop
-   the renewal loop; never auto-restore tracking/manual/guiding, never auto `SET_HOME`/
-   `RESET`/`UNPARK`/clear-uncertain.
-6. **Regression** per §15, reusing `scriptedPort`, `delayedPort`, `queuePort` and the
-   abort-slew fixtures.
-
----
-
-## 15. Regression and validation plan (host-side, deterministic where possible)
+## 16. Deterministic regression plan (completed)
 
 All tests assert **actual emitted command sequences and authorization identities**; for
 prohibited-restoration cases they assert **no** movement command is emitted. Race-enabled
-`go test -race` over the mount package.
+`go test -race`. Deterministic interleavings use the `fakePort`/`scriptedCSVPort` seams
+extended with pause points at the admission boundary and at the post-response hook.
 
-1. Single-axis renewal: one `MOVE_AXIS` → renewals carry only that axis's id; other is 0.
-2. Both-axis combined renewal: `MoveAxisSpeed` establishes both; renewals carry both ids.
-3. Independent per-axis rejection: a `MOVE_AXIS_RENEW` with one stale id returns
-   `{0, 13}` and clears only the stale axis.
-4. Authorization replacement: a second nonzero `MOVE_AXIS` replaces the id; the next
-   renewal uses the new id (old id is never re-sent).
-5. Cancellation concurrent with renewal: `MOVE_AXIS(axis,0)` clears the stored id and the
-   loop stops; no renewal is issued after.
-6. Expired-authorization handling: a `13` clears the id and is never re-sent (no
-   resurrection).
-7. No automatic movement resurrection: after an ambiguous `MOVE_AXIS`/`MOVE_AXIS_RENEW`
-   outcome, no new `MOVE_AXIS` is issued.
-8. Delayed transport responses: a `delayedPort` holds a renewal; a second tick does not
-   enqueue a second request (one outstanding).
-9. Renewal contention with STATE consumers: a scripted STATE read holds `reqMu`; the
-   renewal waits, then proceeds (assert ordering, not dropped).
-10. Terminal transport failure: closing the port stops the loop and clears ids.
-11. Session replacement during renewal: `m.conn` swapped mid-renewal; the loop
-    re-checks `current` and stops.
-12. Firmware restart detection: a `STATE.boot_id` change disconnects and stops the loop.
-13. Composite operation invalidation: under `motionMu`, a concurrent STOP is ordered
-    before or after the composite; assert the final emitted sequence never ends with a
-    movement command after STOP.
-14. AbortSlew concurrent with global STOP (the K.3.71 interleaving): with `motionMu`,
-    assert `TRACKING_START` is either suppressed (STOP first) or followed by STOP (STOP
-    second); never tracking-after-STOP.
-15. AbortSlew concurrent with tracking disable: same assertion with `SetTracking(false)`.
-16. AbortSlew session replacement: `loadState` obsolete-client check suppresses
-    restoration.
-17. Partial manual cancellation cache invalidation: both `MOVE_AXIS(0,0)` issued, error
-    surfaced, STATE invalidated, stored id cleared.
-18. Existing PERF01 regression preserved: acquisition counts, freshness, coalescing,
-    selective invalidation, obsolete-session isolation, terminal closure (the 38-function
-    historical harness).
+**Pending-STOP policy:**
+
+1. Movement initiated while STOP is pending: rejected (not deferred), no command emitted.
+2. New movement after successful STOP: normal admission.
+3. Overlapping STOP requests: a movement between the first and second STOP completions is
+   rejected (counter, not boolean).
+4. Explicit STOP rejection (`internal`) vs ambiguous STOP (timeout): the former keeps the
+   gate set and the session intact; the latter tears the session down; neither emits
+   further motion.
+
+**Authorization publication:**
+
+5. Delayed MOVE_AXIS outcome after global termination: hold the post-response hook; STOP
+   completes and clears; release — assert no resurrection (store serialized by `reqMu`).
+6. Delayed MOVE_AXIS outcome after internal STOP / TRACKING_STOP prerequisite: same, for a
+   composite's internal terminator.
+7. Replacement MOVE_AXIS: a newer authorize is preserved; a delayed older outcome is not
+   applied over it.
+
+**Renewal:**
+
+8. Cancellation and renewal interaction; renewal admitted before/after the cancel; assert
+   `13` clears only the still-current id (compare-and-apply).
+9. Unaffected-axis renewal preservation: a stale RA id returns `13` while DEC returns `0`
+   and continues.
+10. No catch-up renewal burst: a blocking round-trip does not produce a back-to-back
+    renewal (relative-reschedule).
+11. Worker termination and restart: `disconnect` stops the worker; a new session starts
+    exactly one new worker; an obsolete worker cannot issue on the closed client or modify
+    the new session.
+12. Session replacement with an obsolete worker still terminating: reconnection proceeds
+    without waiting; the obsolete worker's store is gated by `current(c)`.
+13. Expired/rejected authorization: `13` clears and is never re-sent; no automatic
+    MOVE_AXIS resurrection.
+14. Firmware restart detection: `STATE.boot_id` change disconnects, stops the worker,
+    clears stores, and does not re-issue movement.
+15. Terminal transport failure: closing the port stops the worker and clears stores.
+
+**Composite obsolete-intent (E530):**
+
+16. Obsolete intent while waiting for admission: STOP bumps and is admitted; the composite
+    is vetoed.
+17. STOP between intent verification and transmission: never motion-after-STOP.
+18. STOP interacting with an already admitted request: STOP emitted after and terminates.
+19. AbortSlew restoration invalidation (K.3.71) and concurrent tracking-disable:
+    `TRACKING_START` suppressed.
+20. Incompatible composite interleavings: concurrent GOTO; AbortSlew vs new GOTO; delayed
+    internal STOP/TRACKING_STOP prerequisite — assert the firmware `invalid_state`
+    rejection surfaces and no unsafe terminal state is reached.
+21. Obsolete composite prerequisite/cancellation: an obsolete SlewTo `TRACKING_STOP` and an
+    obsolete AbortSlew `MOVE_AXIS(axis,0)` are vetoed and do not interfere with a newer
+    unrelated operation.
+22. Partial manual cancellation and subsequent STATE cache acquisition: both
+    `MOVE_AXIS(0,0)` issued, error surfaced, STATE invalidated, stored id cleared, next
+    STATE read acquires fresh.
+23. Existing PERF01 regression preserved (acquisition counts, freshness, coalescing,
+    selective invalidation, obsolete-session isolation, terminal closure).
 
 Separate host-verifiable guarantees from integrated CDC measurements and physical
-validation (owner executes all tests): the host suite proves the Go side; CDC/bench
-proves renewal timing and the firmware half-open semantics end-to-end.
+validation (owner executes all tests).
 
 ---
 
-## 16. Owner decisions required before implementation
+## 17. Owner decisions (genuinely unresolved)
 
-1. **Renewal scheduling** (E484): approve the single-loop / 100 ms / combined-request /
-   skip-if-pending design, and the rule that a per-axis `13` clears that axis with no
-   resurrection. D24's 250 ms/100 ms timing parameters are **not** changed here.
-2. **Composite serialization mechanism**: approve **A1** (single `motionMu` with total
-   order, bounded STOP delay) or **A2** (intent epoch, non-blocking STOP). A1 is
-   recommended; A2 is the fallback if non-blocking STOP is required.
-3. **STOP-latency acceptability** (H3): confirm the bounded STOP delay under A1 is
-   acceptable given each composite is a few round-trips bounded by the transport timeout.
-4. **E531 documentation correction**: authorise the `PROTO01_COMMON.md` §2/§11 edit to
-   remove the stale `proto=2` and v2 catalog (documentation only; no wire change). This
-   is deferred, not required for the motion work, and needs owner authorization per the
-   documentation governance rules.
-5. **Measurement scope** (H1/H2): confirm the owner-side measurements listed below are
-   the validation gate for renewal timing.
+1. **Transport hook shape** — confirm a veto-capable admission predicate and a
+   post-response hook inside `roundTrip` (internal Go signatures; no wire change).
+2. **Authorization store location** — confirm applying authorization outcomes inside
+   `reqMu` (§3.2) rather than a guarded post-response `authWire`.
+3. **`stopPendingCount` recovery** — confirm that a STOP rejected with `internal` leaves
+   the gate set until RESET (mirroring the firmware's latched ERROR), i.e. that "no
+   permanent inhibit" means "bounded by the firmware's own ERROR state", not "auto-clear on
+   any rejection".
+4. **Invalidating set / classification** — confirm §7 (STOP is the only pending-gate
+   invalidator; PARK/RESET/tracking-disable are epoch-only; internal prerequisites carry
+   the predicate without bumping).
+5. **Measurement scope** — confirm §18 is the validation gate.
 
 ---
 
-## 17. Owner-side measurements (timing validation gate)
+## 18. Owner-side measurements (validation gate)
 
-1. End-to-end `MOVE_AXIS_RENEW` round-trip time (issue → `{ra_outcome, dec_outcome}`)
-   under concurrent Alpaca + UI polling.
-2. Worst-case `reqMu` queueing delay observed by a renewal tick under load (STATE reads,
-   motion commands, config reads).
-3. Firmware admission→removal latency: the interval from the 250 ms deadline to the
-   manual-component removal under `MOTION_COORDINATOR_POLL_MS` (50 ms).
-4. Margin: confirm the 100 ms cadence plus observed queueing stays below
-   `MOTORS_MOVE_AXIS_AUTH_MS` (250 ms) in the worst observed case; if not, surface the
-   numbers before changing any D24 timing parameter (which requires explicit approval).
+1. End-to-end `MOVE_AXIS_RENEW` round-trip under concurrent Alpaca + UI polling.
+2. Worst-case `reqMu` queueing delay for a renewal tick and for a STOP under load,
+   including a blocked audit hook (full events channel).
+3. Firmware admission→removal latency (250 ms + 50 ms coordinator poll).
+4. First-renewal and two-axis budgets (§5): observed worst case vs
+   `MOTORS_MOVE_AXIS_AUTH_MS`; surface before changing any D24 parameter.
+5. Integrated admission-ordering check (7.5.5): a STOP during a composite's observation
+   window is never followed by a composite-issued motion command; a movement initiated
+   while STOP is pending is rejected; a movement after successful STOP is admitted.
 
 ---
+
+## Implementation record (Revision 4 — written, not executed)
+
+### Implemented mechanisms (Go gateway, `~/Dev/mount_panel`)
+
+| Concern | Files |
+|---|---|
+| Transport admission predicate + post-response hook inside `reqMu`; local veto does not fail the connection | `internal/proto/csv.go` (`RoundTripRequest`, `roundTrip`) |
+| `RequestHooks{Admit, OnResponse}` threaded through `request` and the motion/control/action command methods | `internal/mountproto/{client,control,action}.go` |
+| Intent state (`intentEpoch`, `stopPendingCount`, `authID[2]`), coherent capture, admission hook, store/clear/compare-and-apply helpers, invalidator entry | `internal/mount/motion_intent.go`, `internal/mount/mount.go` |
+| Renewal worker (single session-bound goroutine, relative-to-completion schedule, no `inFlight`, kick-on-first-auth) | `internal/mount/renewal.go` |
+| Motion operations capture intent and pass predicates; internal prerequisites carry the predicate without bumping | `internal/mount/{move_axis,slew,tracking,stop,guide,park,reset,move_relative}.go` |
+| `SetLimits`-from-current read-modify-write serialized by `limitsMu` (no lost update) | `internal/mount/{limits,mount}.go` |
+| Deterministic regressions for the new mechanisms | `internal/mount/motion_intent_test.go` |
+
+### Design corrections made during implementation
+
+1. **Pending-STOP counter decrements on completion** (success *or* explicit rejection),
+   not only on success — see §2.3. This satisfies "no cumulative failure latch" and "no
+   residual after a subsequent successful STOP". A local admission veto is a plain error
+   (`errIntentInvalidated`), never `handshake_required`, so it never tears down a valid
+   session (`onSessionError` disconnects only on `handshake_required`).
+2. **Authorization outcomes are applied inside `reqMu`** via the post-response hook, so a
+   delayed MOVE_AXIS outcome cannot overwrite a later replacement or republish a
+   terminated authorization; `authWire` is not present.
+3. **The renewal worker has no `inFlight`/`doneCh`** and no per-axis workers: a single
+   synchronous goroutine serialises renewals; the schedule is re-anchored to completion
+   with a drained timer, so a blocking round-trip delays the next renewal rather than
+   producing a catch-up burst. Goroutine termination (stopCh) is distinct from session
+   isolation (bound to the closed client); reconnection never blocks on the old worker.
+
+### Remaining limitations (unchanged)
+
+- Ordering, not latency: Go scheduling and USB CDC are not real-time; a transmitted
+  command is not retractable, and a transmitted STOP is not a guaranteed termination
+  (rejection/ambiguity are distinct).
+- The 100 ms cadence is a schedule, not a wire-cadence guarantee; round-trip and
+  transport-wait time increase the effective interval between admitted renewals.
+- Composite-vs-composite incompatibility (concurrent GOTO, AbortSlew vs GOTO) remains
+  governed by the firmware's D28 `invalid_state` admission; the epoch addresses only the
+  global-invalidator obsolete-intent window.
+
+### Pending owner validation
+
+The gateway implementation and deterministic regressions have been **written but not
+executed**. Owner-side focused/full/race regression and build commands are enumerated in
+the audit K.3.80. The §18 owner-side measurements remain the timing validation gate;
+renewal timing is unvalidated and no timing guarantee is claimed before integrated
+measurements. ASTRO01.7.5.5 (integrated CDC validation) is not begun.
 
 ## Verification statement
 
-This document is analysis and proposal only. No production, test, firmware, build,
-script, Git, flash, database or hardware change has been made. D01–D37, REF02, AST-000,
-SAFE-002, PROTO01, PERF01 and E484/E486/E487 are preserved; E530 and E531 are new
-findings. ASTRO01.7.5.4 remains open pending owner review and explicit implementation
-authorization; ASTRO01.7.5.5 is not begun.
+This document records analysis and a written-but-unexecuted gateway implementation. No
+test, build, script, Git, SQL, flash, database or hardware operation has been performed;
+the firmware is frozen and unchanged. D01–D37, REF02, AST-000, SAFE-002, PROTO01, PERF01
+and E484/E486/E487/E530/E531 are preserved; no finding identifier was added or removed.
+A3 is the selected direction, implemented as `intentEpoch` + `stopPendingCount` +
+`authID[2]` at the existing transport serialization boundary with a single session-bound
+monotonic renewal worker. ASTRO01.7.5.4 remains open pending independent review and owner
+validation; ASTRO01.7.5.5 is not begun.

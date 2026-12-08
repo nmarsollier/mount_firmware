@@ -4564,6 +4564,463 @@ functional implementation is not authorized.
 **Commit:** the owner performs the documentation commits; no Git command was
 executed.
 
+### K.3.77 ASTRO01.7.5.4 — analysis revision: alternatives re-evaluated, A3 recommended [analysis only; no implementation]
+
+**Status:** analysis and documentation only. No production code, test, build, script,
+Git, flash, database or hardware operation has been performed. The firmware is frozen.
+
+**Scope.** Re-evaluates the two previously presented synchronization alternatives (A1
+global `motionMu`, A2 intent epoch) against the current source and adds a third (A3
+intent validation at transport admission). The deliverable
+`docs/analysis/ASTRO01_7_5_4_SESSION_RENEWAL_RECONCILIATION_ANALYSIS.md` is revised in
+place; no second analysis document was created.
+
+**Conclusions (source-verified):**
+
+- **A1 withdrawn as the default.** A global `motionMu` held across a composite's multiple
+  round-trips delays a concurrent STOP by up to the whole composite (N round-trips, each
+  bounded only by the 5 s transport timeout); `reqMu` alone gives STOP no priority over
+  the composite. This added safety-operation latency is not justified when A3 achieves
+  the same guarantee without it.
+- **A2 rejected as insufficient.** Checking the intent epoch *before* acquiring `reqMu`
+  leaves a check-to-send race: AbortSlew verifies the epoch → a concurrent STOP bumps it
+  and completes → AbortSlew acquires `reqMu` and sends `TRACKING_START` from its obsolete
+  intent. The firmware's REST-only `TRACKING_START` admission accepts it.
+- **A3 recommended.** Validate the intent epoch and session identity **inside** the
+  `reqMu` critical section (at the existing `beforeWrite` position,
+  `internal/proto/csv.go:223-225`), with a veto-capable admission hook, and order the
+  epoch bump **before** the invalidator's own admission. This closes the A2 race, adds
+  **no** STOP latency (STOP still waits for at most one in-flight request, as today), and
+  introduces one atomic counter plus an internal transport hook — no mutex, no goroutine,
+  no queue, no parallel state machine. Lock order `reqMu → m.mu` (in the predicate) is
+  acyclic (no path holds `m.mu` then acquires `reqMu`; `disconnect` calls `c.Close()`,
+  which does not take `reqMu`). The ordering guarantee (invalidation dominates in every
+  interleaving) is demonstrated in the analysis §11.
+- **Renewal refinement.** Per-axis authorization ids and renewal outcomes are bound to
+  the originating session, axis and MOVE_AXIS transaction id; a delayed renewal outcome is
+  applied by compare-and-apply, so it can neither clobber a newer authorization nor be
+  mistaken for the newer id's liveness.
+
+**Preserved.** D01–D37, REF02, AST-000, SAFE-002, PROTO01, PERF01, E484/E486/E487,
+E530, E531, and the owner-approved AbortSlew tracking-preservation policy. No finding
+identifier was added or removed; E530's remedy is now specified as A3.
+
+**ASTRO01.7.5.4 remains open pending owner review and explicit implementation
+authorization.** A1/A2/A3 and the invalidating-operation set are unapproved; renewal
+timing under contention remains unvalidated. Roadmap preserved; ASTRO01.7.5.5 is not
+begun.
+
+### K.3.78 ASTRO01.7.5.4 — analysis refinement (owner review of A3) [analysis only; no implementation]
+
+**Status:** analysis and documentation only. No production code, test, build, script,
+Git, flash, database or hardware operation has been performed. The firmware is frozen.
+This checkpoint records the refinement of the A3 recommendation in response to the
+owner's design review; K.3.77 remains the historical record of the first A3 revision.
+
+**Corrected / completed in the analysis (not implemented):**
+
+- **Ordering proof extended.** The proof now covers an operation that captures the epoch
+  *after* an invalidator's increment. Application-intent semantics are defined: an
+  operation is obsolete iff an invalidator incremented the epoch after its intent capture
+  (veto); an operation capturing the post-increment epoch is a genuinely newer
+  owner-requested intent (allowed). Capture-at-entry is what distinguishes "concurrent
+  with a pending STOP" from "new after STOP". `PulseGuide`/`MoveAxis` do **not** increment
+  the epoch, preserving compatible base/manual/pulse composition.
+- **Authorization lifecycle completed.** The compare-and-apply rule is extended from
+  renewal outcomes to **MOVE_AXIS** outcomes: a per-axis `{authID, authWire}` store under
+  `m.mu` applies a MOVE_AXIS outcome only if its monotonic wire id is newer than the last
+  applied for that axis, so a delayed outcome cannot overwrite a newer authorization or
+  resurrect a cancelled one. The renewal session-only predicate is re-evaluated and
+  retained: a stale axis returns `13` without blocking the other axis, and the
+  compare-and-apply discards the stale outcome.
+- **Renewal scheduling precision.** Session-bound single worker with explicit
+  start/stop/restart and no overlap; `time.Ticker` coalesces missed ticks so no catch-up
+  burst; the worker is kicked on the first authorization to minimise first-renewal
+  latency (including the two-axis `MoveAxisSpeed` case). No deterministic-timing claim.
+- **STOP latency claim corrected.** The prior "STOP waits for at most one in-flight
+  request" statement is withdrawn: `reqMu` provides mutual exclusion, not priority,
+  fairness or a wait bound. A3 adds no composite-wide lock (unlike A1), so it does not
+  add composite-wide STOP blocking beyond the status quo, but establishes no strict
+  latency bound. Successful termination, explicit rejection and ambiguous completion of
+  an invalidator are distinguished.
+- **Command/intent classification corrected.** `CONFIG_LIMITS` is a configuration
+  mutation (not a read); `SET_HOME`/`UNPARK`/`PARK`/`RESET` are distinct (only `PARK`/
+  `RESET` are invalidators); internal prerequisites/cancellations (`AbortSlew`'s STOP,
+  `SlewTo`'s `TRACKING_STOP`, `MOVE_AXIS(axis,0)`) carry the predicate but do **not**
+  increment the epoch, so an obsolete composite cannot self-invalidate nor interfere with
+  a newer operation.
+- **Lock order and session coherence justified.** `reqMu → m.mu` is source-justified (no
+  path holds `m.mu` then `reqMu`; `disconnect` calls `c.Close()` which does not take
+  `reqMu`); the pre-existing `reqMu → events.mu` audit-hook edge (blocking bounded-channel
+  send under `reqMu`) is documented. `{c, epoch}` are captured together under `m.mu.RLock`
+  with `disconnect` bumping inside its `m.mu.Lock`, so the intent context is coherent.
+- **Regression plan corrected and extended.** The delayed-renewal test now exercises the
+  stale outcome **after** transport completion and before application (the prior version
+  was impossible: `reqMu` prevents a second MOVE_AXIS from completing while a renewal is
+  in flight). Added: new operation while STOP is pending, stale MOVE_AXIS publication,
+  renewal waiting for admission with one axis replaced, unaffected-axis preservation,
+  worker restart, accumulated ticks, obsolete prerequisites/cancellations, invalidator
+  rejection/ambiguity, session replacement at the admission/write boundary; firmware
+  restart detection and no-automatic-resurrection are restored explicitly.
+
+**Preserved.** D01–D37, REF02, AST-000, SAFE-002, PROTO01, PERF01, E484/E486/E487, E530,
+E531, and the owner-approved AbortSlew tracking-preservation policy. No finding identifier
+was added or removed.
+
+**ASTRO01.7.5.4 remains open pending owner review and explicit implementation
+authorization.** A1/A2/A3 and the invalidating-operation set are unapproved; renewal
+timing under contention remains unvalidated. Roadmap preserved; ASTRO01.7.5.5 is not
+begun.
+
+### K.3.79 ASTRO01.7.5.4 — final A3 design (owner final refinement) [analysis only; no implementation]
+
+**Status:** analysis and documentation only. No production code, test, build, script,
+Git, flash, database or hardware operation has been performed. The firmware is frozen.
+This checkpoint records the final A3 design; K.3.77 and K.3.78 remain the historical
+records of the earlier revisions. A1 and A2 are not reopened.
+
+**Final design (not implemented):**
+
+- **Pending-STOP admission policy.** `intentEpoch` (atomic) plus `stopPendingCount int`
+  under `m.mu`. `Stop` increments both; only a **successful** STOP (`ok`, 0) decrements the
+  counter; explicit rejection (`internal`) leaves it set (the firmware is in ERROR /
+  admission-closed and refuses motion independently); ambiguous completion or
+  `handshake_required` tears the session down (`disconnect` resets the counter). The
+  motion-admission predicate checks `stopPendingCount == 0`, so a new movement initiated
+  while STOP is pending is rejected (not deferred), and only a genuinely new movement after
+  successful STOP is admitted. A counter (not a boolean) handles overlapping STOPs. PARK /
+  RESET / tracking-disable remain epoch-only invalidators (distinct semantics, no pending
+  gate).
+- **Authorization publication inside the transport boundary.** A post-response hook in
+  `roundTrip` (under `reqMu`, after `ok`, before release) applies authorization outcomes
+  under `m.mu`, so store order equals admission order and the earlier `authWire` guard is
+  removed. `NextID` allocation order equals wire admission order (allocated inside `reqMu`,
+  `csv.go:195-202`); id rollover fails the session (`csv.go:94-100`). The renewal
+  compare-and-apply is retained as the per-axis guard against stale *capture* (distinct
+  from delayed *store*). Lock order `reqMu → m.mu` is acyclic (no `m.mu → reqMu` path;
+  `disconnect`'s `c.Close()` does not take `reqMu`).
+- **Renewal.** Single session-bound synchronous worker; no redundant `inFlight` flag; a
+  relative-reschedule rule (`next = now + cadence` after each completion) with no catch-up
+  burst (a `time.Ticker` is not used); kick-on-first-authorization for prompt initial
+  renewal; session-only + `stopPendingCount == 0` predicate; per-axis compare-and-apply.
+  Goroutine termination is distinguished from session isolation; an obsolete worker may
+  finish asynchronously only because it cannot write to the wire or modify the new
+  session's state; reconnection is not blocked on it.
+- **Incompatible composites.** Concurrent GOTO / AbortSlew-vs-GOTO / delayed internal
+  prerequisites / `SetTrackingRate` / `SetLimits` from-current are governed by the
+  firmware's D28 explicit-transition admission (`invalid_state`), not by a new gateway
+  lock; the epoch addresses only the global-invalidator obsolete-intent window (E530).
+  Compatible B+M+P operations are preserved (no indiscriminate epoch increment).
+- **Failure accuracy.** `onSessionError` disconnects **only** on `handshake_required`;
+  other non-`ok` results are surfaced with the session intact; terminal transport failure
+  is a separate `c.fail()` → `watch` → `disconnect` path (ambiguous completion). Real
+  MOUNT v3 result names are used (`ok`, `invalid_request`, `handshake_required`, `internal`,
+  `out_of_range`, `invalid_state`, `position_uncertain`, `invalid_authorization`).
+- **Regression plan completed** (pending-STOP, delayed authorization publication, renewal
+  cancel/interaction, no-catch-up, worker restart, session replacement with an obsolete
+  worker, incompatible-composite interleavings, explicit-rejection vs ambiguous completion,
+  firmware restart detection, no-automatic-resurrection, and the existing E530/PERF01
+  requirements).
+
+**Preserved.** D01–D37, REF02, AST-000, SAFE-002, PROTO01, PERF01, E484/E486/E487, E530,
+E531, and the owner-approved AbortSlew tracking-preservation policy. No finding identifier
+was added or removed.
+
+**ASTRO01.7.5.4 remains open pending owner review and explicit implementation
+authorization.** The genuinely unresolved owner decisions are enumerated in the analysis
+§17 (transport hook shape, authorization-store location, `stopPendingCount` recovery
+semantics, invalidating-set/classification, measurement scope). Renewal timing under
+contention remains unvalidated. Roadmap preserved; ASTRO01.7.5.5 is not begun.
+
+### K.3.80 ASTRO01.7.5.4 — A3 gateway implementation (written, not executed) [implementation; validation pending]
+
+**Status:** gateway implementation and deterministic regressions written; **not executed,
+built or validated**. No test, build, script, Git, SQL, flash, database or hardware
+operation was performed. The firmware is frozen and unchanged. K.3.77–K.3.79 remain the
+historical design records; this checkpoint records the implementation.
+
+**Modified-file inventory (Go gateway, `~/Dev/mount_panel`):**
+
+- `internal/proto/csv.go` — `roundTrip` gains a veto-capable admission predicate (before
+  the write, before the audit hook and pending registration, and without failing the
+  connection) and a post-response outcome hook (after the response, before `reqMu`
+  release); new `RoundTripRequest`; existing `RoundTrip`/`RoundTripAudited` preserved.
+- `internal/mountproto/client.go` — `RequestHooks{Admit, OnResponse}`; `request` accepts
+  the hooks (variadic) and routes through `RoundTripRequest`.
+- `internal/mountproto/control.go` — `TrackingStart`/`TrackingUpdate`/`TrackingStop`/
+  `MoveAxis`/`MoveAxisRenew` accept `hooks ...RequestHooks`.
+- `internal/mountproto/action.go` — `SlewTo`/`SlewAndTrack`/`PulseGuide`/`Stop`/`Park`
+  accept `hooks ...RequestHooks`.
+- `internal/mount/mount.go` — `intentEpoch`, `stopPendingCount`, `authID[2]`, `renewal`,
+  `limitsMu` fields; `sessionCapture` carries `epoch`; `disconnect` advances the epoch,
+  resets the pending gate and authorization store and stops the renewal worker.
+- `internal/mount/motion_intent.go` (new) — intent capture with pending-STOP rejection,
+  admission predicate, store/clear/compare-and-apply helpers, invalidator entry.
+- `internal/mount/renewal.go` (new) — single session-bound renewal worker (relative-to-
+  completion schedule, drained timer, no `inFlight`/`doneCh`/per-axis workers).
+- `internal/mount/{move_axis,slew,tracking,stop,guide,park,reset,move_relative,limits}.go`
+  — motion operations capture intent and pass predicates; internal prerequisites carry
+  the predicate without bumping; `SetLimits`-from-current serialized by `limitsMu`.
+- `internal/mount/motion_intent_test.go` (new) — deterministic regressions for the new
+  mechanisms (pending-STOP capture rejection, store/clear/compare-and-apply, combined
+  renewal, stop clears auth + gate, movement rejected while STOP pending, obsolete
+  internal STOP vetoed).
+
+**Design corrections made during implementation (vs K.3.79):**
+
+1. `stopPendingCount` decrements on **completion** (success or explicit rejection), not
+   only on success — so a failed STOP never leaves a cumulative residue and a subsequent
+   successful STOP leaves no residual; the firmware's ERROR/admission-closed state
+   refuses new motion after a rejection, and the error is surfaced. `beginStop` is
+   session-identity-checked so a STOP racing a replacement cannot leak an increment.
+2. Authorization outcomes are applied inside `reqMu` (post-response hook); `authWire` is
+   absent. The renewal compare-and-apply is applied by the worker with the sent ids.
+3. The renewal worker has no `inFlight`/`doneCh` and no per-axis workers.
+
+**Preserved.** D01–D37, REF02, AST-000, SAFE-002, PROTO01, PERF01, E484/E486/E487, E530,
+E531, and the owner-approved AbortSlew tracking-preservation policy. No finding identifier
+was added or removed; no new confirmed defect was recorded.
+
+**Owner-side execution commands** (not executed here; from `~/Dev/mount_panel`):
+
+```sh
+# build / vet
+go build ./...
+go vet ./...
+
+# focused regression (new deterministic tests, race-enabled)
+go test -race ./internal/mount/ -run 'CaptureMotionIntent|StoreAuth|ClearAuth|ApplyRenewal|RenewWorker|MoveAxis|StopClears|AbortSlewInternal'
+
+# full gateway regression (race-enabled)
+go test -race ./internal/...
+
+# full gateway regression (no race)
+go test ./internal/...
+```
+
+**ASTRO01.7.5.4 remains open pending independent review and owner validation.** Renewal
+timing under contention remains unvalidated (the §18 owner-side measurement plan is the
+gate); no timing guarantee is claimed before integrated measurements. Roadmap preserved;
+ASTRO01.7.5.5 is not begun.
+
+### K.3.81 ASTRO01.7.5.4 — independent implementation review and corrections [written; validation pending]
+
+**Status:** independent review of the K.3.80 implementation found confirmed defects in the
+written (unvalidated) A3 code; they are corrected here. No test, build, script, Git, SQL,
+flash, database or hardware operation was performed. The firmware is frozen. K.3.77–K.3.80
+remain the historical records.
+
+**Confirmed defects → root causes → corrections (no new finding identifier — these are
+corrections to the unvalidated A3 implementation, not new product findings):**
+
+1. **Missing session isolation.** `storeAuth`/`clearAuth`/`applyRenewalOutcome`/
+   `finishStop`/`ensureRenewal`/`kickRenewal`/`beginInvalidation` mutated mount state
+   without verifying `m.conn == c` under `m.mu`; an obsolete session (whose `reqMu` does
+   not serialize across sessions) could publish/clear/apply into a replacement session.
+   → All such mutations now take the originating client and check identity inside the same
+   `m.mu` boundary; `beginInvalidation` and `beginStop` return whether they acted.
+2. **Partial `MoveAxisSpeed` success.** Renewal started only after both axes succeeded, so
+   a rejected second axis stranded a successful first axis's authorization. → Each accepted
+   nonzero axis now calls `ensureRenewal` + `kickRenewal` independently.
+3. **Publication before validation.** The post-response hook published on any correlated OK
+   response, before `mountproto.request` validated arity/typed fields. → `storeAuth`/
+   `clearAuth` require `result ok, !Malformed, len(fields)==0`; `applyRenewalOutcome`
+   requires `len(fields)==2` and valid outcome fields (0/13) before applying.
+4. **Renewal outcome applied outside `reqMu`.** `applyRenewalOutcome` ran after
+   `MoveAxisRenew` returned. → It now runs in the `OnResponse` hook (inside `reqMu`), with
+   per-axis compare-and-apply bound to the sent ids and the originating session.
+5. **Renewal error classification.** The worker returned on every error, never invoking
+   `handshake_required` session invalidation. → `onSessionError` is now invoked: a local
+   veto is ignored, `handshake_required` disconnects, other failures follow the existing
+   session lifecycle.
+6. **CONFIG_LIMITS.** `limitsMu` did not cover the reset-to-default path, and the from-current
+   reads used the *current* session while writing to the *captured* client. → `clearLimitsToDefault`
+   is under `limitsMu`; `setLimitFromCurrent` reads `loadState(c)`/`loadConfig(c)` bound to `c`.
+7. **STOP-rejection claim.** The docs implied ERROR after every STOP rejection. →
+   Corrected: `internal` = latched ERROR (HARDWARE_ERROR); `invalid_state` = closed
+   admission without ERROR (NOT_READY). The decrement-on-completion semantics are unaffected
+   (both states refuse new motion).
+
+**Files corrected:** `internal/mount/{motion_intent,renewal,move_axis,stop,tracking,park,
+reset,slew,limits}.go` and `internal/mount/motion_intent_test.go` (updated signatures plus
+added regressions for session isolation, partial-success both axes, malformed/invalid
+publication, and `handshake_required` renewal handling).
+
+**Preserved.** D01–D37, REF02, AST-000, SAFE-002, PROTO01, PERF01, E484/E486/E487, E530,
+E531, and the owner-approved AbortSlew policy. No finding identifier was added or removed.
+
+**ASTRO01.7.5.4 remains open pending independent review and owner validation.** Renewal
+timing remains unvalidated. Roadmap preserved; ASTRO01.7.5.5 is not begun.
+
+### K.3.82 ASTRO01.7.5.4 — focused follow-up review and regression stabilization [written; validation pending]
+
+**Status:** a focused static review accepted the session-identity checks, independent
+renewal startup, serialized renewal publication and renewal `handshake_required` handling,
+and identified the following further corrections (applied here). No test, build, script,
+Git, SQL, flash, database or hardware operation was performed. Firmware frozen.
+K.3.77–K.3.81 remain the historical records.
+
+**Corrections (no new finding identifier — corrections to the unvalidated A3 implementation):**
+
+1. **`MoveAxisSpeed` error handling.** Both executed requests' session-relevant outcomes
+   are now processed (`onSessionError`) before returning, so a second-axis
+   `handshake_required` is not masked by a first-axis ordinary domain rejection;
+   `isDomainRejection` now excludes `handshake_required` (session-invalidating, stops the
+   composite). Public error-reporting priority (first-axis error first) is preserved.
+2. **Async renewal test stabilization.** A command-aware transport seam (`commandPort`)
+   generates per-command responses with the request id, so the prompt renewal worker can
+   interleave with sequential MOVE_AXIS commands without misaligning a fixed response
+   sequence. The renewal behaviour is verified through the synchronous `renew` test; the
+   store is verified through the public operations.
+3. **Response-validation ownership.** `mountproto.RenewOutcomes` is now the single
+   authoritative renewal-outcome validator, used by both `MoveAxisRenew` (typed
+   interpretation) and the mount's `applyRenewalOutcome` (publication); the mount's
+   parallel parser was removed. Reported trade-off: the mount's publication hooks retain a
+   one-line structural guard (result ok, not malformed, arity) because a fully single-path
+   would require moving `mountproto` result classification into the transport's `reqMu`
+   section — disproportionate for a bounded guard.
+4. **`CONFIG_LIMITS` session consistency.** `clearLimitsToDefault` binds its capability
+   defaults to the same captured session (`captureSession`) as the write.
+5. **Session-isolation regressions.** A genuine replacement session (with active
+   authorization identities, a pending STOP count and a fixed intent epoch) is established,
+   and the obsolete session's `storeAuth`/`clearAuth`/`applyRenewalOutcome` (including a
+   reused transaction id)/`finishStop`/`beginInvalidation`/`ensureRenewal`/`kickRenewal`
+   are asserted to be no-ops.
+6. **`stop.go` comment** synchronized with the firmware result-code contract (`internal` =
+   latched ERROR, `invalid_state` = closed admission without ERROR).
+
+**Files corrected:** `internal/mount/move_axis.go`, `internal/mount/stop.go`,
+`internal/mount/limits.go`, `internal/mount/motion_intent.go`,
+`internal/mountproto/control.go`, `internal/mount/motion_intent_test.go`.
+
+**Remaining limitations (reported):** the mount's one-line structural publication guard
+(§point 3 trade-off); no timing guarantee before integrated measurements; no exhaustive
+concurrency-correctness claim; the review's broader interleaving requirements (actual
+AbortSlew vs a global invalidator, timer no-catch-up, overlapping STOP, delayed STOP from
+an obsolete session) remain specified but not fully exercised at the operation level.
+
+**Preserved.** D01–D37, REF02, AST-000, SAFE-002, PROTO01, PERF01, E484/E486/E487, E530,
+E531, and the owner-approved AbortSlew policy. No finding identifier was added or removed.
+
+**ASTRO01.7.5.4 remains open pending independent review and owner validation.** Renewal
+timing remains unvalidated. Roadmap preserved; ASTRO01.7.5.5 is not begun.
+
+### K.3.83 ASTRO01.7.5.4 — final focused test corrections [test-only; validation pending]
+
+**Status:** focused test-only correction iteration. **No production code changed** (the
+K.3.82 production corrections were accepted at static review). No test, build, script,
+Git, SQL, flash, database or hardware operation was performed. Firmware frozen.
+K.3.77–K.3.82 remain the historical records.
+
+**Test corrections (deterministic regressions):**
+
+1. **Removed transaction-order assumptions.** The public-operation tests no longer
+   hardcode RA id = 1 / DEC id = 2; they derive each stored authorization's identity from
+   the actual MOVE_AXIS transaction id recorded for that axis in the command-aware
+   transport's wire traffic, so a prompt renewal that consumes an intermediate id cannot
+   falsify the assertion.
+2. **Synchronized shared-state observations.** Public-operation tests read authorization
+   identities through `currentAuthIDs(c)` and other session-owned fields (`conn`,
+   `stopPendingCount`, `renewal`, `intentEpoch`) under `m.mu`, so observations are
+   consistent while the renewal worker is active.
+3. **Strengthened replacement-session worker regression.** The test establishes a
+   controlled replacement-session `renewalWorker` (no background goroutine) and verifies
+   that obsolete `ensureRenewal`/`kickRenewal` preserve the worker's identity and do not
+   signal its stop or kick channel, in addition to the existing store/clear/apply/
+   decrement/epoch no-op assertions.
+4. **Verified actual renewal after partial success.** The partial-success tests now block
+   deterministically on the command-aware seam's renewal signal and assert the emitted
+   MOVE_AXIS_RENEW carries the accepted axis's real transaction id (and 0 for the rejected
+   axis).
+
+**Remaining coverage limitations (unchanged, explicit):** operation-level interleavings
+(actual AbortSlew vs a global invalidator, timer no-catch-up burst, overlapping STOP,
+delayed STOP from an obsolete session) and renewal-timing validation remain deferred to
+owner execution. No exhaustive concurrency-correctness claim is made; no test is reported
+as executed or passed.
+
+**Files corrected (tests only):** `internal/mount/motion_intent_test.go`. Analysis
+(Revision 7) updated.
+
+**Preserved.** D01–D37, REF02, AST-000, SAFE-002, PROTO01, PERF01, E484/E486/E487, E530,
+E531, the A3 architecture and the owner-approved AbortSlew policy. No finding identifier
+was added or removed.
+
+**ASTRO01.7.5.4 remains open pending owner validation.** Roadmap preserved;
+ASTRO01.7.5.5 is not begun.
+
+### K.3.84 ASTRO01.7.5.4 — closure: owner-confirmed Go validation [closed; integrated validation deferred]
+
+**Status:** ASTRO01.7.5.4 is **closed** as an owner-validated Go development checkpoint.
+The owner confirms the following commands completed successfully (reported as
+owner-confirmed execution, not independently inspected logs; exact counts, durations,
+coverage and commit identifiers are not restated):
+
+```sh
+go build ./...
+go vet ./...
+go test -race ./internal/mount/ -run 'CaptureMotionIntent|StoreAuth|ClearAuth|ApplyRenewal|RenewWorker|MoveAxis|StopClears|AbortSlewInternal|ObsoleteSession'
+go test -race ./internal/...
+go test ./internal/...
+```
+
+**Consolidated.** The A3 architecture is implemented and Go-validated: session-bound
+motion-intent admission (`intentEpoch` + `stopPendingCount`), transport serialization
+boundaries (veto-capable admission predicate + post-response authorization publication
+inside `reqMu`), independent per-axis authorization ownership (`authID[2]`, compare-and-
+apply), shared `mountproto.RenewOutcomes` validation, partial `MoveAxisSpeed` success,
+obsolete-session isolation, the single session-bound renewal worker (relative-to-completion
+schedule, no catch-up), STOP admission/invalidation (decrement-on-completion), and
+`CONFIG_LIMITS` session consistency.
+
+**Preserved limitations (not closed by this checkpoint):**
+
+- A successful race-enabled run does **not** establish exhaustive concurrency correctness.
+- A successful Go run does **not** establish physical CDC timing or real-device behaviour.
+- Integrated replay, real-device renewal timing (250 ms/100 ms), and physical motion
+  behaviour are **not** validated — deferred to ASTRO01.7.5.5 and physical validation.
+
+**Deferred findings preserved:** E484 (renewal scheduling — integrated timing unvalidated),
+E486 (integrated replay), E487 (session replacement — integrated), E530 (obsolete-intent
+window — Go-validated at the unit level, not integrated), E531 (corrected documentation).
+None is closed merely because the Go regression suite passes.
+
+**Next increment:** ASTRO01.7.5.5 — integrated validation (analysis begun;
+`docs/analysis/ASTRO01_7_5_5_INTEGRATED_VALIDATION_ANALYSIS.md`). ASTRO01.7.6 is not begun.
+
+### K.3.85 ASTRO01.7.5.5 — integrated validation analysis [analysis only; execution not authorized]
+
+**Status:** investigation and validation planning only. No production or test source was
+modified, and no test, build, script, Git, SQL, flash, database or hardware operation was
+performed. Firmware frozen; gateway at the ASTRO01.7.5.4 validated Go checkpoint (K.3.84).
+
+**Deliverable.** `docs/analysis/ASTRO01_7_5_5_INTEGRATED_VALIDATION_ANALYSIS.md` — a
+validation plan covering: a reusable-infrastructure inventory (firmware `test/host` +
+`test/proto` CDC suite; gateway `internal/*` unit tests + `test/alpaca` integration suite +
+the `events` SQLite log); a 17-command protocol validation matrix; session/reconnection
+scenarios; real-device authorization/renewal validation (E484) distinguishing nominal
+100 ms scheduling from measured wire timing and the firmware 250 ms lifetime with its 50 ms
+coordinator poll; replay validation (E486); motion/safety validation; profile/physical
+validation; a single proposed test addition (a gateway CDC integration test under the
+`integration` build tag); timing-measurement methodology (events log + STATE flags); physical
+prerequisites; owner-side commands; acceptance criteria; and deferred findings.
+
+**Proposed deferred-finding disposition after 7.5.5:** E484 (functional renewal closable;
+timing margin deferred to bench), E486/E487/E530 (closable on integrated evidence), E531
+(already corrected). No finding is closed merely because the Go regression suite passes.
+
+**Unresolved owner decisions (from the analysis §15):** (1) authorise the single gateway
+CDC integration test addition, or accept validation solely through the existing firmware CDC
++ gateway Alpaca suites; (2) confirm the timing-measurement methodology as E484's functional
+gate with the timing margin deferred to bench; (3) confirm the profile reduction
+(communication/session/renewal/replay scenarios profile-independent and validated once;
+mechanical scenarios per profile).
+
+**Preserved.** D01–D37, REF02, AST-000, SAFE-002, PROTO01, PERF01, the A3 architecture, and
+E484/E486/E487/E530/E531. No finding identifier was added or removed. Roadmap preserved;
+ASTRO01.7.5.5 remains **open** pending independent review and explicit execution or
+implementation authorization; ASTRO01.7.6 is not begun.
+
 ### K.4 Test impact and additions [Pending owner validation]
 
 - **Adapted (host):** `test_slew_completion.py` computes the expected destination on the

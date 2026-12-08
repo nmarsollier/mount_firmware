@@ -43,7 +43,7 @@ initiative out of order.
 | MA08 | External Tracking | MA07 | Documented, not implemented |
 | PROTO01 | Internal USB-CDC protocol simplification | — | Implemented and validated (CDC 3 profiles; Alpaca NRM-HA/BFT; Monturita Alpaca integration pending) |
 | PERF01 | Shared state cache (all devices) | after PROTO01, before MA06 | Contract in `docs/specifications/PERF01.md`; implemented in the gateway |
-| ASTRO01 | Astronomical/mechanical decoupling | — | In progress: 7.5.3 closed (validated Go checkpoint); **7.5.4 in analysis, implementation not authorized** |
+| ASTRO01 | Astronomical/mechanical decoupling | — | In progress: 7.5.3 and **7.5.4 closed** (owner-validated Go checkpoints); **7.5.5 in analysis** |
 | AST01 | Sync and astronomical reference | geometry contracts | Pending |
 | AST02 | Multi-point alignment model | AST01 | Pending |
 | AST04 | Comet tracking | — | Pending |
@@ -51,15 +51,24 @@ initiative out of order.
 
 ## Current checkpoint
 
-ASTRO01.7.5.3 is a validated Go development checkpoint (not integrated or physical
-validation). ASTRO01.7.5.4 — session lifecycle, authorization renewal and
-reconciliation — is in the analysis phase; see
-[`docs/analysis/ASTRO01_7_5_4_SESSION_RENEWAL_RECONCILIATION_ANALYSIS.md`](analysis/ASTRO01_7_5_4_SESSION_RENEWAL_RECONCILIATION_ANALYSIS.md).
-Its implementation is **not** authorized.
+ASTRO01.7.5.3 and ASTRO01.7.5.4 are closed as owner-validated Go development
+checkpoints (not integrated or physical validation). ASTRO01.7.5.4 — session
+lifecycle, authorization renewal and reconciliation — delivered the approved A3
+architecture (session-bound motion-intent admission, serialized authorization
+publication, the session-bound renewal worker, obsolete-session isolation), with
+owner-confirmed build, vet and race-enabled Go regression success; see
+[`docs/analysis/ASTRO01_7_5_4_SESSION_RENEWAL_RECONCILIATION_ANALYSIS.md`](analysis/ASTRO01_7_5_4_SESSION_RENEWAL_RECONCILIATION_ANALYSIS.md)
+and audit checkpoints K.3.77–K.3.84. A race-enabled pass does **not** establish
+exhaustive concurrency correctness, and a Go pass does **not** establish physical CDC
+timing.
+
+ASTRO01.7.5.5 — integrated validation (build + unit test + CDC against a live mount) — is
+in **analysis**; see
+[`docs/analysis/ASTRO01_7_5_5_INTEGRATED_VALIDATION_ANALYSIS.md`](analysis/ASTRO01_7_5_5_INTEGRATED_VALIDATION_ANALYSIS.md).
+Its execution is not authorized.
 
 Remaining ASTRO01 increments (preserved, not begun):
 
-- **ASTRO01.7.5.5** — integrated validation (build + unit test + CDC against a live mount).
 - **ASTRO01.7.6** — astronomical activation and the single coordinated operational
   deployment (AST-000 preserved until its Go replacement is validated).
 - **ASTRO01.7.7** — removal of the obsolete firmware C astronomy.
@@ -72,10 +81,10 @@ all three mounts; MA04 physical drift diagnosis/closure; MA05 mechanical validat
 under load; the experimental `max_continuous_dps` ceiling and the 250 ms/100 ms
 authorization timing.
 
-**Next action.** The documentation consolidation is complete and accepted; resume
-the ASTRO01.7.5.4 **analysis** (not implementation) — session lifecycle,
-authorization renewal and reconciliation. A1/A2 and STOP-latency remain unapproved;
-renewal timing remains unvalidated.
+**Next action.** Resume the ASTRO01.7.5.5 **analysis** (not execution) — the integrated
+validation plan (validation matrix, reusable infrastructure, timing-measurement
+methodology, physical prerequisites, owner-side commands). No production or test change
+is authorized; ASTRO01.7.6 is not begun.
 
 ## Historical and normative references
 
