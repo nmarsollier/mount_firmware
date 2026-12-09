@@ -73,10 +73,11 @@ complete and owner-validated** — audit K.3.133); 2. MoveAxis and PulseGuide in
 (**complete and owner-validated** — audit K.3.135, K.3.137); 3. Finite-positioning transitions
 (**complete and owner-validated** — audit K.3.134, K.3.138); 4. Control operations
 (**complete and owner-validated** — audit K.3.139); 5. MOUNT v4 protocol consolidation
-(**implemented, pending owner validation** — audit K.3.140); 6. Complete firmware validation
-(**read-only audit complete, pending final owner acceptance** — audit K.3.141). The MOUNT v4
-mechanical firmware implementation is **complete, pending final owner acceptance**; checkpoint 5
-awaits the owner's regression results, and checkpoint 6 is not closed before owner acceptance.
+(**complete and owner-validated** — audit K.3.140); 6. Complete firmware validation
+(**complete and owner-accepted** — audit K.3.141). The MOUNT v4 mechanical firmware
+implementation is **complete and its production code is now frozen**; physical validation and
+ASTRO01.7.7 (obsolete C astronomy cleanup) remain pending, and the gateway migration (GO-CP0…)
+follows.
 
 **Checkpoint-5 note (protocol v4).** The firmware now speaks MOUNT protocol v4 (`proto = 4`):
 command id 6 is the unified `TRACKING` (two velocity parameters) and id 7 (`TRACKING_UPDATE`) is

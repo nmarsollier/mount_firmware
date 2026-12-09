@@ -7044,9 +7044,9 @@ firmware validation) follows.
 
 **Status:** checkpoint 6 — **final firmware audit** — the read-only contract audit reported no
 substantive production defects; the acceptance-consolidation findings are closed with test-only
-additions. The MOUNT v4 mechanical firmware implementation is recorded **complete, pending final
-owner acceptance**. Checkpoint 5 is awaiting the owner's regression results; ASTRO01.7.7 (obsolete C
-astronomy cleanup) is preserved as a later stage.
+additions. **Owner-accepted**: the MOUNT v4 mechanical controller implementation is complete and its
+production code is now frozen. Physical validation and ASTRO01.7.7 (obsolete C astronomy cleanup)
+remain pending; ASTRO01.7.5.5 remains open.
 
 **Audit verdict (read-only).** The mechanical firmware (CP1–CP4) and the MOUNT v4 protocol (CP5)
 match the approved business rules. Confirmed correct: 17-command catalog with id 7 retired; unified
