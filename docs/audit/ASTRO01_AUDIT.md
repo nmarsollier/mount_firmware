@@ -7092,6 +7092,45 @@ K.3.137, K.3.138, K.3.139, K.3.140. Checkpoint 6 is not closed before owner acce
 executes the complete regression at final acceptance; ASTRO01.7.7 (obsolete C astronomy removal)
 remains a later stage.
 
+### K.3.142 ASTRO01.7.5.5 — GO-CP1 (MOUNT v4 gateway protocol migration) implemented [gateway Go proto + tests]
+
+**Status:** GO-CP1 — **MOUNT v4 protocol migration** — implemented in the Go gateway
+(`~/Dev/mount_panel`), pending owner validation. The corrected GO-CP0 architecture is owner-approved
+(the detailed analysis lives in the gateway's own documentation at
+`mount_panel/docs/analysis/ASTRO01_GOCP0_GATEWAY_MIGRATION_ANALYSIS.md`); the MOUNT v4 firmware remains
+frozen. No A3 removal, no `opMu`, no consumer redesign, no astronomical or accessory change;
+GO-CP2…GO-CP5 are not begun.
+
+**Protocol migration (`internal/mountproto/`).** `ProtoVersion` 3→4 (handshake + validation);
+`CmdTrackingStart` (id 6) renamed `CmdTracking`, `CmdTrackingUpdate` (id 7) removed, every other id
+preserved; `TrackingStart(ra, dec, maxExpectedDps)` replaced by `Tracking(ra, dec)`; `TrackingUpdate`
+removed; `SlewAndTrack` reduced to four angular parameters. `max_expected_velocity_dps` is removed from
+both request builders and from the `events.MountCommand` audit payload (the `MaxExpectedDps` field is
+deleted); the `event_mount_command` table's `max_expected_dps` column is **retained-but-never-written**
+to avoid a `schemaVersion` bump and audit-history loss (documented in `internal/events/schema.go`). No
+compatibility wrapper, dual dispatch, fallback or translation; EAF/FAN/AMB untouched.
+
+**Indispensable consumer adjustments (`internal/mount/`).** Four call sites re-targeted with no redesign:
+`slew.go` (SLEW_AND_TRACK; AbortSlew `TrackingStart`→`Tracking`), `tracking.go` (SetTracking
+`TrackingStart`→`Tracking`; SetTrackingRate `TrackingUpdate`→`Tracking`). The A3 epoch/admission
+machinery, `closeContinuousForFinite` and the tracking reconciliation are unchanged (GO-CP2/GO-CP3).
+
+**Regression.** `internal/mountproto` handshake + wire-contract fixtures re-armed for v4 (proto 4,
+TRACKING 2-arg, SLEW_AND_TRACK 4-arg, id 7 removed; explicit incompatible-proto rejection asserts the
+gateway reports proto 4); `internal/mount` abort-slew and tracking-idempotence fixtures re-armed for
+the 2-arg TRACKING wire format. A3 concurrency regressions preserved.
+
+**Executed (focused, gateway only; hardware-free).** `go build ./...` clean; `go test
+./internal/mountproto/... ./internal/events/... ./internal/mount/...` all pass; `go test -race
+./internal/mountproto/... ./internal/mount/...` all pass. No firmware host tests, no hardware/CDC, no
+frontend/accessory suites, no full gateway regression.
+
+**Preserved.** D01–D37, REF02, AST-000, SAFE-002, PROTO01 (v4), PERF01, the A3 architecture (pending
+GO-CP2 replacement); CAPS/STATE/CONFIG_GET layouts, result codes, precision, transaction identity,
+replay semantics and authorization renewal. GO-CP1 is not closed before owner validation; operational
+deployment remains deferred to the coordinated activation stage (ASTRO01.7.6); ASTRO01.7.7 remains a
+later stage.
+
 ### K.4 Test impact and additions [Pending owner validation]
 
 - **Adapted (host):** `test_slew_completion.py` computes the expected destination on the

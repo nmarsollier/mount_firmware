@@ -13,6 +13,12 @@ Alpaca/UI. Su código vive en **otro repo local**:
 Cuando se necesite buscar referencias de código del gateway, leer su protocolo de
 consumo o consultar cómo se implementa el lado Alpaca/UI, mirar ahí.
 
+**Ubicación de la documentación (por propiedad, no por directorio de trabajo).** Los análisis,
+diseños y registros específicos del gateway viven en su propio repo (`~/Dev/mount_panel/docs/`); la
+documentación cross-componente — el audit ASTRO01, el roadmap, el producto/arquitectura, los ADRs y las
+especificaciones de protocolo — vive en `mount_firmware/docs/`. Al crear o mover documentación, ubicarla
+según el componente que la posee, independientemente del directorio de trabajo actual.
+
 ## Documentación definitiva
 
 - `README.md` — Informacion general del proyecto, Configuración del entorno, compilación y ejecución.

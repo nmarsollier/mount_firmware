@@ -76,8 +76,15 @@ complete and owner-validated** — audit K.3.133); 2. MoveAxis and PulseGuide in
 (**complete and owner-validated** — audit K.3.140); 6. Complete firmware validation
 (**complete and owner-accepted** — audit K.3.141). The MOUNT v4 mechanical firmware
 implementation is **complete and its production code is now frozen**; physical validation and
-ASTRO01.7.7 (obsolete C astronomy cleanup) remain pending, and the gateway migration (GO-CP0…)
-follows.
+ASTRO01.7.7 (obsolete C astronomy cleanup) remain pending.
+
+The **MOUNT v4 gateway migration** proceeds in the GO-CP sequence (the analysis `GO-CP0` and the
+GO-CP1…GO-CP5 records live in the gateway's own documentation at
+`mount_panel/docs/analysis/ASTRO01_GOCP0_GATEWAY_MIGRATION_ANALYSIS.md`): **GO-CP1 — MOUNT v4 protocol
+migration — implemented, pending owner validation** (audit K.3.142); GO-CP2 (opMu replaces A3), GO-CP3
+(consumer simplification + E532/E533/E534), GO-CP4 (integration consolidation) and GO-CP5 (acceptance)
+are not begun. Operational deployment remains deferred to the coordinated activation stage
+(ASTRO01.7.6).
 
 **Checkpoint-5 note (protocol v4).** The firmware now speaks MOUNT protocol v4 (`proto = 4`):
 command id 6 is the unified `TRACKING` (two velocity parameters) and id 7 (`TRACKING_UPDATE`) is
