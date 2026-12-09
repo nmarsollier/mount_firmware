@@ -1,9 +1,14 @@
 # ASTRO01.7.5.4 — Session lifecycle, authorization renewal and reconciliation (analysis)
 
-**Status:** analysis and gateway implementation only. Production Go code and deterministic
-regressions have been written but **not executed, built or validated**; the firmware is
-frozen and unchanged. No test, build, script, Git, SQL, flash, database or hardware
-operation has been performed. Implementation does not constitute validation.
+**Status:** **closed** — owner-validated Go development checkpoint (K.3.84). The A3
+architecture is implemented and its deterministic regressions written; the owner confirms
+`go build ./...`, `go vet ./...`, the focused race-enabled regression, `go test -race
+./internal/...` and `go test ./internal/...` succeeded. That confirmation is **reported
+owner execution, not independently inspected logs**; exact counts/durations/coverage are not
+restated. A race-enabled pass does not establish exhaustive concurrency correctness, and a
+Go pass does not establish physical CDC timing, integrated replay or real-device renewal
+timing — those remain deferred to ASTRO01.7.5.5 and physical validation. The firmware is
+frozen and unchanged.
 
 **Scope.** The next increment must (a) schedule MoveAxis authorization renewal on the
 gateway so manual continuous motion survives the firmware's 250 ms renewable

@@ -1,7 +1,7 @@
-# PROTO01 — Internal mount wire protocol: technical specification (MOUNT v3)
+# PROTO01 — Internal mount wire protocol: technical specification (MOUNT v4)
 
-**Status:** normative MOUNT v3 contract (`proto = 3`). Consolidated from the approved
-MOUNT v3 target in `docs/audit/ASTRO01_AUDIT.md` Part I (D27–D37) and the committed firmware
+**Status:** normative MOUNT v4 contract (`proto = 4`). Consolidated from the approved
+MOUNT v4 target in `docs/audit/ASTRO01_AUDIT.md` Part I (D27–D37) and the committed firmware
 implementation in `main/proto/`. Historical decisions remain in `docs/audit/ASTRO01_AUDIT.md`;
 this document is the device specification, not the decision trail.
 
@@ -12,7 +12,7 @@ gateway keeps a byte-for-byte snapshot at `mount_panel/docs/reference/proto01/mo
 line size, parser, precision, session lifecycle and the common result codes `0–4` are
 normative in **[`PROTO01_COMMON.md`](PROTO01_COMMON.md)** and are not repeated here
 (§3, §4, §7, §8, §9, §10, §11, §12 point to it). This document
-defines the mount-specific v3 catalog, enums, domain result codes, domain semantics,
+defines the mount-specific v4 catalog, enums, domain result codes, domain semantics,
 migration and tests.
 
 ## 1. Scope and governance
@@ -32,11 +32,12 @@ limits, velocity ceilings, motion execution and the mechanical reference.
 
 ## 2. Coordinated migration and compatibility
 
-MOUNT v3 (`proto = 3`) replaces MOUNT v2 (`proto = 2`, ids 0–20) with a renumbered,
-18-command catalog. No build flag, no dual dispatch, no permanent compatibility layer;
+MOUNT v4 (`proto = 4`) replaces MOUNT v3 (`proto = 3`, ids 0–18) with a renumbered,
+17-command catalog: command id 6 is the unified `TRACKING` and id 7 (`TRACKING_UPDATE`) is
+retired and unassigned. No build flag, no dual dispatch, no permanent compatibility layer;
 the handshake rejects incompatible versions with `INCOMPATIBLE_PROTOCOL`. The three
 accessory firmwares (EAF/FAN/AMB) keep their own protocols unchanged (D37). The firmware
-speaks v3 only; the gateway client migrates on the coordinated branch and is not
+speaks v4 only; the gateway client migrates on the coordinated branch and is not
 operationally deployed until the coordinated activation increment (ASTRO01.7.6) — no
 intermediate deployment removes GOTO/HOME/tracking/DestinationSideOfPier functionality,
 and the firmware C astronomy is preserved (AST-000) until its validated Go replacement is
@@ -56,26 +57,26 @@ failed/malformed-handshake authorization revocation (cache preserved) are define
 
 | Field | Value |
 |---|---|
-| `proto` | `3` |
+| `proto` | `4` |
 | `device_type` | `0` (mount) |
 | `device_id` | profile id (`nrm-ha`/`bft`/`monturita`) — the only identity |
 | `firmware_version` | `0.1.0` |
 | `boot_id` | decimal uint32 |
 
-Example (compatible, id 1, proto 3, NRM-HA):
+Example (compatible, id 1, proto 4, NRM-HA):
 
 ```
-0,1,3\n            →  0,1,0,3,0,nrm-ha,0.1.0,383890973\n
+0,1,4\n            →  0,1,0,4,0,nrm-ha,0.1.0,383890973\n
 ```
 
 Example (incompatible):
 
 ```
-0,1,2\n            →  0,1,3,3\n
+0,1,3\n            →  0,1,3,4\n
 ```
 
 The incompatible response carries exactly one success field — the firmware's `proto`
-(`3`) — after the result code (`3`). The gateway decodes this path independently of the
+(`4`) — after the result code (`3`). The gateway decodes this path independently of the
 success path and reports both versions on mismatch.
 
 ---
@@ -95,10 +96,10 @@ adds `proto`).
 | 3 | CONFIG_GET | 0 | 5 | §5.4 |
 | 4 | CONFIG_LIMITS | 4 | 1 | §5.5 |
 | 5 | SLEW_TO | 2 | 0 | §5.6 |
-| 6 | TRACKING_START | 3 | 0 | §5.7 |
-| 7 | TRACKING_UPDATE | 2 | 0 | §5.7 |
+| 6 | TRACKING | 2 | 0 | §5.7 |
+| 7 | — (retired) | — | — | id 7 (`TRACKING_UPDATE`) is unassigned |
 | 8 | TRACKING_STOP | 0 | 0 | §5.7 |
-| 9 | SLEW_AND_TRACK | 5 | 0 | §5.8 |
+| 9 | SLEW_AND_TRACK | 4 | 0 | §5.8 |
 | 10 | MOVE_AXIS | 2 | 0 | §5.9 |
 | 11 | MOVE_AXIS_RENEW | 2 | 2 | §5.10 |
 | 12 | PULSE_GUIDE | 3 | 0 | §5.11 |
@@ -202,25 +203,23 @@ Request: `5,<id>,<ra_deg>,<dec_deg>` — absolute mechanical destination in axis
 Response: `5,<id>,0`. Requires REST and a valid reference (`POSITION_UNCERTAIN` otherwise).
 `operation_id` = this transaction id (D33).
 
-### 5.7 `6/7/8 TRACKING_START/UPDATE/STOP` (write)
+### 5.7 `6 TRACKING`, `8 TRACKING_STOP` (write)
 
-- `TRACKING_START` `6,<id>,<ra_velocity_dps>,<dec_velocity_dps>,<max_expected_velocity_dps>`
-  — establishes the maintained session. `max_expected_velocity_dps` is nonnegative,
-  `≤ max_continuous_dps`, and `≥ max(|ra_velocity_dps|, |dec_velocity_dps|)`; the complete
-  candidate (dimensioning + signed base velocities) is validated before any side effect.
-  `operation_id` = this transaction id (D33).
-- `TRACKING_UPDATE` `7,<id>,<ra_velocity_dps>,<dec_velocity_dps>` — hot-updates the base
-  velocities of the active session; never changes MRES/chopper or starts a new session.
-  Requires TRACKING; otherwise `INVALID_STATE` (D28).
+- `TRACKING` `6,<id>,<ra_velocity_dps>,<dec_velocity_dps>` — the unified tracking command.
+  From REST it establishes a maintained session; from TRACKING it establishes/updates the
+  base velocities while preserving the admitted manual and timed components. Signed
+  independent axis velocities; a maintained zero-velocity session is valid (not an implicit
+  stop). The complete candidate (signed base velocities) is validated before any side
+  effect. Rejected during SLEWING/PARKED/ERROR. `operation_id` = this transaction id (D33).
 - `TRACKING_STOP` `8,<id>` — closes the active session (stop, confirm rest, publish REST).
-  Requires TRACKING; otherwise `INVALID_STATE`.
+  REST and PARKED are successful no-ops (PARKED preserved); SLEWING and ERROR are rejected.
 
-### 5.8 `9 SLEW_AND_TRACK` (write) — 5 → 0
+### 5.8 `9 SLEW_AND_TRACK` (write) — 4 → 0
 
-Request: `9,<id>,<ra_deg>,<dec_deg>,<ra_velocity_dps>,<dec_velocity_dps>,
-<max_expected_velocity_dps>` — absolute finite positioning followed by maintained
-tracking, reusing the SLEW_TO and TRACKING_START fields. Requires REST. `operation_id` =
-this transaction id (D33).
+Request: `9,<id>,<ra_deg>,<dec_deg>,<ra_velocity_dps>,<dec_velocity_dps>` — absolute
+finite positioning followed by maintained tracking, reusing the SLEW_TO and TRACKING
+fields. Requires REST or TRACKING; rejected during SLEWING. `operation_id` = this
+transaction id (D33).
 
 ### 5.9 `10 MOVE_AXIS` (write) — 2 → 0
 
@@ -272,10 +271,10 @@ ERROR (DEF-05) and does not clear a latched fault.
 ### 5.14 Exact examples
 
 ```
-# HANDSHAKE (compatible):     0,1,3\n              →  0,1,0,3,0,nrm-ha,0.1.0,383890973\n
-# HANDSHAKE (incompatible):   0,1,2\n              →  0,1,3,3\n
+# HANDSHAKE (compatible):     0,1,4\n              →  0,1,0,4,0,nrm-ha,0.1.0,383890973\n
+# HANDSHAKE (incompatible):   0,1,3\n              →  0,1,3,4\n
 # SLEW_TO (axis degrees):     5,2,90.000000,0.000000\n  →  5,2,0\n
-# SLEW_AND_TRACK:             9,3,90.000000,0.000000,0.004178074,0.000000000,0.010000000\n  →  9,3,0\n
+# SLEW_AND_TRACK:             9,3,90.000000,0.000000,0.004178074,0.000000000\n  →  9,3,0\n
 # MOVE_AXIS (RA −0.5 dps):    10,4,0,-0.500000000\n  →  10,4,0\n
 # MOVE_AXIS_RENEW (both ok):  11,5,4,0\n            →  11,5,0,0,0\n
 # MOVE_AXIS_RENEW (ra stale): 11,6,999,0\n          →  11,6,0,13,0\n
@@ -314,10 +313,10 @@ Per-axis: `0` renewed (or no renewal requested), `13` INVALID_AUTHORIZATION.
 
 Defined in [`PROTO01_COMMON.md`](PROTO01_COMMON.md) §4 (bounded idempotency cache,
 complete-response replay, lookup/collision precedence, rejected-action caching,
-handshake-before-replay, no auto-retry). Mount-specific scope (D27/E486): **all 14 write
-commands are cached** — CONFIG_LIMITS, SLEW_TO, TRACKING_START, TRACKING_UPDATE,
-TRACKING_STOP, SLEW_AND_TRACK, MOVE_AXIS, MOVE_AXIS_RENEW, PULSE_GUIDE, STOP, SET_HOME,
-PARK, UNPARK, RESET. Reads (HANDSHAKE, CAPS, STATE, CONFIG_GET) are not cached. A replayed
+handshake-before-replay, no auto-retry). Mount-specific scope (D27/E486): **all 13 write
+commands are cached** — CONFIG_LIMITS, SLEW_TO, TRACKING, TRACKING_STOP, SLEW_AND_TRACK,
+MOVE_AXIS, MOVE_AXIS_RENEW, PULSE_GUIDE, STOP, SET_HOME, PARK, UNPARK, RESET. Reads
+(HANDSHAKE, CAPS, STATE, CONFIG_GET) are not cached. A replayed
 `MOVE_AXIS_RENEW` re-emits the recorded `(ra_outcome, dec_outcome)` without re-executing,
 so a duplicate never extends a deadline a second time (E486).
 
@@ -401,9 +400,10 @@ here.
 
 ## 13. Migration strategy (D37/E369)
 
-- MOUNT v2 (ids 0–20) is replaced by MOUNT v3 (ids 0–17) with no build flag, no dual
-  dispatch, and no compatibility layer.
-- The firmware speaks v3 only; the gateway client migrates on the coordinated branch.
+- MOUNT v2 (ids 0–20) was replaced by MOUNT v3 (ids 0–17), and MOUNT v3 is replaced by
+  MOUNT v4 (ids 0–17, id 7 retired) — a breaking revision requiring coordinated firmware and
+  gateway deployment, with no build flag, no dual dispatch and no compatibility layer.
+- The firmware speaks v4 only; the gateway client migrates on the coordinated branch.
   Implementation (code on the branch) is distinct from operational deployment: integrated
   validation is 7.5.5, astronomical activation and the coordinated operational deployment
   are 7.6, and the obsolete C astronomy is removed only in 7.7 after the Go replacement is
@@ -434,7 +434,7 @@ write, cancellation, and valid-session connectivity.
 **Gateway protocol unit tests (mandatory).** The `mount_panel` client (`internal/mountproto`) is
 covered by literal-wire tests (expected bytes from this specification, never the production encoder):
 
-- **Wire contract** — all 18 commands, success and rejection, exact arity and field order, signed
+- **Wire contract** — all 17 commands, success and rejection, exact arity and field order, signed
   values and precision (6/9 decimals), nonfinite/malformed input, result codes
   `0/1/2/3/4/10/11/12/13`, CAPS (15 fields), STATE (18 fields) and CONFIG_GET (5 fields) decoding,
   `operation_id` identity, the originating MOVE_AXIS authorization id, combined `MOVE_AXIS_RENEW`
@@ -456,13 +456,13 @@ unchanged. No test is weakened, no tolerance relaxed, no timeout extended to obt
 
 ## 15. Approved decisions (resolved)
 
-The MOUNT v3 catalog is approved with the decisions in `docs/audit/ASTRO01_AUDIT.md` Part I and the
-B.0 register (D27–D37), all final. Highlights: 18-command catalog and 4/10–13 result codes
-(D27/D36); 15-field CAPS with no gear/MRES/canonical/chopper/pulse on the wire (D31);
-18-field coherent STATE with no astronomical/canonical fields (D32); explicit limits setter
-+ SET HOME split (D27/C.6); absolute positioning only, no relative move (D14); gateway-owned
-astronomy (D06/D07/D08/D34); renewable MoveAxis authorization reusing the transaction id
-(D30); precision 6/9/6 + integer ms (D35); protocol version 3 (D37). No open owner decisions
+The MOUNT v4 catalog is approved with the decisions in `docs/audit/ASTRO01_AUDIT.md` Part I and the
+B.0 register (D27–D37), all final. Highlights: 17-command catalog (id 6 unified TRACKING, id 7
+retired) and 4/10–13 result codes (D27/D36); 15-field CAPS with no gear/MRES/canonical/chopper/pulse
+on the wire (D31); 18-field coherent STATE with no astronomical/canonical fields (D32); explicit
+limits setter + SET HOME split (D27/C.6); absolute positioning only, no relative move (D14);
+gateway-owned astronomy (D06/D07/D08/D34); renewable MoveAxis authorization reusing the transaction id
+(D30); precision 6/9/6 + integer ms (D35); protocol version 4 (D37). No open owner decisions
 remain.
 
 ---

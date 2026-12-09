@@ -1,9 +1,9 @@
 """Host tests — MoveAxis global speed limit (MA05).
 
-Continuous manual motion accepts any signed rate up to MOTORS_MOVE_AXIS_MAX_DPS
-(2 deg/s) inclusive, and REJECTS a setpoint whose magnitude exceeds it — it is
-never silently clamped.  The approved interface speeds (2x..256x sidereal) are
-all inside that range.
+Continuous manual motion accepts any signed rate up to the profile-owned manual
+ceiling (mount_profile.max_manual_dps, 2 deg/s) inclusive, and REJECTS a setpoint
+whose magnitude exceeds it — it is never silently clamped.  The approved interface
+speeds (2x..256x sidereal) are all inside that range.
 """
 import unittest
 
@@ -52,11 +52,12 @@ class MoveAxisLimitTests(unittest.TestCase):
             self.assertEqual(self._set(v, 0.0), 1, f"{mult}x sidereal = {v}")
         self.assertEqual(self._set(0.0, 0.0), 1)
 
-    def test_mres_sized_for_experimental_3_dps_and_fixed(self):
-        # The manual session reserves the pulse budget for the 3 deg/s
-        # experimental sizing speed, so any setpoint up to 2 deg/s needs no
-        # mid-session resolution change; the resolution stays fixed.
-        expected = self.h.microsteps_select(3.0)
+    def test_mres_sized_for_continuous_dimensioning_and_fixed(self):
+        # The manual session reserves the pulse budget for the profile-owned
+        # continuous dimensioning speed, so any setpoint up to the manual ceiling
+        # needs no mid-session resolution change; the resolution stays fixed at the
+        # approved per-profile value (NRM 16 / BFT 8 / Monturita 128).
+        expected = self.h.continuous_mres()
         self.assertEqual(self._set(0.5, 0.0), 1)
         self.assertEqual(self.h.lib.host_microsteps_active(), expected)
         self.assertEqual(self._set(1.5, 0.0), 1)   # update within the session

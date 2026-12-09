@@ -20,6 +20,41 @@ Three tiers, executed by the owner and reported in the audit:
 
 Physical/bench validation is a distinct, higher tier and is tracked separately.
 
+## Incremental validation policy (agent execution)
+
+During implementation and review corrections, the agent:
+
+- Compiles the affected components.
+- Executes only the tests directly relevant to the implemented change and its affected
+  dependency regressions.
+- Uses **NRM-HA** as the default firmware test profile.
+- Executes additional profiles only when the change specifically affects their mechanical
+  configuration or profile-dependent behaviour.
+- Does **not** run `make -C test/host test-all`, the full regression suite, or all-profile
+  validation.
+- Does not repeat unaffected protocol or integration tests.
+- Reports the exact commands executed and their focused results, and clearly distinguishes
+  focused validation from complete regression validation.
+
+The **owner** executes the complete regression suites at checkpoint acceptance and final
+integration milestones. This policy reduces execution time without reducing regression
+coverage, safety requirements or final acceptance criteria.
+
+## Testing strategy (owner-approved)
+
+- **Alpaca integration is the primary functional regression suite** (gateway
+  `mount_panel/test/alpaca`, `integration` tag): end-to-end functional equivalence against a
+  live mount through the production gateway.
+- **UI testing complements Alpaca** for application-specific functionality (settings,
+  observer-site missing-vs-valid-zero, connection chips, joystick enablement/speed/release,
+  control availability vs state, RA/DEC/LST rendering, error presentation).
+- **Specialised lower-level suites** (firmware `test/host` + `test/proto`; gateway unit +
+  `test/cdc`) remain responsible for implementation-specific guarantees (mechanical motion,
+  protocol, session, authorization renewal).
+
+The ASTRO01.7.5.5 migration objective is complete functional equivalence through the Alpaca
+suite, not a larger number of direct CDC tests.
+
 ## Firmware profile coverage
 
 - **NRM-HA** (German equatorial), **BFT** (fork), **Monturita** (bench German

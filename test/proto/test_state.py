@@ -1,4 +1,4 @@
-"""STATE — the coherent snapshot the app serves to its clients (MOUNT v3).
+"""STATE — the coherent snapshot the app serves to its clients (MOUNT v4).
 
 STATE exposes executed mechanical positions, the continuous-session component
 indicators, the principal-operation lifecycle and the reference velocities.  It

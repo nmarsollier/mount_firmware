@@ -81,12 +81,21 @@ typedef struct {
     /* Experimental maximum admitted continuous velocity (deg/s), profile-owned and
      * independently configurable per profile.  It bounds the absolute value of every
      * admitted continuous-velocity combination (base, base+manual, base+timed,
-     * base+manual+timed, per D22) independently on each axis.  It is distinct from the
-     * continuous-motion dimensioning input (`max_expected_dps`, e.g. the 3.0 deg/s MoveAxis
-     * sizing speed), which may exceed this ceiling to reserve pulse-generation capacity
-     * margin.  NOT a physically validated maximum safe velocity (bench validation pending)
-     * and distinct from the MoveAxis functional limit (`MOTORS_MOVE_AXIS_MAX_DPS`). */
+     * base+manual+timed, per D22) independently on each axis.  NOT a physically validated
+     * maximum safe velocity (bench validation pending). */
     float max_continuous_dps;
+
+    /* Maximum admitted manual (MoveAxis) velocity (deg/s), profile-owned.  It is the
+     * functional ceiling for the renewable manual correction, distinct from the mechanical
+     * continuous ceiling above. */
+    float max_manual_dps;
+
+    /* Continuous-motion MRES dimensioning velocity (deg/s), profile-owned.  The firmware
+     * selects the finest physical MRES that still fits the pulse-generation budget at this
+     * reference speed; it may exceed max_continuous_dps to reserve pulse-capacity margin.
+     * The operating limit (max_continuous_dps) is enforced on the admitted velocity, not on
+     * this dimensioning reference. */
+    float continuous_mres_dps;
 
     AxisProfile axes[2];           /* per-axis mechanics, indexed by AxisId    */
     SlewProfile slew;              /* acceleration / deceleration profile      */

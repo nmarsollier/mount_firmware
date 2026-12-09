@@ -33,8 +33,8 @@ MotorResultCode motors_set_move_axis_speed(float ra_speed, float dec_speed) {
     }
 
     /* Reject any setpoint outside the global MoveAxis limit; never clamp it. */
-    if (ra_speed > MOTORS_MOVE_AXIS_MAX_DPS || ra_speed < -MOTORS_MOVE_AXIS_MAX_DPS
-        || dec_speed > MOTORS_MOVE_AXIS_MAX_DPS || dec_speed < -MOTORS_MOVE_AXIS_MAX_DPS) {
+    if (ra_speed > mount_profile.max_manual_dps || ra_speed < -mount_profile.max_manual_dps
+        || dec_speed > mount_profile.max_manual_dps || dec_speed < -mount_profile.max_manual_dps) {
         return MOTOR_ERR_OUT_OF_RANGE;
     }
 
@@ -86,7 +86,7 @@ MotorResultCode motors_set_move_axis_rate(int axis, float rate) {
     }
 
     /* Reject a rate outside the global MoveAxis limit; never clamp it. */
-    if (rate > MOTORS_MOVE_AXIS_MAX_DPS || rate < -MOTORS_MOVE_AXIS_MAX_DPS) {
+    if (rate > mount_profile.max_manual_dps || rate < -mount_profile.max_manual_dps) {
         return MOTOR_ERR_OUT_OF_RANGE;
     }
 

@@ -1,4 +1,4 @@
-"""STP — Stop and cancellation (STOP, MOUNT v3)."""
+"""STP — Stop and cancellation (STOP, MOUNT v4)."""
 import pytest
 
 from conftest import axis_position, wait_not_moving, wait_slewing, wait_until
@@ -40,7 +40,7 @@ def test_move_again_after_stop(proto):
 
 def test_stop_clears_tracking(proto):
     """STOP clears an active tracking session."""
-    proto.tracking_start(0.004, 0.0, 1.0)
+    proto.tracking(0.004, 0.0)
     proto.stop()
     st = proto.state()
     assert st["state"] == "ready"
@@ -94,7 +94,7 @@ def test_repeat_idle_stop_preserves_lifecycle(proto):
 
 def test_stop_then_park(proto):
     """STOP followed by PARK leaves the mount parked."""
-    proto.tracking_start(0.004, 0.0, 1.0)
+    proto.tracking(0.004, 0.0)
     proto.stop()
     proto.park()
     assert proto.state()["state"] == "parked"

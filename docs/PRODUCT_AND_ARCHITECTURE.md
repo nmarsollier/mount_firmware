@@ -62,6 +62,16 @@ manual motion, mechanical reference, parking, configuration, limits and diagnost
 Sync, multi-point alignment, polar compensation and moving objects are evolution
 lines, not promises of current availability.
 
+**PROD-003 — Layer authority.** The firmware is a complete **mechanical mount
+controller** operating in angular coordinates (positioning, continuous tracking,
+manual movement, guiding, parking, stopping, mechanical reference) — not merely a
+stepper-motor controller. Go implements the **astronomical mount** (coordinates,
+sidereal/lunar/solar rates, geometry, planning). Each layer owns its business rules
+and validation authority: the firmware owns mechanical admission, safe transitions,
+execution state, limits and safety; Go owns astronomy, public API semantics,
+compound operations and serialization. Moving astronomy to Go must not expose
+unnecessary internal mechanical transitions through the protocol.
+
 Expanding toward accessories (focuser, temperature, ventilation, vibration) may
 share integration infrastructure, but it does not force the mount firmware into a
 general observatory controller. Accessory control keeps its own scope.
@@ -92,6 +102,21 @@ observable changes, the tests removed or modified and why, the actual results an
 the open items. Do not hide regressions by relaxing tolerances, arbitrarily raising
 timeouts or removing contract tests. Do not commit, push or flash without the
 corresponding authorization.
+
+**GOV-005 — Cross-layer defect investigation.** When a defect or regression is
+observed across the firmware/gateway boundary (mechanical vs astronomical
+behaviour, protocol, session, admission), investigate both layers from source
+evidence before attributing the cause. Classify each finding — confirmed defect,
+coverage gap, or suspected/missing-evidence — and record the evidence and the
+disposition. A green test on one layer does not by itself implicate the other; do
+not "fix" one layer to mask a defect in the other.
+
+**GOV-006 — Business-rule regression coverage.** Every business rule a layer owns
+must have explicit, traceable regression coverage, mapped in the coverage matrix.
+Tests verify the product; they do not redefine it to pass. An uncovered rule is
+recorded as a gap, never as "equivalent coverage"; when a rule changes, its
+coverage and the matrix are updated together, and contract tests are not removed to
+hide regressions.
 
 ### 2.2 Engineering principles
 
@@ -289,8 +314,8 @@ confuse fractions of sidereal with deg/s: 0.5× sidereal is approximately
 the last admitted setpoint per axis. An update replaces the setpoint; it does not
 queue displacements. Zero releases that axis; it does not stop the other
 unnecessarily. A both-axes update must be applicable coherently. A rejected request
-is not memorized to run later. The speed is bounded by the global
-`MOTORS_MOVE_AXIS_MAX_DPS` (2 deg/s) in both directions: any signed rate within
+is not memorized to run later. The speed is bounded by the profile-owned manual
+ceiling `max_manual_dps` (2 deg/s) in both directions: any signed rate within
 that range is accepted, and a setpoint outside it is rejected explicitly, never
 silently clamped. No acceleration/deceleration ramp is applied.
 
@@ -302,9 +327,9 @@ limit is never inferred from the table.
 During a manual session the tracking intent is preserved and restored when the axes
 are released. The exact composition of tracking and manual speed must respect the
 current semantics and not introduce an inversion by adding or subtracting twice.
-The manual session's MRES is selected once — sized for the experimental
-`MOTORS_MOVE_AXIS_MRES_DPS` (3 deg/s) — and, together with StealthChop, stays fixed
-for the whole session.
+The manual session's MRES is selected once — sized for the profile-owned
+dimensioning speed `continuous_mres_dps` (3 deg/s) — and, together with StealthChop,
+stays fixed for the whole session.
 
 ### 7.5 STOP and finalization
 

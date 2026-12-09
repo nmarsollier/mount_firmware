@@ -1,4 +1,4 @@
-"""PRK — Park, unpark and session close (PARK/UNPARK, MOUNT v3).
+"""PRK — Park, unpark and session close (PARK/UNPARK, MOUNT v4).
 
 Verifies the D28 PARKED admission table.  While PARKED every movement is rejected with
 INVALID_STATE; STOP and the read-only queries (CAPS/STATE/CONFIG_GET) remain available.
@@ -25,7 +25,7 @@ def _parked_rejects(fn):
 
 def test_park_from_tracking(proto):
     """Parking from a tracking session stops the mount and sets PARKED."""
-    proto.tracking_start(0.004, 0.0, 1.0)
+    proto.tracking(0.004, 0.0)
     proto.park()
     assert proto.state()["state"] == "parked"
 
@@ -45,17 +45,12 @@ def test_parked_rejects_slew_to(proto):
 
 def test_parked_rejects_slew_and_track(proto):
     proto.park()
-    _parked_rejects(lambda: proto.slew_and_track(6.0, -60.0, 0.004, 0.0, 1.0))
+    _parked_rejects(lambda: proto.slew_and_track(6.0, -60.0, 0.004, 0.0))
 
 
-def test_parked_rejects_tracking_start(proto):
+def test_parked_rejects_tracking(proto):
     proto.park()
-    _parked_rejects(lambda: proto.tracking_start(0.004, 0.0, 1.0))
-
-
-def test_parked_rejects_tracking_update(proto):
-    proto.park()
-    _parked_rejects(lambda: proto.tracking_update(0.004, 0.0))
+    _parked_rejects(lambda: proto.tracking(0.004, 0.0))
 
 
 def test_parked_rejects_tracking_stop(proto):

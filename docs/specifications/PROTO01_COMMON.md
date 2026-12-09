@@ -408,8 +408,8 @@ raw id alone. Only the following are shared across the PROTO01 family:
 | 1 | CAPABILITIES | mount, eaf, fan (reserved by amb) |
 | 2 | STATE | mount, eaf, fan (`STATE_DEVICE` for amb) |
 
-Every other command id is device-scoped. The mount v3 catalog (ids `0`–`17`) is
-defined in [`PROTO01_SPECIFICATION.md`](PROTO01_SPECIFICATION.md) §5; each
+Every other command id is device-scoped. The mount v4 catalog (ids `0`–`17`, id `7`
+retired) is defined in [`PROTO01_SPECIFICATION.md`](PROTO01_SPECIFICATION.md) §5; each
 accessory's catalog is defined in its own firmware repository's
 `PROTO01_SPECIFICATION.md`.
 

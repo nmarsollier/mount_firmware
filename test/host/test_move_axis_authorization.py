@@ -17,10 +17,14 @@ MOTOR_ERR_INVALID_AXIS = 1
 MOTOR_ERR_OUT_OF_RANGE = 2
 MOTOR_ERR_NOT_READY = 3
 MOTOR_ERR_HARDWARE_ERROR = 4
+MOTOR_ERR_PARKED = 5
+MOTOR_ERR_BUSY = 6
 MOTOR_ERR_INVALID_AUTHORIZATION = 7
 
 STATUS_READY = 0
+STATUS_SLEWING = 1
 STATUS_TRACKING = 2
+STATUS_PARKED = 3
 STATUS_ERROR = 4
 
 TERM_LIMIT = 3
@@ -88,6 +92,24 @@ class MoveAxisAuthorizationTests(unittest.TestCase):
         self.assertEqual(self._auth_id(0), 42)
         self.assertGreater(self._auth_deadline(0), self._now())
         self._wait_move(0)
+
+    # ── state admission (D28): REST/TRACKING admit; SLEWING/PARKED/ERROR reject ──
+
+    def test_authorize_from_parked_rejected(self):
+        # PARKED blocks manual movement (D28): rejected with PARKED, no session or motion.
+        h = self.h
+        self.assertEqual(h.lib.host_motors_park(), MOTOR_OK)
+        self.assertEqual(self._authorize(0, 0.5, 42), MOTOR_ERR_PARKED)
+        self.assertEqual(h.lib.host_status(), STATUS_PARKED, "PARKED preserved")
+        self.assertEqual(self._auth_id(0), 0, "no authorization established")
+
+    def test_authorize_from_error_rejected(self):
+        # A latched ERROR rejects manual movement with HARDWARE_ERROR, preserving the fault.
+        h = self.h
+        self.assertEqual(h.lib.host_enter_hardware_fault(), 1)
+        self.assertEqual(self._authorize(0, 0.5, 42), MOTOR_ERR_HARDWARE_ERROR)
+        self.assertEqual(h.lib.host_status(), STATUS_ERROR, "ERROR preserved")
+        self.assertEqual(self._auth_id(0), 0, "no authorization established")
 
     def test_zero_id_nonzero_velocity_rejected_from_rest(self):
         # E466: a nonzero velocity with id 0 is rejected before any movement, session,
@@ -208,8 +230,6 @@ class MoveAxisAuthorizationTests(unittest.TestCase):
 
     # ── MoveAxis functional ceiling (E522) ───────────────────────────────────
 
-    MOVE_AXIS_MAX_DPS = 2.0
-
     def test_ceiling_admits_signed_within_range(self):
         # Both signs within the functional ceiling are admitted.
         self.assertEqual(self._authorize(0, +1.5, 42), MOTOR_OK)
@@ -282,18 +302,6 @@ class MoveAxisAuthorizationTests(unittest.TestCase):
 
     # ── component preservation on expiry ────────────────────────────────────
 
-    def test_base_and_timed_survive_manual_expiry(self):
-        h = self.h
-        self.assertEqual(h.lib.host_continuous_begin(3.0), 1)   # maintained session
-        self.assertEqual(h.lib.host_continuous_set_base(1.0, 0.0), MOTOR_OK)
-        self.assertEqual(h.lib.host_motors_guide(0, 0.5, 2000), MOTOR_OK)  # timed (RA)
-        self.assertEqual(self._authorize(0, 0.5, 42), MOTOR_OK)  # manual + auth
-        self.assertEqual(h.lib.host_guiding(), 1)
-        h.wait_until(lambda: self._auth_id(0) == 0, 3.0, "manual authorization expired")
-        self.assertEqual(h.lib.host_guiding(), 1, "timed correction survives")
-        ra0 = h.lib.host_ra_steps()
-        h.wait_until(lambda: h.lib.host_ra_steps() != ra0, 1.0, "base tracking continues")
-
     def test_axis_cancellation_preserves_other(self):
         h = self.h
         self.assertEqual(self._authorize(0, 1.0, 42), MOTOR_OK)
@@ -308,7 +316,7 @@ class MoveAxisAuthorizationTests(unittest.TestCase):
 
     def test_maintained_survives_manual_expiry(self):
         h = self.h
-        self.assertEqual(h.lib.host_continuous_begin(3.0), 1)
+        self.assertEqual(h.lib.host_continuous_begin(), 1)
         self.assertEqual(h.lib.host_continuous_set_base(1.0, 0.0), MOTOR_OK)
         self.assertEqual(self._authorize(0, 0.5, 42), MOTOR_OK)
         self.assertEqual(h.lib.host_status(), STATUS_TRACKING)
@@ -323,17 +331,6 @@ class MoveAxisAuthorizationTests(unittest.TestCase):
         self.assertEqual(h.lib.host_status(), STATUS_TRACKING)
         h.wait_status(STATUS_READY, timeout=3.0)
         self.assertEqual(self._auth_id(0), 0, "authorization cleared")
-
-    def test_nonmaintained_survives_timed_after_manual_expiry(self):
-        # A non-maintained session survives manual expiry while a timed correction is still
-        # active, then reaches safe rest after the final correction ends (D23).
-        h = self.h
-        self.assertEqual(self._authorize(0, 1.0, 42), MOTOR_OK)
-        self.assertEqual(h.lib.host_motors_guide(0, 0.5, 2000), MOTOR_OK)  # timed (RA)
-        h.wait_until(lambda: self._auth_id(0) == 0, 3.0, "manual authorization expired")
-        self.assertEqual(h.lib.host_status(), STATUS_TRACKING,
-                         "session survives while the timed correction is active")
-        h.wait_status(STATUS_READY, timeout=5.0)
 
     # ── global termination ──────────────────────────────────────────────────
 
@@ -366,11 +363,13 @@ class MoveAxisAuthorizationTests(unittest.TestCase):
 
     def test_unexpected_limit_invalidates_authorizations(self):
         h = self.h
-        # A fast-but-admissible manual velocity (2.0 deg/s is the MoveAxis functional
-        # ceiling, below the 2.5 deg/s continuous ceiling) so RA reaches the injected
-        # limit (0.4 deg in 200 ms) before the 250 ms authorization expires.
+        # A fast-but-admissible manual velocity (2.0 deg/s, the MoveAxis functional ceiling,
+        # below the 2.5 deg/s continuous ceiling) with the limit close to the origin so RA
+        # reaches it (0.2 deg in ~100 ms) well before the 250 ms authorization expires — a
+        # margin larger than the coordinator's 50 ms poll, so the injected limit (not lease
+        # expiry) deterministically terminates the move across host clock ratios.
         self.assertEqual(self._authorize(0, 2.0, 42), MOTOR_OK)
-        h.lib.host_gen_set_ra_max_limit(0.4)
+        h.lib.host_gen_set_ra_max_limit(0.2)
         h.wait_status(STATUS_READY, timeout=5.0)
         # The LIMIT termination (not lease expiry) is responsible for invalidating the
         # authorization: expiry leaves termination_reason NONE.
@@ -378,10 +377,66 @@ class MoveAxisAuthorizationTests(unittest.TestCase):
                          "the injected limit must terminate the movement, not lease expiry")
         self.assertEqual(self._auth_id(0), 0)
         self.assertEqual(self._renew(0, 42), MOTOR_ERR_INVALID_AUTHORIZATION)
-        # Proximity to the injected limit (0.4°) and below the ~0.5° expiry point.
+        # Proximity to the injected limit (0.2°) and below the ~0.5° expiry point.
         ra_deg = h.lib.host_ra_steps() / self._steps_per_deg()
-        self.assertGreater(ra_deg, 0.3, "RA reached the injected limit")
-        self.assertLess(ra_deg, 0.5, "RA stopped at the limit (0.4°), not at expiry (~0.5°)")
+        self.assertGreater(ra_deg, 0.1, "RA reached the injected limit")
+        self.assertLess(ra_deg, 0.5, "RA stopped at the limit (0.2°), not at expiry (~0.5°)")
+
+    def test_limit_not_erased_by_expiry(self):
+        # Production safety invariant (K.3.137): an already-occurring limit termination
+        # (GEN_FINISH_LIMIT already recorded by the generator) must not be erased when the
+        # authorization expiry is processed before coordinator finalization.  The expiry's
+        # velocity update resets the generator finish, so the coordinator publishes TERM_NONE
+        # instead of TERM_LIMIT.  This test forces the ordering deterministically and verifies
+        # the boundary guard in gen_axis_load_velocity preserves the finish.
+        h = self.h
+        self.assertEqual(self._authorize(0, 2.0, 42), MOTOR_OK)
+        h.lib.host_force_limit_and_expire(0)   # atomically: limit occurred, then expiry
+        h.wait_status(STATUS_READY, timeout=5.0)
+        self.assertEqual(h.lib.host_termination_reason(), TERM_LIMIT,
+                         "an already-occurring limit must not be erased by expiry")
+        self.assertEqual(self._auth_id(0), 0, "authorization invalidated by the limit")
+
+    def test_limit_terminates_both_axis_manuals(self):
+        # A limit on one axis with renewable manual motion on both axes terminates the whole
+        # session: both authorizations are invalidated, both axes stop, and the reference stays
+        # valid (TERM_LIMIT, not TERM_NONE/TERM_FAULT, and position is not marked uncertain).
+        h = self.h
+        self.assertEqual(self._authorize(0, 2.0, 42), MOTOR_OK)   # RA manual
+        self.assertEqual(self._authorize(1, 1.0, 43), MOTOR_OK)   # DEC manual
+        h.lib.host_gen_force_limit_finish(0)                      # RA hits a limit
+        h.wait_status(STATUS_READY, timeout=5.0)
+        self.assertEqual(h.lib.host_termination_reason(), TERM_LIMIT)
+        self.assertEqual(self._auth_id(0), 0, "RA authorization invalidated")
+        self.assertEqual(self._auth_id(1), 0, "DEC authorization invalidated")
+        self.assertEqual(h.lib.host_move_axis_ra_active(), 0, "RA manual cleared")
+        self.assertEqual(h.lib.host_move_axis_dec_active(), 0, "DEC manual cleared")
+        self.assertEqual(h.lib.host_position_uncertain(), 0, "reference stays valid")
+
+    def test_limit_preserved_during_base_update(self):
+        # The boundary guard in gen_axis_load_velocity is caller-independent: a pending limit
+        # finish survives an ordinary base-velocity update (not only the expiry caller).
+        h = self.h
+        self.assertEqual(h.lib.host_tracking_start(1.0, 0.0, 7), MOTOR_OK)  # maintained, base 1.0
+        h.lib.host_gen_force_limit_finish(0)   # RA hits a limit
+        self.assertEqual(h.lib.host_tracking_start(0.5, 0.0, 8), MOTOR_OK)  # ordinary base update
+        h.wait_status(STATUS_READY, timeout=5.0)
+        self.assertEqual(h.lib.host_termination_reason(), TERM_LIMIT,
+                         "the base update must not erase the pending limit")
+        self.assertEqual(h.lib.host_tracking_maintained(), 0, "maintained tracking terminated")
+
+    def test_ordinary_expiry_without_limit(self):
+        # Ordinary authorization expiry (no limit) must still terminate the session with
+        # TERM_NONE and invalidate the authorization: the limit-preservation guard must not
+        # change the normal expiry path.
+        h = self.h
+        self.assertEqual(self._authorize(0, 2.0, 42), MOTOR_OK)
+        h.lib.host_move_axis_expire_now(0)   # expire the authorization (no limit)
+        h.wait_status(STATUS_READY, timeout=5.0)
+        self.assertEqual(h.lib.host_termination_reason(), 0,
+                         "ordinary expiry leaves TERM_NONE")
+        self.assertEqual(self._auth_id(0), 0, "authorization invalidated")
+        self.assertEqual(h.lib.host_move_axis_ra_active(), 0, "manual component removed")
 
     def test_session_replacement_selective_invalidation(self):
         # E467: session replacement removes only the renewable manual component, preserving
@@ -399,7 +454,7 @@ class MoveAxisAuthorizationTests(unittest.TestCase):
     def test_session_replacement_noop_without_auth(self):
         # E467: with no renewable authorization, the invalidation is a no-operation.
         h = self.h
-        self.assertEqual(h.lib.host_continuous_begin(3.0), 1)
+        self.assertEqual(h.lib.host_continuous_begin(), 1)
         self.assertEqual(h.lib.host_continuous_set_base(1.0, 0.0), MOTOR_OK)
         h.lib.host_move_axis_invalidate_auths()
         self._wait_move(0)  # base tracking unaffected

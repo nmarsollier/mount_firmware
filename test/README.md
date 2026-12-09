@@ -32,6 +32,11 @@ test/host/           host harness (no hardware): compiles the production
   test_microsteps_select.py  selector (pulse budget, powers of two)
   test_peak_selection.py   peak-velocity selection for short/trapezoidal slews
   test_tracking_resolution.py  tracking/guiding resolution selection
+  test_tracking_start.py   unified TRACKING command (v4 contract)
+  test_move_axis_guide_interaction.py  MoveAxis/PulseGuide interaction (checkpoint 2)
+  test_finite_positioning.py  finite-positioning transitions + D18 (checkpoint 3)
+  test_control_operations.py  control operations (checkpoint 4): TRACKING_STOP/STOP/PARK/
+                              UNPARK/SET_HOME/CONFIG_LIMITS across the five states
   test_slew_admission.py   SLEW admission vs tracking/queue
   test_slew_completion.py  slew destination quantization + completion
   test_slew_duration.py    ramp duration vs the oracle

@@ -1,4 +1,4 @@
-"""MoveAxis continuous — quantitative validation of the continuous-velocity executor (MOUNT v3).
+"""MoveAxis continuous — quantitative validation of the continuous-velocity executor (MOUNT v4).
 
 Complements the functional tests in test_man.py (basic manual motion, per-axis limits,
 setpoint rejection) with the *quantitative* validation of the continuous MoveAxis executor

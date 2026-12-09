@@ -123,8 +123,7 @@ void proto_dispatch_line(const char *line) {
     case PROTO_CMD_CONFIG_GET:      proto_handle_config_get(id, fields, n); break;
     case PROTO_CMD_CONFIG_LIMITS:   proto_handle_config_limits(id, fields, n); break;
     case PROTO_CMD_SLEW_TO:         proto_handle_slew_to(id, fields, n); break;
-    case PROTO_CMD_TRACKING_START:  proto_handle_tracking_start(id, fields, n); break;
-    case PROTO_CMD_TRACKING_UPDATE: proto_handle_tracking_update(id, fields, n); break;
+    case PROTO_CMD_TRACKING:        proto_handle_tracking(id, fields, n); break;
     case PROTO_CMD_TRACKING_STOP:   proto_handle_tracking_stop(id, fields, n); break;
     case PROTO_CMD_SLEW_AND_TRACK:  proto_handle_slew_and_track(id, fields, n); break;
     case PROTO_CMD_MOVE_AXIS:       proto_handle_move_axis(id, fields, n); break;

@@ -463,6 +463,30 @@ bool gen_hw_guide(int axis, int64_t guide_d1, int64_t duration) {
     return ok;
 }
 
+/* Cancel the active guide on both axes under one lock acquisition, so the ISR never
+ * observes one axis still guiding while the other is cancelled.  Consolidates the
+ * accrued displacement (already-emitted steps) and drops the active temporal curve. */
+void gen_hw_guide_cancel_all(void) {
+    portENTER_CRITICAL(&s_lock);
+    (void) curve_guide_consolidate(&s_axis[0].guide, s_axis[0].now);
+    (void) curve_guide_consolidate(&s_axis[1].guide, s_axis[1].now);
+    portEXIT_CRITICAL(&s_lock);
+}
+
+#ifdef HOST_TEST
+/* Host-test-only: force a non-finite axis's limit finish. */
+void gen_hw_force_limit_finish(int axis) {
+    if (axis < 0 || axis > 1) {
+        return;
+    }
+    portENTER_CRITICAL(&s_lock);
+    s_axis[axis].running = false;
+    s_axis[axis].finite = false;
+    s_axis[axis].finish = GEN_FINISH_LIMIT;
+    portEXIT_CRITICAL(&s_lock);
+}
+#endif
+
 /* Set operational limits on one axis. */
 void gen_hw_set_limits(int axis, int64_t min_steps, int64_t max_steps) {
     if (axis < 0 || axis > 1) {
@@ -484,6 +508,42 @@ void gen_hw_stop(void) {
          * phase publishes electrical rest (pulse_high -> false). */
     }
     portEXIT_CRITICAL(&s_lock);
+}
+
+/* Stop both axes unless a limit finish is already pending; return true when a pending limit
+ * was found.  Atomic under s_lock, so a limit recorded by the ISR is never missed (no TOCTOU). */
+bool gen_hw_stop_check_limit(void) {
+    bool pending = false;
+    portENTER_CRITICAL(&s_lock);
+    for (int axis = 0; axis < 2; axis++) {
+        if (s_axis[axis].finish == GEN_FINISH_LIMIT) {
+            pending = true;
+        }
+    }
+    if (!pending) {
+        for (int axis = 0; axis < 2; axis++) {
+            gen_axis_stop(&s_axis[axis]);
+        }
+    }
+    portEXIT_CRITICAL(&s_lock);
+    return pending;
+}
+
+/* Stop both axes, preserving a pending limit finish: the limited axis stays settled (its
+ * finish intact for the coordinator's limit branch) and every other axis is stopped now.
+ * Atomic under s_lock, so a limit recorded by the ISR is never missed (no TOCTOU). */
+bool gen_hw_stop_preserve_limit(void) {
+    bool pending = false;
+    portENTER_CRITICAL(&s_lock);
+    for (int axis = 0; axis < 2; axis++) {
+        if (s_axis[axis].finish == GEN_FINISH_LIMIT) {
+            pending = true;
+        } else {
+            gen_axis_stop(&s_axis[axis]);
+        }
+    }
+    portEXIT_CRITICAL(&s_lock);
+    return pending;
 }
 
 /* Stop one axis, preserving its in-progress pulse. */

@@ -13,6 +13,17 @@ MotorResultCode motors_park(void) {
         return MOTOR_ERR_HARDWARE_ERROR;
     }
 
+    /* PARK is admitted from REST, TRACKING and SLEWING.  ERROR is rejected and the fault
+     * preserved (PARK never hides an ERROR); an already-parked mount is an idempotent no-op. */
+    if (motors_status_is_error(motors_state.status)) {
+        motors_control_unlock();
+        return MOTOR_ERR_HARDWARE_ERROR;
+    }
+    if (motors_status_is_parked(motors_state.status)) {
+        motors_control_unlock();
+        return MOTOR_OK;
+    }
+
     MotorResultCode rc = motors_stop_and_wait();
     if (rc != MOTOR_OK) {
         motors_control_unlock();

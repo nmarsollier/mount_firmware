@@ -101,12 +101,38 @@ bool gen_hw_load_velocity(int axis, double velocity, double h, uint32_t quantum)
 /* Arm a PulseGuide correction on one axis.  Rejected while a fault is latched. */
 bool gen_hw_guide(int axis, int64_t guide_d1, int64_t duration);
 
+/* Cancel the active PulseGuide correction on both axes atomically (one lock
+ * acquisition, so the ISR never observes one axis cancelled and the other still
+ * guiding), consolidating each axis's accrued displacement (already-emitted steps
+ * are never undone) and dropping the active temporal curve.  Base/manual motion is
+ * untouched. */
+void gen_hw_guide_cancel_all(void);
+
+#ifdef HOST_TEST
+/* Host-test-only: force a non-finite axis's limit finish (running=false, finish=LIMIT) so
+ * the coordinator's non-finite limit branch is exercised deterministically. */
+void gen_hw_force_limit_finish(int axis);
+#endif
+
 /* Set the operational position limits on one axis. */
 void gen_hw_set_limits(int axis, int64_t min_steps, int64_t max_steps);
 
 /* Stop both axes: cancel motions + guides, drop pending displacement, finish any
  * in-progress pulse's falling edge. */
 void gen_hw_stop(void);
+
+/* Stop both axes unless a limit finish is already pending; return true when a pending
+ * limit was found (the caller must defer to the coordinator's limit branch, never erase
+ * it).  Atomic under the generator lock, so a limit recorded by the ISR is never missed. */
+bool gen_hw_stop_check_limit(void);
+
+/* Stop both axes, preserving any pending limit finish: an axis whose limit termination is
+ * already recorded is left settled (its finish intact for the coordinator's limit branch),
+ * and every other axis is stopped immediately.  Returns true when a pending limit was
+ * found.  Atomic under the generator lock, so a limit recorded by the ISR is never missed.
+ * This is the global-termination counterpart of gen_hw_stop_check_limit: it terminates the
+ * still-moving axes now rather than leaving them to the coordinator. */
+bool gen_hw_stop_preserve_limit(void);
 
 /* Stop one axis (cancel its motion + guide, preserve the in-progress pulse). */
 void gen_hw_stop_axis(int axis);

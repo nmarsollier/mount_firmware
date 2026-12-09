@@ -11,18 +11,20 @@
  * directly on the host.
  */
 
-/* Wire protocol version (CSV). */
-#define PROTO_VERSION 3
+/* Wire protocol version (CSV). MOUNT v4 (checkpoint 5): unified TRACKING (id 6) and retired
+ * id 7 (TRACKING_UPDATE).  The v3→v4 change is a breaking revision: the handshake rejects an
+ * incompatible version with INCOMPATIBLE_PROTOCOL. */
+#define PROTO_VERSION 4
 
-/* Stable command ids (MOUNT v3, ASTRO01_AUDIT.md I.2). */
+/* Stable command ids (MOUNT v4, ASTRO01_AUDIT.md I.2).  id 6 is the unified TRACKING; id 7 is
+ * retired (unassigned). */
 #define PROTO_CMD_HANDSHAKE         0
 #define PROTO_CMD_CAPS              1
 #define PROTO_CMD_STATE             2
 #define PROTO_CMD_CONFIG_GET        3
 #define PROTO_CMD_CONFIG_LIMITS     4
 #define PROTO_CMD_SLEW_TO           5
-#define PROTO_CMD_TRACKING_START    6
-#define PROTO_CMD_TRACKING_UPDATE   7
+#define PROTO_CMD_TRACKING          6
 #define PROTO_CMD_TRACKING_STOP     8
 #define PROTO_CMD_SLEW_AND_TRACK    9
 #define PROTO_CMD_MOVE_AXIS         10
@@ -34,7 +36,7 @@
 #define PROTO_CMD_UNPARK            16
 #define PROTO_CMD_RESET             17
 
-/* Stable result codes (MOUNT v3, ASTRO01_AUDIT.md I.5). */
+/* Stable result codes (MOUNT v4, ASTRO01_AUDIT.md I.5). */
 #define PROTO_RESULT_OK                    0
 #define PROTO_RESULT_INVALID_REQUEST       1
 #define PROTO_RESULT_HANDSHAKE_REQUIRED    2

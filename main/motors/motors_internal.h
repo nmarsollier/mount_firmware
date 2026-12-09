@@ -37,7 +37,6 @@ extern volatile TrackingMode motors_resume_tracking;
 extern volatile bool  motors_slew_and_track_pending;
 extern volatile float motors_slew_and_track_ra_dps;
 extern volatile float motors_slew_and_track_dec_dps;
-extern volatile float motors_slew_and_track_max_dps;
 
 /* MoveAxis continuous-move setpoint (signed deg/s). */
 extern volatile float motors_move_axis_ra_dps;
@@ -96,8 +95,8 @@ MotorResultCode motors_motion_move_axis(float ra_speed, float dec_speed);
  * preserving the other, then publish. */
 MotorResultCode motors_motion_move_axis_rate(int axis, float rate);
 
-/* Arm a PulseGuide correction on one axis.  Independent of the other axis and of
- * tracking.  Refused while admission is closed. */
+/* Arm a PulseGuide correction on one axis.  Requires maintained tracking and no active
+ * manual component on either axis (D28/§12); rejected with INVALID_STATE otherwise. */
 MotorResultCode motors_motion_guide(int axis, float offset_dps, uint32_t duration_ms);
 
 /* ── Unified continuous session ──────────────────────────────────────────── */
@@ -108,17 +107,16 @@ MotorResultCode motors_motion_guide(int axis, float offset_dps, uint32_t duratio
  * velocity, a MoveAxis-initiated session ends once its last correction ends.  The
  * resolution is fixed for the session; the authoritative base and manual components are
  * reset.  The caller holds the control mutex. */
-bool motors_continuous_begin(float max_expected_dps, bool maintained);
+bool motors_continuous_begin(bool maintained);
 
-/* Admit a continuous session: validate the dimensioning input (a non-finite, negative or
- * infeasible value is rejected before any side effect), wait for safe rest, select the
- * resolution and publish the complete initial candidate (base + manual) in one atomic step.
- * `maintained` selects the D23 lifecycle.  The complete initial candidate is validated against
- * the dimensioning-selected resolution before any configuration or movement side effect, so an
+/* Admit a continuous session: wait for safe rest, select the profile-owned resolution and
+ * publish the complete initial candidate (base + manual) in one atomic step.  `maintained`
+ * selects the D23 lifecycle.  The complete initial candidate is validated against the
+ * dimensioning-selected resolution before any configuration or movement side effect, so an
  * ordinary rejected initial request leaves the motor configuration, movement state and
  * previously admitted components untouched.  Refused while another session or a discrete
  * operation is active.  The caller holds the control mutex. */
-MotorResultCode motors_continuous_start(float max_expected_dps, bool maintained,
+MotorResultCode motors_continuous_start(bool maintained,
                                         float base_ra, float base_dec,
                                         float manual_ra, float manual_dec,
                                         uint32_t operation_id);
@@ -167,6 +165,10 @@ void motors_move_axis_expire_check(void);
  * mutex briefly. */
 uint32_t motors_move_axis_auth_id(int axis);
 int64_t motors_move_axis_auth_deadline(int axis);
+#ifdef HOST_TEST
+/* Host-test-only: mark one axis's renewable authorization as expired (deadline in the past). */
+void motors_move_axis_auth_expire_now(int axis);
+#endif
 
 /* ── SlewAndTrack composite (D17) ─────────────────────────────────────────── */
 

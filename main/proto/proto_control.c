@@ -1,5 +1,5 @@
-/* Proto — proto_control.c — TRACKING_START/UPDATE/STOP, MOVE_AXIS and
- * MOVE_AXIS_RENEW (MOUNT v3, ASTRO01_AUDIT.md I.2).
+/* Proto — proto_control.c — TRACKING, TRACKING_STOP, MOVE_AXIS and MOVE_AXIS_RENEW
+ * (MOUNT v4, ASTRO01_AUDIT.md I.2).
  *
  * Continuous-motion setters.  A rejected request is never clamped and never memorised to
  * run later.  MOVE_AXIS_RENEW is one wire request carrying both per-axis authorization
@@ -8,47 +8,25 @@
  */
 #include "proto_internal.h"
 
-/* ── TRACKING_START ──────────────────────────────────────────────── */
+/* ── TRACKING ────────────────────────────────────────────────────── */
 
-void proto_handle_tracking_start(uint32_t id, const proto_csv_field_t *fields, int n) {
-    if (n != 5) {
-        proto_send_result(PROTO_CMD_TRACKING_START, id, PROTO_RESULT_INVALID_REQUEST);
-        return;
-    }
-    float ra = 0.0f, dec = 0.0f, max_exp = 0.0f;
-    if (!proto_csv_field_f32(&fields[2], &ra)
-        || !proto_csv_field_f32(&fields[3], &dec)
-        || !proto_csv_field_f32(&fields[4], &max_exp)) {
-        proto_send_result(PROTO_CMD_TRACKING_START, id, PROTO_RESULT_INVALID_REQUEST);
-        return;
-    }
-    double args[3] = { (double) ra, (double) dec, (double) max_exp };
-    if (!proto_action_admit(PROTO_CMD_TRACKING_START, id, args, 3)) {
-        return;
-    }
-    MotorResultCode rc = motors_tracking_start(ra, dec, max_exp, id);
-    proto_action_finish_result(PROTO_CMD_TRACKING_START, id, args, 3, rc);
-}
-
-/* ── TRACKING_UPDATE ─────────────────────────────────────────────── */
-
-void proto_handle_tracking_update(uint32_t id, const proto_csv_field_t *fields, int n) {
+void proto_handle_tracking(uint32_t id, const proto_csv_field_t *fields, int n) {
     if (n != 4) {
-        proto_send_result(PROTO_CMD_TRACKING_UPDATE, id, PROTO_RESULT_INVALID_REQUEST);
+        proto_send_result(PROTO_CMD_TRACKING, id, PROTO_RESULT_INVALID_REQUEST);
         return;
     }
     float ra = 0.0f, dec = 0.0f;
     if (!proto_csv_field_f32(&fields[2], &ra)
         || !proto_csv_field_f32(&fields[3], &dec)) {
-        proto_send_result(PROTO_CMD_TRACKING_UPDATE, id, PROTO_RESULT_INVALID_REQUEST);
+        proto_send_result(PROTO_CMD_TRACKING, id, PROTO_RESULT_INVALID_REQUEST);
         return;
     }
     double args[2] = { (double) ra, (double) dec };
-    if (!proto_action_admit(PROTO_CMD_TRACKING_UPDATE, id, args, 2)) {
+    if (!proto_action_admit(PROTO_CMD_TRACKING, id, args, 2)) {
         return;
     }
-    MotorResultCode rc = motors_tracking_update(ra, dec);
-    proto_action_finish_result(PROTO_CMD_TRACKING_UPDATE, id, args, 2, rc);
+    MotorResultCode rc = motors_tracking_start(ra, dec, id);
+    proto_action_finish_result(PROTO_CMD_TRACKING, id, args, 2, rc);
 }
 
 /* ── TRACKING_STOP ──────────────────────────────────────────────── */

@@ -38,7 +38,7 @@ static inline int proto_geometry_wire(GeometryKind g) {
     return (g == GEOMETRY_GERMAN) ? 0 : 1;
 }
 
-/* Map an internal MotorResultCode to the stable MOUNT v3 wire result code.  The internal
+/* Map an internal MotorResultCode to the stable MOUNT v4 wire result code.  The internal
  * enum values are never serialized directly (D36/I.5). */
 static inline uint8_t proto_motor_result_code(MotorResultCode rc) {
     switch (rc) {
@@ -82,14 +82,14 @@ proto_idem_result_t proto_action_lookup(uint32_t id, uint8_t cmd,
                                         const char **response_out);
 void proto_action_record(uint32_t id, uint8_t cmd,
                          const double *args, uint8_t nargs, const char *response);
-/* Maximum cached write-command argument count (SLEW_AND_TRACK carries 5).  Every lookup and
+/* Maximum cached write-command argument count (SLEW_AND_TRACK carries 4).  Every lookup and
  * record path bounds-checks nargs against this before copying or comparing (E490). */
-#define PROTO_IDEM_MAX_ARGS 5
+#define PROTO_IDEM_MAX_ARGS 4
 /* True when `id` is cached under a different command — a collision that must be
  * rejected regardless of which command carries it. */
 bool proto_id_collides(uint32_t id, uint8_t cmd);
 
-/* Cached write-command admission helpers (all 14 MOUNT v3 writes are cached, PROTO01_COMMON
+/* Cached write-command admission helpers (all 13 MOUNT v4 writes are cached, PROTO01_COMMON
  * §4).  `proto_action_admit` emits the recorded complete response on replay, or
  * INVALID_REQUEST on a collision, and returns false in both cases; on a miss it returns true
  * and the caller executes, builds the complete response line and calls
@@ -129,8 +129,7 @@ void proto_handle_state(uint32_t id, const proto_csv_field_t *fields, int n);
 void proto_handle_config_get(uint32_t id, const proto_csv_field_t *fields, int n);
 void proto_handle_config_limits(uint32_t id, const proto_csv_field_t *fields, int n);
 void proto_handle_slew_to(uint32_t id, const proto_csv_field_t *fields, int n);
-void proto_handle_tracking_start(uint32_t id, const proto_csv_field_t *fields, int n);
-void proto_handle_tracking_update(uint32_t id, const proto_csv_field_t *fields, int n);
+void proto_handle_tracking(uint32_t id, const proto_csv_field_t *fields, int n);
 void proto_handle_tracking_stop(uint32_t id, const proto_csv_field_t *fields, int n);
 void proto_handle_slew_and_track(uint32_t id, const proto_csv_field_t *fields, int n);
 void proto_handle_move_axis(uint32_t id, const proto_csv_field_t *fields, int n);

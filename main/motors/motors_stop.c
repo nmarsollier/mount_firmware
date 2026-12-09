@@ -49,6 +49,15 @@ void motors_control_unlock(void) {
  * confirmed and admission is left closed — never reopened without rest.
  */
 MotorResultCode motors_stop_and_wait(void) {
+    /* A limit termination already pending in the generator is a safety event in
+     * progress: stop every still-moving axis now and preserve the limited axis's finish
+     * for the coordinator's limit branch, deferring (BUSY) so the ordinary stop never
+     * erases or downgrades the LIMIT outcome (D18/K.3.137/K.3.138).  Called under the
+     * control mutex, so no motion can be admitted between this check and the stop below. */
+    if (gen_hw_stop_preserve_limit()) {
+        return MOTOR_ERR_BUSY;
+    }
+
     /* STOP must remain capable of terminating movement even while ERROR is latched
      * (D25): always close admission and stop the generator, but never clear the fault
      * latch, restore position certainty or resume tracking here. */

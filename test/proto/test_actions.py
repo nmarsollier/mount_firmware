@@ -1,4 +1,4 @@
-"""ACT — Absolute finite positioning and the SlewAndTrack composite (MOUNT v3).
+"""ACT — Absolute finite positioning and the SlewAndTrack composite (MOUNT v4).
 
 Relative movement was removed (D14): the gateway computes absolute destinations, so these
 tests exercise SLEW_TO signed absolute positioning on both axes and the SLEW_AND_TRACK
@@ -27,7 +27,7 @@ def test_slew_to_signed_absolute(proto, ra, dec):
 
 def test_slew_and_track_composite(proto):
     """SLEW_AND_TRACK positions then establishes maintained tracking."""
-    proto.slew_and_track(5.0, 3.0, 0.004, 0.0, 1.0)
+    proto.slew_and_track(5.0, 3.0, 0.004, 0.0)
     wait_not_moving(proto)
     st = proto.state()
     assert st["state"] == "tracking"

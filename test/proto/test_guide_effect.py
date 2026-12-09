@@ -1,4 +1,4 @@
-"""GUIDE-effect — a signed timed correction moves the axis by velocity × duration (MOUNT v3).
+"""GUIDE-effect — a signed timed correction moves the axis by velocity × duration (MOUNT v4).
 
 The mechanical displacement of a PULSE_GUIDE is asserted in degrees.  Celestial direction
 (which signed velocity a north/south/east/west correction maps to), the default guide rate and
@@ -24,7 +24,7 @@ def _quiet(proto):
 def _measure_pulse(proto, axis, velocity, duration_ms):
     """Issue one signed timed correction and return the executed axis degree displacement."""
     key = "ra_deg" if axis == "ra" else "dec_deg"
-    proto.tracking_start(0.004, 0.0, 1.0)
+    proto.tracking(0.004, 0.0)
     start = axis_position(proto)[key]
     proto.pulse_guide(axis, velocity, duration_ms)
     time.sleep(duration_ms / 1000.0 + 0.5)   # let the pulse finish
@@ -62,7 +62,7 @@ def test_pulse_sign_moves_signed_direction(proto, axis, sign):
 
 def test_pulse_preserves_position_exact(proto):
     """A signed correction does not lose the executed position reference."""
-    proto.tracking_start(0.004, 0.0, 1.0)
+    proto.tracking(0.004, 0.0)
     proto.pulse_guide("ra", 0.5, 200)
     time.sleep(0.7)
     st = proto.state()

@@ -326,6 +326,18 @@ CDC (test/proto) debe preservarla obligatoriamente:
 
 Cualquier violacion de estas reglas se trata como defecto critico de seguridad.
 
+## Regla de testing — validacion incremental (ejecucion del agente)
+
+Durante la implementacion y las correcciones de revision, el agente compila solo los
+componentes afectados y ejecuta unicamente las pruebas directamente relevantes al cambio y sus
+dependencias, usando **NRM-HA** como perfil por defecto; los perfiles adicionales solo se
+ejecutan cuando el cambio afecta su configuracion mecanica o su comportamiento dependiente del
+perfil. El agente **no** ejecuta `make -C test/host test-all`, la suite completa de regresion
+ni la validacion multi-perfil, ni repite pruebas de protocolo no afectadas, y reporta los
+comandos exactos y sus resultados, distinguiendo validacion enfocada de validacion completa de
+regresion. El **propietario** ejecuta las suites completas de regresion en la aceptacion de cada
+checkpoint y en la integracion final. Ver `docs/VALIDATION.md`.
+
 ## Convenciones de Codigo
 
 - **Lenguaje**: C (no C++)

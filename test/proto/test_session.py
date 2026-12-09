@@ -1,4 +1,4 @@
-"""SESSION — a long mixed mechanical session stays coherent (MOUNT v3).
+"""SESSION — a long mixed mechanical session stays coherent (MOUNT v4).
 
 The session exercises the mechanical operations available over the wire — a maintained
 tracking session, a signed timed correction, finite positioning, park/unpark and a return to
@@ -26,7 +26,7 @@ def _unpark(proto):
 
 def test_prolonged_mixed_session(proto):
     """Tracking + signed correction + finite positioning + park + return to origin."""
-    proto.tracking_start(TRACK_DPS, 0.0, 1.0)
+    proto.tracking(TRACK_DPS, 0.0)
     st = proto.state()
     assert st["state"] == "tracking"
     assert st["tracking_maintained"] is True

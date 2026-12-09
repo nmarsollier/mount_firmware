@@ -1,5 +1,5 @@
 /* Proto — proto_action.c — SLEW_TO, SLEW_AND_TRACK, PULSE_GUIDE, STOP, SET_HOME,
- * PARK, UNPARK and RESET (MOUNT v3, ASTRO01_AUDIT.md I.2).
+ * PARK, UNPARK and RESET (MOUNT v4, ASTRO01_AUDIT.md I.2).
  *
  * Every cached write command shares the bounded idempotency ring: a retried
  * (id, cmd, args) replays the recorded complete response instead of re-executing, and a
@@ -98,26 +98,24 @@ void proto_handle_slew_to(uint32_t id, const proto_csv_field_t *fields, int n) {
 /* ── SLEW_AND_TRACK ───────────────────────────────────────────────── */
 
 void proto_handle_slew_and_track(uint32_t id, const proto_csv_field_t *fields, int n) {
-    if (n != 7) {
+    if (n != 6) {
         proto_send_result(PROTO_CMD_SLEW_AND_TRACK, id, PROTO_RESULT_INVALID_REQUEST);
         return;
     }
-    float ra = 0.0f, dec = 0.0f, tra = 0.0f, tdec = 0.0f, max_exp = 0.0f;
+    float ra = 0.0f, dec = 0.0f, tra = 0.0f, tdec = 0.0f;
     if (!proto_csv_field_f32(&fields[2], &ra)
         || !proto_csv_field_f32(&fields[3], &dec)
         || !proto_csv_field_f32(&fields[4], &tra)
-        || !proto_csv_field_f32(&fields[5], &tdec)
-        || !proto_csv_field_f32(&fields[6], &max_exp)) {
+        || !proto_csv_field_f32(&fields[5], &tdec)) {
         proto_send_result(PROTO_CMD_SLEW_AND_TRACK, id, PROTO_RESULT_INVALID_REQUEST);
         return;
     }
-    double args[5] = { (double) ra, (double) dec, (double) tra, (double) tdec,
-                       (double) max_exp };
-    if (!proto_action_admit(PROTO_CMD_SLEW_AND_TRACK, id, args, 5)) {
+    double args[4] = { (double) ra, (double) dec, (double) tra, (double) tdec };
+    if (!proto_action_admit(PROTO_CMD_SLEW_AND_TRACK, id, args, 4)) {
         return;
     }
-    MotorResultCode rc = motors_slew_and_track(ra, dec, tra, tdec, max_exp, id);
-    proto_action_finish_result(PROTO_CMD_SLEW_AND_TRACK, id, args, 5, rc);
+    MotorResultCode rc = motors_slew_and_track(ra, dec, tra, tdec, id);
+    proto_action_finish_result(PROTO_CMD_SLEW_AND_TRACK, id, args, 4, rc);
 }
 
 /* ── PULSE_GUIDE ─────────────────────────────────────────────────── */

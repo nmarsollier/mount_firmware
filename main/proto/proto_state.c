@@ -1,4 +1,4 @@
-/* Proto — proto_state.c — STATE: a coherent 18-field snapshot (MOUNT v3, ASTRO01_AUDIT.md I.7).
+/* Proto — proto_state.c — STATE: a coherent 18-field snapshot (MOUNT v4, ASTRO01_AUDIT.md I.7).
  *
  * Every field is read through the single motors-level snapshot accessor
  * (`motors_state_snapshot`), so the executed positions, component indicators, lifecycle and

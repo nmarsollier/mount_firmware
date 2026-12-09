@@ -1,11 +1,11 @@
-"""CAPS — device identity and capabilities for the gateway translation (MOUNT v3).
+"""CAPS — device identity and capabilities for the gateway translation (MOUNT v4).
 
 This is the ONE test that knows the specific mount it is validating: it checks
 every parameter the firmware declares against the independent expected values in
 profiles.py (``expected_profile``).  If the firmware reports a wrong capability or
 parameter this test fails — which is why it is never subject to capability-driven
 deselection, and why a wrongly-declared capability cannot silently hide a
-regression by excluding other tests.  MOUNT v3 exposes mechanical capabilities only
+regression by excluding other tests.  MOUNT v4 exposes mechanical capabilities only
 (D31): no gear reduction, full-step angle, canonical resolution, MRES or speed tables.
 """
 

@@ -130,7 +130,7 @@ class HomeExactTests(unittest.TestCase):
         h = self.h
         h.lib.host_set_ra_steps(40)
         h.lib.host_set_dec_steps(-30)
-        self.assertEqual(h.lib.host_tracking_start(0.0, 0.0, 1.0, 7), 0)
+        self.assertEqual(h.lib.host_tracking_start(0.0, 0.0, 7), 0)
         self.assertEqual(h.lib.host_status(), STATUS_TRACKING)
         self.assertEqual(h.lib.host_set_home(), MOTOR_ERR_NOT_READY)
         self.assertEqual(h.lib.host_status(), STATUS_TRACKING,

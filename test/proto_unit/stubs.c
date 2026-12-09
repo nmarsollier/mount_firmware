@@ -134,20 +134,15 @@ MotorResultCode motors_slew_to(float ra, float dec, uint32_t op_id) {
 }
 
 MotorResultCode motors_slew_and_track(float ra, float dec, float tra, float tdec,
-                                      float max_exp, uint32_t op_id) {
-    (void) ra; (void) dec; (void) tra; (void) tdec; (void) max_exp; (void) op_id;
+                                      uint32_t op_id) {
+    (void) ra; (void) dec; (void) tra; (void) tdec; (void) op_id;
     g_slew_and_track_calls++;
     return MOTOR_OK;
 }
 
-MotorResultCode motors_tracking_start(float ra, float dec, float max_exp, uint32_t op_id) {
-    (void) ra; (void) dec; (void) max_exp; (void) op_id;
+MotorResultCode motors_tracking_start(float ra, float dec, uint32_t op_id) {
+    (void) ra; (void) dec; (void) op_id;
     g_tracking_start_calls++;
-    return MOTOR_OK;
-}
-
-MotorResultCode motors_tracking_update(float ra, float dec) {
-    (void) ra; (void) dec;
     return MOTOR_OK;
 }
 

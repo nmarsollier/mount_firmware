@@ -28,7 +28,6 @@ volatile TrackingMode motors_resume_tracking = TRACKING_NONE;
 volatile bool  motors_slew_and_track_pending = false;
 volatile float motors_slew_and_track_ra_dps = 0.0f;
 volatile float motors_slew_and_track_dec_dps = 0.0f;
-volatile float motors_slew_and_track_max_dps = 0.0f;
 
 /* Close admission and clear the transient motion state. */
 static void admission_close_unlocked(void) {
@@ -38,7 +37,6 @@ static void admission_close_unlocked(void) {
     motors_slew_and_track_pending = false;
     motors_slew_and_track_ra_dps = 0.0f;
     motors_slew_and_track_dec_dps = 0.0f;
-    motors_slew_and_track_max_dps = 0.0f;
     motors_manual_move = false;
     motors_saved_tracking = TRACKING_NONE;
 }

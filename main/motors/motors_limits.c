@@ -184,7 +184,12 @@ MotorResultCode motors_set_current_as_home(void) {
     if (!motors_control_lock()) {
         return MOTOR_ERR_HARDWARE_ERROR;
     }
-    /* SET_HOME requires REST; a latched ERROR, SLEWING, TRACKING or PARKED is refused. */
+    /* SET_HOME requires REST.  A latched ERROR (active hardware fault) is rejected and
+     * preserved; SLEWING, TRACKING or PARKED is refused without side effects (D28/C.6). */
+    if (motors_status_is_error(motors_state.status)) {
+        motors_control_unlock();
+        return MOTOR_ERR_HARDWARE_ERROR;
+    }
     if (motors_state.status != MOTORS_STATUS_READY) {
         motors_control_unlock();
         return MOTOR_ERR_NOT_READY;
@@ -319,19 +324,32 @@ bool motors_limits_reset(void) {
 }
 
 /* Set explicit operational limits from a complete four-limit candidate (CONFIG_LIMITS,
- * C.6).  Requires REST; validates finite, ordered and within the per-axis mechanical
- * envelope before applying or persisting anything (atomic rejection).  Returns
- * MOTOR_ERR_NOT_READY when not at rest and MOTOR_ERR_OUT_OF_RANGE on an invalid candidate.
- * The generator limits are re-applied at the next motion (no motion runs at REST). */
+ * C.6).  Admitted from REST and PARKED (configuration, not motion — a success from PARKED
+ * preserves PARKED); rejected from SLEWING, TRACKING and ERROR (the fault is preserved).
+ * Validates finite, ordered and within the per-axis mechanical envelope before applying or
+ * persisting anything (atomic rejection).  Returns MOTOR_ERR_NOT_READY when not at rest or
+ * parked and MOTOR_ERR_OUT_OF_RANGE on an invalid candidate.  The generator limits are
+ * re-applied at the next motion (no motion runs at REST or PARKED). */
 MotorResultCode motors_set_limits(float ra_min, float ra_max, float dec_min, float dec_max) {
     if (!motors_control_lock()) {
         return MOTOR_ERR_HARDWARE_ERROR;
     }
-    if (motors_state.status != MOTORS_STATUS_READY) {
+    if (motors_status_is_error(motors_state.status)) {
+        motors_control_unlock();
+        return MOTOR_ERR_HARDWARE_ERROR;
+    }
+    if (motors_state.status != MOTORS_STATUS_READY
+        && motors_state.status != MOTORS_STATUS_PARKED) {
         motors_control_unlock();
         return MOTOR_ERR_NOT_READY;
     }
     bool ok = apply_limits_if_valid(ra_min, ra_max, dec_min, dec_max);
+    /* A concurrent fault (terminal) is distinguished from an ordinary invalid candidate:
+     * the limits were never modified, but the failure is a hardware fault, not a rejection. */
+    if (!ok && motors_status_is_error(motors_state.status)) {
+        motors_control_unlock();
+        return MOTOR_ERR_HARDWARE_ERROR;
+    }
     motors_control_unlock();
     return ok ? MOTOR_OK : MOTOR_ERR_OUT_OF_RANGE;
 }

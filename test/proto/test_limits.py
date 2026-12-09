@@ -1,4 +1,4 @@
-"""LIMITS — operational limit configuration and enforcement (CONFIG_LIMITS, MOUNT v3).
+"""LIMITS — operational limit configuration and enforcement (CONFIG_LIMITS, MOUNT v4).
 
 Both tests modify operational limits and run only with --allow-limit-modification.
 """

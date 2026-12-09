@@ -17,7 +17,7 @@ def _stop(proto):
 @pytest.mark.parametrize("axis", ["ra", "dec"])
 def test_manual_correction_preserves_tracking(proto, axis):
     """A manual correction on either axis preserves the maintained session."""
-    proto.tracking_start(0.004, 0.0, 1.0)
+    proto.tracking(0.004, 0.0)
     proto.move_axis(axis, 0.5)
     st = proto.state()
     assert st["state"] == "tracking"
@@ -29,7 +29,7 @@ def test_manual_correction_preserves_tracking(proto, axis):
 
 def test_simultaneous_manual_corrections(proto):
     """Simultaneous manual corrections on both axes preserve the session."""
-    proto.tracking_start(0.004, 0.0, 1.0)
+    proto.tracking(0.004, 0.0)
     proto.move_axis("ra", 0.3)
     proto.move_axis("dec", -0.3)
     st = proto.state()
@@ -45,7 +45,7 @@ def test_simultaneous_manual_corrections(proto):
 @pytest.mark.parametrize("axis,vel", [("ra", 0.5), ("ra", -0.5), ("dec", 0.5), ("dec", -0.5)])
 def test_signed_timed_correction_preserves_tracking(proto, axis, vel):
     """A signed timed correction on either axis preserves the maintained session."""
-    proto.tracking_start(0.004, 0.0, 1.0)
+    proto.tracking(0.004, 0.0)
     proto.pulse_guide(axis, vel, 200)
     st = proto.state()
     assert st["state"] == "tracking"
@@ -57,7 +57,7 @@ def test_signed_timed_correction_preserves_tracking(proto, axis, vel):
 
 def test_manual_cancellation_preserves_tracking(proto):
     """Manual cancellation (and redundant cancellation) preserves the maintained session."""
-    proto.tracking_start(0.004, 0.0, 1.0)
+    proto.tracking(0.004, 0.0)
     proto.move_axis("ra", 0.5)
     proto.move_axis("ra", 0.0)   # cancel; tracking remains
     st = proto.state()
@@ -72,7 +72,7 @@ def test_manual_cancellation_preserves_tracking(proto):
                                       ("dec", "pulse_guide_dec_active")])
 def test_pulse_guide_expiry_preserves_tracking(proto, axis, key):
     """A timed correction that runs to its natural end leaves the maintained session intact."""
-    proto.tracking_start(0.004, 0.0, 1.0)
+    proto.tracking(0.004, 0.0)
     proto.pulse_guide(axis, 0.5, 300)
     wait_until(lambda: proto.state(),
                lambda st: st[key] is False,
@@ -85,7 +85,7 @@ def test_pulse_guide_expiry_preserves_tracking(proto, axis, key):
 
 def test_manual_cancellation_preserves_timed_correction(proto):
     """Cancelling a manual correction does not cancel an unrelated timed correction (E512)."""
-    proto.tracking_start(0.004, 0.0, 1.0)
+    proto.tracking(0.004, 0.0)
     proto.pulse_guide("dec", 0.5, 1000)   # timed correction on DEC
     proto.move_axis("ra", 0.5)            # manual correction on RA
     proto.move_axis("ra", 0.0)            # cancel the manual correction (RA only)

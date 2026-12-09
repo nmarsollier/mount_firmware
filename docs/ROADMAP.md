@@ -67,6 +67,29 @@ in **analysis**; see
 [`docs/analysis/ASTRO01_7_5_5_INTEGRATED_VALIDATION_ANALYSIS.md`](analysis/ASTRO01_7_5_5_INTEGRATED_VALIDATION_ANALYSIS.md).
 Its execution is not authorized.
 
+The **MOUNT v4 firmware** implementation proceeds in six authorized checkpoints (firmware C
+first, Go/protocol later): 1. Continuous configuration and unified TRACKING (**checkpoint 1
+complete and owner-validated** — audit K.3.133); 2. MoveAxis and PulseGuide interaction
+(**complete and owner-validated** — audit K.3.135, K.3.137); 3. Finite-positioning transitions
+(**complete and owner-validated** — audit K.3.134, K.3.138); 4. Control operations
+(**complete and owner-validated** — audit K.3.139); 5. MOUNT v4 protocol consolidation
+(**implemented, pending owner validation** — audit K.3.140); 6. Complete firmware validation
+(**read-only audit complete, pending final owner acceptance** — audit K.3.141). The MOUNT v4
+mechanical firmware implementation is **complete, pending final owner acceptance**; checkpoint 5
+awaits the owner's regression results, and checkpoint 6 is not closed before owner acceptance.
+
+**Checkpoint-5 note (protocol v4).** The firmware now speaks MOUNT protocol v4 (`proto = 4`):
+command id 6 is the unified `TRACKING` (two velocity parameters) and id 7 (`TRACKING_UPDATE`) is
+retired and unassigned. This is a breaking revision requiring coordinated firmware and gateway
+deployment; the temporary incompatibility with the existing v3 gateway is intentional during
+development and must not be operationally deployed before the coordinated activation increment
+(ASTRO01.7.6).
+
+**Checkpoint-3 carry-over (D18 compliance defect — audit K.3.134).** Resolved in checkpoint 3
+(K.3.138): a finite axis truncated by an unexpected limit now reports `GEN_FINISH_LIMIT` as soon as it
+is clamped and settled, so the coordinator stops the other axis immediately rather than waiting for the
+originally planned trajectory to expire.
+
 Remaining ASTRO01 increments (preserved, not begun):
 
 - **ASTRO01.7.6** — astronomical activation and the single coordinated operational
@@ -81,10 +104,15 @@ all three mounts; MA04 physical drift diagnosis/closure; MA05 mechanical validat
 under load; the experimental `max_continuous_dps` ceiling and the 250 ms/100 ms
 authorization timing.
 
-**Next action.** Resume the ASTRO01.7.5.5 **analysis** (not execution) — the integrated
-validation plan (validation matrix, reusable infrastructure, timing-measurement
-methodology, physical prerequisites, owner-side commands). No production or test change
-is authorized; ASTRO01.7.6 is not begun.
+**Next action.** ASTRO01.7.5.5 — the owner has prioritised the **complete migration of the
+historical functional integration suite** to the Go gateway as a functional regression
+reference (analysis §22, audit K.3.94). The inventory and traceability matrix are complete;
+the missing coverage (skipped Alpaca astronomical cases, movement-during-maintained-tracking,
+frontend/gateway consumer coverage) and the migration sequence are scoped, pending owner
+approval of the migration scope before test implementation. The blocking regressions
+(joystick/GOTO/HOME during tracking, missing RA/DEC/LST) remain open. ASTRO01.7.6 is not
+begun until the required integration coverage and the blocking regressions are resolved and
+validated.
 
 ## Historical and normative references
 

@@ -1,4 +1,4 @@
-"""GUI — timed corrections (PULSE_GUIDE, MOUNT v3).
+"""GUI — timed corrections (PULSE_GUIDE, MOUNT v4).
 
 PULSE_GUIDE is the signed-velocity timed correction on one axis, admitted while a maintained
 tracking session is active (D28).  Celestial direction (north/south/east/west) and guide-rate
@@ -18,7 +18,7 @@ def _quiet(proto):
 
 
 def _tracking(proto):
-    proto.tracking_start(0.004, 0.0, 1.0)
+    proto.tracking(0.004, 0.0)
     assert proto.state()["state"] == "tracking"
 
 

@@ -17,7 +17,7 @@ PROD_INC := -I$(ROOT)/main -I$(ROOT)/main/mount \
             -I$(ROOT)/main/motors -I$(ROOT)/main/tmc -I$(ROOT)/main/utils \
             -I$(ROOT)/main/profiles -I$(ROOT)/main/geometry -I$(ROOT)/main/motion
 
-CFLAGS := -shared -fPIC -std=c11 -O2 -Wall -Wextra $(STUB_INC) $(PROD_INC)
+CFLAGS := -shared -fPIC -std=c11 -O2 -Wall -Wextra -DHOST_TEST $(STUB_INC) $(PROD_INC)
 
 MOTOR_SRCS := \
   motors_current_state.c motors_enter_error_state.c motors_get_tracking_speed.c \

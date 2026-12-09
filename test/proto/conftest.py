@@ -1,4 +1,4 @@
-"""Fixtures and helpers for the MOUNT v3 serial protocol suite (all mounts).
+"""Fixtures and helpers for the MOUNT v4 serial protocol suite (all mounts).
 
 Test selection is driven by the capabilities the mount declares via CAPS:
 
@@ -9,7 +9,7 @@ Test selection is driven by the capabilities the mount declares via CAPS:
 
 A test declares its requirements with ``@pytest.mark.requires`` (boolean
 capabilities) and ``@pytest.mark.geometry`` (declared geometry); when the
-connected mount does not satisfy them the test is skipped with a reason.  MOUNT v3
+connected mount does not satisfy them the test is skipped with a reason.  MOUNT v4
 exposes mechanical capabilities and executed positions only (D31/D32): positions
 are asserted in degrees, never canonical steps; there is no astronomical
 coordinate, site/time or tracking-mode logic in this harness.
@@ -26,9 +26,9 @@ import profiles
 
 PROFILE_PATH = os.path.join(os.path.dirname(__file__), "profile.json")
 
-# ── deferred astronomical CDC tests (MOUNT v3 moved astronomy to the gateway) ─
+# ── deferred astronomical CDC tests (MOUNT v4 moved astronomy to the gateway) ─
 #
-# MOUNT v3 removes astronomical coordinates, site/time, sidereal time, celestial guide
+# MOUNT v4 removes astronomical coordinates, site/time, sidereal time, celestial guide
 # directions, tracking modes and pier-side from the wire (D06/D07/D08/D34).  The CDC tests
 # that asserted those v2 behaviours are preserved on disk (their historical coverage is
 # mapped in docs/audit/ASTRO01_AUDIT.md) but are excluded from collection: their requirements are
@@ -154,7 +154,7 @@ def _incompatible_reason(node, caps):
     """Return a skip reason when the node's markers are incompatible with caps."""
     marker = node.get_closest_marker("requires")
     if marker:
-        # MOUNT v3 CAPS carries no boolean capability flags: capability tests use
+        # MOUNT v4 CAPS carries no boolean capability flags: capability tests use
         # geometry/limits, so `requires` markers are no longer meaningful here.
         pass
     marker = node.get_closest_marker("geometry")
@@ -197,7 +197,7 @@ def wait_slewing(proto, timeout=10):
 def wait_manual_active(proto, axis, timeout=10):
     """Wait until the given axis's MoveAxis manual component is active.
 
-    MOUNT v3 does not report the high-level state as SLEWING for a MoveAxis-initiated continuous
+    MOUNT v4 does not report the high-level state as SLEWING for a MoveAxis-initiated continuous
     session (the session is TRACKING); the per-axis manual-component flag is the authoritative
     indicator that MOVE_AXIS was admitted and the manual correction is running.  ``axis`` is
     ``"ra"`` or ``"dec"``.
@@ -239,7 +239,7 @@ def wait_not_moving(proto, timeout=90):
 # ── mechanical position helpers ───────────────────────────────────
 
 def axis_position(proto):
-    """Executed mechanical axis position in degrees (MOUNT v3 STATE)."""
+    """Executed mechanical axis position in degrees (MOUNT v4 STATE)."""
     st = proto.state()
     return {"ra_deg": st["ra_deg"], "dec_deg": st["dec_deg"]}
 

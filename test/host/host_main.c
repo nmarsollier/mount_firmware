@@ -241,6 +241,8 @@ int host_canonical_microsteps(void) {
  * check the per-mount max speeds against the declared values. */
 float host_max_slew_dps(void) { return mount_profile.max_slew_dps; }
 float host_max_continuous_dps(void) { return mount_profile.max_continuous_dps; }
+float host_max_manual_dps(void) { return mount_profile.max_manual_dps; }
+float host_continuous_mres_dps(void) { return mount_profile.continuous_mres_dps; }
 
 /* Mechanical scale floats — for tests that must reproduce the selector's STEP
  * rate exactly (float precision matters at the pulse-budget boundary). */
@@ -350,6 +352,25 @@ int host_tracking_maintained(void) {
     }
     return snap.tracking_maintained ? 1 : 0;
 }
+
+/* Per-axis observability from the coherent snapshot: the admitted effective velocity
+ * (base + manual + timed) and the manual-component active flag. */
+float host_ra_velocity_dps(void) {
+    motors_state_snapshot_t snap;
+    return motors_state_snapshot(&snap) ? snap.ra_velocity_dps : 0.0f;
+}
+float host_dec_velocity_dps(void) {
+    motors_state_snapshot_t snap;
+    return motors_state_snapshot(&snap) ? snap.dec_velocity_dps : 0.0f;
+}
+int host_move_axis_ra_active(void) {
+    motors_state_snapshot_t snap;
+    return motors_state_snapshot(&snap) ? (snap.move_axis_ra_active ? 1 : 0) : 0;
+}
+int host_move_axis_dec_active(void) {
+    motors_state_snapshot_t snap;
+    return motors_state_snapshot(&snap) ? (snap.move_axis_dec_active ? 1 : 0) : 0;
+}
 int host_has_hardware_fault(void) { return motors_has_hardware_fault() ? 1 : 0; }
 int host_fault_reason(void) { return (int) gen_hw_fault_reason(); }
 /* Active generator fault latch (s_fault), distinct from the captured reason: the
@@ -403,13 +424,13 @@ int host_slew_to_angle(float ra_deg, float dec_deg, int speed_rate) {
 
 /* ── Unified continuous-motion test surface (E450/E451/D22/D23) ──────────── */
 
-/* Begin a maintained continuous session dimensioned by max_expected_dps, using the
+/* Begin a maintained continuous session (profile-owned dimensioning), using the
  * production session admission (resolution, chopper, state). */
-int host_continuous_begin(float max_expected_dps) {
+int host_continuous_begin(void) {
     if (!motors_control_lock()) {
         return 0;
     }
-    MotorResultCode rc = motors_continuous_start(max_expected_dps, true, 0.0f, 0.0f, 0.0f, 0.0f, 0);
+    MotorResultCode rc = motors_continuous_start(true, 0.0f, 0.0f, 0.0f, 0.0f, 0);
     motors_control_unlock();
     return rc == MOTOR_OK ? 1 : 0;
 }
@@ -417,11 +438,11 @@ int host_continuous_begin(float max_expected_dps) {
 /* Begin a MoveAxis-initiated (non-maintained) continuous session with an initial manual
  * correction.  The production session admission validates the initial candidate before any
  * side effect, so a rejected candidate leaves the configuration and movement state intact. */
-int host_continuous_begin_moveaxis(float max_expected_dps, float manual_ra, float manual_dec) {
+int host_continuous_begin_moveaxis(float manual_ra, float manual_dec) {
     if (!motors_control_lock()) {
         return MOTOR_ERR_HARDWARE_ERROR;
     }
-    MotorResultCode rc = motors_continuous_start(max_expected_dps, false, 0.0f, 0.0f,
+    MotorResultCode rc = motors_continuous_start(false, 0.0f, 0.0f,
                                                  manual_ra, manual_dec, 0);
     motors_control_unlock();
     return (int) rc;
@@ -484,6 +505,56 @@ int64_t host_move_axis_auth_deadline(int axis) {
     return motors_move_axis_auth_deadline(axis);
 }
 
+/* Test-only: expire one axis's renewable authorization immediately. */
+void host_move_axis_expire_now(int axis) {
+    motors_move_axis_auth_expire_now(axis);
+}
+
+/* Test-only: force a non-finite axis's limit finish. */
+void host_gen_force_limit_finish(int axis) {
+    gen_hw_force_limit_finish(axis);
+}
+
+/* Test-only: atomically (under the control mutex) force a limit finish and expire the
+ * authorization, so the coordinator observes both in its next poll — a deterministic
+ * reproduction of the "limit occurred, then expiry processed before finalize" ordering. */
+void host_force_limit_and_expire(int axis) {
+    if (!motors_control_lock()) {
+        return;
+    }
+    gen_hw_force_limit_finish(axis);
+    motors_move_axis_auth_expire_now(axis);
+    motors_control_unlock();
+}
+
+/* Test-only: force a limit finish and run the shared STOP/PARK stop body
+ * (motors_stop_and_wait) under one control-mutex acquisition, so the coordinator cannot
+ * process the injected limit before the stop observes it.  Returns the stop-body result
+ * (MOTOR_ERR_BUSY when the limit was pending). */
+int host_force_limit_and_stop_and_wait(int axis) {
+    if (!motors_control_lock()) {
+        return (int) MOTOR_ERR_HARDWARE_ERROR;
+    }
+    gen_hw_force_limit_finish(axis);
+    MotorResultCode rc = motors_stop_and_wait();
+    motors_control_unlock();
+    return (int) rc;
+}
+
+/* Test-only: force a limit finish and run the same pending-limit check motors_tracking_stop
+ * performs (gen_hw_stop_preserve_limit) under one control-mutex acquisition, so the
+ * coordinator cannot process the injected limit first.  Returns MOTOR_ERR_BUSY when the limit
+ * was pending. */
+int host_force_limit_and_tracking_stop(int axis) {
+    if (!motors_control_lock()) {
+        return (int) MOTOR_ERR_HARDWARE_ERROR;
+    }
+    gen_hw_force_limit_finish(axis);
+    bool pending = gen_hw_stop_preserve_limit();
+    motors_control_unlock();
+    return pending ? (int) MOTOR_ERR_BUSY : (int) MOTOR_OK;
+}
+
 /* Read the monotonic time source used by the authorization deadline (test observability). */
 int64_t host_time_now_us(void) {
     return esp_timer_get_time();
@@ -492,12 +563,19 @@ int64_t host_time_now_us(void) {
 /* ── SlewAndTrack composite test surface (D17) ────────────────────────────── */
 
 /* Admit the complete SlewAndTrack operation (absolute mechanical destination + explicit
- * maintained tracking parameters), with an originating operation id. */
+ * maintained tracking parameters), with an originating operation id.  The continuous
+ * dimensioning is profile-owned. */
 int host_slew_and_track(float ra_deg, float dec_deg,
-                        float track_ra, float track_dec, float max_dps,
+                        float track_ra, float track_dec,
                         unsigned int operation_id) {
-    return (int) motors_slew_and_track(ra_deg, dec_deg, track_ra, track_dec, max_dps,
+    return (int) motors_slew_and_track(ra_deg, dec_deg, track_ra, track_dec,
                                        (uint32_t) operation_id);
+}
+
+/* Admit the absolute mechanical finite positioning operation (SLEW_TO), with an originating
+ * operation id. */
+int host_slew_to(float ra_deg, float dec_deg, unsigned int operation_id) {
+    return (int) motors_slew_to(ra_deg, dec_deg, (uint32_t) operation_id);
 }
 
 /* Principal-operation lifecycle observability (test observability). */
@@ -508,6 +586,16 @@ int host_termination_reason(void) { return (int) motors_termination_reason(); }
 /* Direct motors STOP (bypasses the mount layer) to exercise D25 STOP-during-ERROR. */
 int host_motors_stop(void) {
     return (int) motors_stop();
+}
+
+/* Direct motors PARK / UNPARK (bypass the mount layer) to exercise the control-operation
+ * admission matrix and their MotorResultCode outcomes directly. */
+int host_motors_park(void) {
+    return (int) motors_park();
+}
+
+int host_motors_unpark(void) {
+    return (int) motors_unpark();
 }
 
 /* Active microstep resolution (via the motors/TMC layer). */
@@ -534,6 +622,20 @@ void host_gen_enter_error(void) {
 }
 int64_t host_ra_steps(void) { return motors_current_state().ra_steps; }
 int64_t host_dec_steps(void) { return motors_current_state().dec_steps; }
+
+/* Read whether an axis is currently running (generator snapshot observability), so a test
+ * can verify that a global termination actually stopped the opposite axis, not merely that
+ * the coordinator will stop it later. */
+int host_axis_running(int axis) {
+    if (axis != AXIS_RA && axis != AXIS_DEC) {
+        return 0;
+    }
+    gen_axis_snapshot_t snap;
+    if (!gen_hw_axis_snapshot(axis, &snap)) {
+        return 0;
+    }
+    return snap.running ? 1 : 0;
+}
 
 void host_set_ra_deg(float deg) {
     int64_t steps = motors_deg_to_steps(deg);
@@ -576,11 +678,27 @@ int host_set_home(void) {
     return (int) motors_set_current_as_home();
 }
 
-/* Establish a maintained tracking session through the production entry point (TRACKING_START). */
-int host_tracking_start(float ra_dps, float dec_dps, float max_expected_dps,
-                        unsigned int operation_id) {
-    return (int) motors_tracking_start(ra_dps, dec_dps, max_expected_dps, operation_id);
+/* Establish/update a maintained tracking session through the production entry point
+ * (unified TRACKING).  The continuous dimensioning is profile-owned. */
+int host_tracking_start(float ra_dps, float dec_dps, unsigned int operation_id) {
+    return (int) motors_tracking_start(ra_dps, dec_dps, (uint32_t) operation_id);
 }
+
+/* Terminate the active tracking session through the production entry point (TRACKING_STOP). */
+int host_tracking_stop(void) {
+    return (int) motors_tracking_stop();
+}
+
+/* Explicit operational-limit configuration through the production entry point (CONFIG_LIMITS). */
+int host_set_limits(float ra_min, float ra_max, float dec_min, float dec_max) {
+    return (int) motors_set_limits(ra_min, ra_max, dec_min, dec_max);
+}
+
+/* Read the current operational limits (test observability). */
+float host_limits_ra_min(void) { return motors_current_state().limits.ra_min; }
+float host_limits_ra_max(void) { return motors_current_state().limits.ra_max; }
+float host_limits_dec_min(void) { return motors_current_state().limits.dec_min; }
+float host_limits_dec_max(void) { return motors_current_state().limits.dec_max; }
 
 /* Test-only: shrink the RA max operational limit in place, without the STOP the
  * production setter enforces, so a test can truncate a slew mid-flight. */
@@ -597,5 +715,12 @@ void host_set_ra_max_limit(float deg) {
 void host_gen_set_ra_max_limit(float deg) {
     gen_hw_set_limits(AXIS_RA,
                       motors_deg_to_steps(motors_state.limits.ra_min),
+                      motors_deg_to_steps(deg));
+}
+
+/* Test-only: change the generator's DEC max limit directly (unexpected limit on DEC). */
+void host_gen_set_dec_max_limit(float deg) {
+    gen_hw_set_limits(AXIS_DEC,
+                      motors_deg_to_steps(motors_state.limits.dec_min),
                       motors_deg_to_steps(deg));
 }

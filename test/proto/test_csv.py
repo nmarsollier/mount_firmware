@@ -1,4 +1,4 @@
-"""Malformed request lines — structural rejection (CSV framing + parser, MOUNT v3).
+"""Malformed request lines — structural rejection (CSV framing + parser, MOUNT v4).
 
 The firmware parses each line strictly: a malformed request — wrong arity, a
 non-numeric or overflowing field, an unknown command or enum value, a negative/
@@ -25,16 +25,16 @@ def test_wrong_arity_rejected(proto):
 
 
 def test_non_numeric_field_rejected(proto):
-    _assert_response(proto, "7,99,abc,0.0\n", 7, 99, INVALID_REQUEST, 3)
+    _assert_response(proto, "6,99,abc,0.0\n", 6, 99, INVALID_REQUEST, 3)
 
 
 def test_overflow_field_rejected(proto):
     # A numeric field longer than PROTO_CSV_MAX_NUM (24 chars) is rejected as malformed before
     # the conversion runs.  A 21-digit value such as 999999999999999999999 is finite and within
     # the grammar, so it is NOT an overflow — it reaches the command's state admission (rejected
-    # as INVALID_STATE because TRACKING_UPDATE requires an active session).  This case uses the
+    # as INVALID_STATE because TRACKING requires an active session).  This case uses the
     # actual length overflow.
-    _assert_response(proto, "7,99,1234567890123456789012345,0.0\n", 7, 99, INVALID_REQUEST, 3)
+    _assert_response(proto, "6,99,1234567890123456789012345,0.0\n", 6, 99, INVALID_REQUEST, 3)
 
 
 def test_unknown_command_rejected(proto):

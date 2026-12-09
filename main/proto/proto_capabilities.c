@@ -1,5 +1,5 @@
 /* Proto — proto_capabilities.c — CAPS: the 15-field mechanical capability contract
- * (MOUNT v3, ASTRO01_AUDIT.md I.6 / D31).
+ * (MOUNT v4, ASTRO01_AUDIT.md I.6 / D31).
  *
  * The handshake carries identity; CAPS adds the mechanical scale the client must not
  * duplicate: geometry, RA reference offset, physical and default limits, and the velocity /

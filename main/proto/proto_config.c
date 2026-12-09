@@ -1,4 +1,4 @@
-/* Proto — proto_config.c — CONFIG_GET and CONFIG_LIMITS (MOUNT v3, ASTRO01_AUDIT.md I.8).
+/* Proto — proto_config.c — CONFIG_GET and CONFIG_LIMITS (MOUNT v4, ASTRO01_AUDIT.md I.8).
  *
  * CONFIG_GET reports the operational limits (the persisted, runtime-overridable mechanical
  * envelope) with the config revision.  CONFIG_LIMITS validates the complete four-limit

@@ -1,4 +1,4 @@
-"""PHD2-style signed-correction sequence, mechanical form (MOUNT v3).
+"""PHD2-style signed-correction sequence, mechanical form (MOUNT v4).
 
 A calibration-like sequence of signed timed corrections (West/East on RA, North/South on DEC)
 is run over one maintained tracking session and asserted in degrees.  What is preserved from
@@ -48,7 +48,7 @@ def test_phd_calibration_sequence_mechanical(proto):
     proto.slew_to(5.0, 20.0)   # a clear bench away from limits
     wait_not_moving(proto)
 
-    proto.tracking_start(TRACK_DPS, 0.0, 1.0)
+    proto.tracking(TRACK_DPS, 0.0)
     assert proto.state()["state"] == "tracking"
 
     # Baseline: RA advances with the base, DEC is still.

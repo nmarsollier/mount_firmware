@@ -1,4 +1,4 @@
-"""REF — Reference, home and position recovery (SLEW_TO(0,0), MOUNT v3).
+"""REF — Reference, home and position recovery (SLEW_TO(0,0), MOUNT v4).
 
 The exact mechanical origin is reached via SLEW_TO(0,0) (GO HOME).  SET_HOME, which
 redefines the mechanical reference, is a destructive operation exercised by the host

@@ -36,6 +36,18 @@ WEST = 3
 SIDEREAL_DPS = 0.004178074
 GUIDE_DPS = SIDEREAL_DPS * 0.5            # 0.002089037 — NOT 0.5 deg/s
 
+# Approved per-profile continuous-motion MRES, the result of the firmware-owned
+# dimensioning at mount_profile.continuous_mres_dps (3 deg/s).  These are
+# INDEPENDENT expected values (not read from the firmware): NRM-HA 16, BFT 8,
+# Monturita 128.  A session test asserts its active resolution against the
+# literal below rather than re-deriving it from the production selector, so a
+# wrong dimensioning speed cannot silently shift the expectation.
+CONTINUOUS_MRES = {
+    "nrm_ha": 16,
+    "bft": 8,
+    "monturita": 128,
+}
+
 
 class HostStep(C.Structure):
     _fields_ = [
@@ -72,6 +84,10 @@ class Harness:
         self._bind("host_guide_truncated", C.c_int, [])
         self._bind("host_position_uncertain", C.c_int, [])
         self._bind("host_tracking_maintained", C.c_int, [])
+        self._bind("host_ra_velocity_dps", C.c_float, [])
+        self._bind("host_dec_velocity_dps", C.c_float, [])
+        self._bind("host_move_axis_ra_active", C.c_int, [])
+        self._bind("host_move_axis_dec_active", C.c_int, [])
         self._bind("host_has_hardware_fault", C.c_int, [])
         self._bind("host_fault_reason", C.c_int, [])
         self._bind("host_gen_fault", C.c_int, [])
@@ -83,9 +99,9 @@ class Harness:
         self._bind("host_enqueue_slew", C.c_int, [C.c_float, C.c_float, C.c_float])
         self._bind("host_enqueue_slew_rates", C.c_int, [C.c_float, C.c_float, C.c_float, C.c_float])
         self._bind("host_slew_to_angle", C.c_int, [C.c_float, C.c_float, C.c_int])
-        self._bind("host_continuous_begin", C.c_int, [C.c_float])
+        self._bind("host_continuous_begin", C.c_int, [])
         self._bind("host_continuous_begin_moveaxis", C.c_int,
-                   [C.c_float, C.c_float, C.c_float])
+                   [C.c_float, C.c_float])
         self._bind("host_continuous_apply", C.c_int,
                    [C.c_float, C.c_float, C.c_float, C.c_float])
         self._bind("host_continuous_set_base", C.c_int, [C.c_float, C.c_float])
@@ -95,13 +111,24 @@ class Harness:
         self._bind("host_move_axis_invalidate_auths", None, [])
         self._bind("host_move_axis_auth_id", C.c_uint32, [C.c_int])
         self._bind("host_move_axis_auth_deadline", C.c_int64, [C.c_int])
+        self._bind("host_move_axis_expire_now", None, [C.c_int])
         self._bind("host_time_now_us", C.c_int64, [])
         self._bind("host_slew_and_track", C.c_int,
-                   [C.c_float, C.c_float, C.c_float, C.c_float, C.c_float, C.c_uint32])
+                   [C.c_float, C.c_float, C.c_float, C.c_float, C.c_uint32])
+        self._bind("host_slew_to", C.c_int,
+                   [C.c_float, C.c_float, C.c_uint32])
         self._bind("host_operation_id", C.c_uint32, [])
         self._bind("host_positioning_completed", C.c_int, [])
         self._bind("host_termination_reason", C.c_int, [])
         self._bind("host_motors_stop", C.c_int, [])
+        self._bind("host_motors_park", C.c_int, [])
+        self._bind("host_motors_unpark", C.c_int, [])
+        self._bind("host_tracking_stop", C.c_int, [])
+        self._bind("host_set_limits", C.c_int, [C.c_float, C.c_float, C.c_float, C.c_float])
+        self._bind("host_limits_ra_min", C.c_float, [])
+        self._bind("host_limits_ra_max", C.c_float, [])
+        self._bind("host_limits_dec_min", C.c_float, [])
+        self._bind("host_limits_dec_max", C.c_float, [])
         self._bind("host_microsteps_active", C.c_int, [])
         self._bind("host_chop_mode", C.c_int, [])
         self._bind("host_update_power", None, [C.c_int])
@@ -112,6 +139,7 @@ class Harness:
         self._bind("host_tmc_set_microsteps_fail", None, [C.c_int])
         self._bind("host_ra_steps", C.c_int64, [])
         self._bind("host_dec_steps", C.c_int64, [])
+        self._bind("host_axis_running", C.c_int, [C.c_int])
         self._bind("host_set_ra_deg", None, [C.c_float])
         self._bind("host_set_dec_deg", None, [C.c_float])
         self._bind("host_set_ra_steps", None, [C.c_int64])
@@ -119,9 +147,14 @@ class Harness:
         self._bind("host_home", C.c_int, [])
         self._bind("host_set_home", C.c_int, [])
         self._bind("host_tracking_start", C.c_int,
-                   [C.c_float, C.c_float, C.c_float, C.c_uint32])
+                   [C.c_float, C.c_float, C.c_uint32])
         self._bind("host_set_ra_max_limit", None, [C.c_float])
         self._bind("host_gen_set_ra_max_limit", None, [C.c_float])
+        self._bind("host_gen_set_dec_max_limit", None, [C.c_float])
+        self._bind("host_gen_force_limit_finish", None, [C.c_int])
+        self._bind("host_force_limit_and_expire", None, [C.c_int])
+        self._bind("host_force_limit_and_stop_and_wait", C.c_int, [C.c_int])
+        self._bind("host_force_limit_and_tracking_stop", C.c_int, [C.c_int])
         self._bind("host_step_count", C.c_int, [])
         self._bind("host_step_get", None, [C.c_int, C.POINTER(HostStep)])
         self._bind("host_dir_positive_level", C.c_int, [C.c_int])
@@ -129,6 +162,8 @@ class Harness:
         self._bind("host_dir_level_set", None, [C.c_int, C.c_int])
         self._bind("host_max_slew_dps", C.c_float, [])
         self._bind("host_max_continuous_dps", C.c_float, [])
+        self._bind("host_max_manual_dps", C.c_float, [])
+        self._bind("host_continuous_mres_dps", C.c_float, [])
         self._bind("host_slew_accel_dps2", C.c_float, [])
         self._bind("host_slew_decel_dps2", C.c_float, [])
         self._bind("host_deg_per_step", C.c_float, [])
@@ -177,6 +212,18 @@ class Harness:
 
     def pulse_budget_hz(self):
         return self.lib.host_pulse_budget_hz()
+
+    def max_manual_dps(self):
+        """Profile-owned MoveAxis functional ceiling (deg/s)."""
+        return self.lib.host_max_manual_dps()
+
+    def continuous_mres_dps(self):
+        """Profile-owned continuous-motion dimensioning velocity (deg/s)."""
+        return self.lib.host_continuous_mres_dps()
+
+    def continuous_mres(self):
+        """Approved continuous-motion MRES for the compiled profile (explicit)."""
+        return CONTINUOUS_MRES[PROFILE]
 
     def steps_per_pulse(self):
         """Canonical counter steps advanced by one STEP pulse at the active resolution."""

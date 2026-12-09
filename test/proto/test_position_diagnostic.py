@@ -1,4 +1,4 @@
-"""Physical-position diagnostic — short, independently runnable scenarios (MOUNT v3).
+"""Physical-position diagnostic — short, independently runnable scenarios (MOUNT v4).
 
 These tests **do not redefine HOME** and **do not clear ``position_uncertain``**: they use
 ``home_to_origin`` (SLEW_TO(0,0)) exclusively to return to the existing origin.  Each scenario

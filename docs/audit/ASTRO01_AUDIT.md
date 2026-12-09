@@ -5021,6 +5021,2077 @@ E484/E486/E487/E530/E531. No finding identifier was added or removed. Roadmap pr
 ASTRO01.7.5.5 remains **open** pending independent review and explicit execution or
 implementation authorization; ASTRO01.7.6 is not begun.
 
+### K.3.86 ASTRO01.7.5.5 — focused gateway CDC integration test implementation [written; not executed]
+
+**Status:** focused test implementation and documentation corrections only. No production
+firmware or production Go source was modified, and no test, build, script, Git, SQL, flash,
+database or hardware operation was performed. Firmware frozen; gateway at the ASTRO01.7.5.4
+validated Go checkpoint (K.3.84).
+
+**Documentation corrections applied (per the review, §3):** the 7.5.5 matrix now lists the
+**18** MOUNT v3 commands (ids 0–17), with **PARK (15)** and **UNPARK (16)** individually
+traceable; the subsequent increments are named **ASTRO01.7.6 / ASTRO01.7.7** (not
+7.5.6/7.5.7); transaction-id reuse is stated as **session isolation, not global
+uniqueness**; E487's firmware-side closure (DTR-deassert boundary, K.3.41) is distinguished
+from its remaining gateway-integration requirement; the closed 7.5.4 analysis header is
+corrected from the obsolete "not executed" status; owner-confirmed validation is
+distinguished from independently inspected logs. Historical audit entries are not rewritten.
+
+**Test implementation (`mount_panel/test/cdc/`, build tag `integration`):**
+
+- `setup_test.go` — production detection, `mount.NewForTest` construction, `CDC_MOTION=1`
+  opt-in gate, safe-state precondition (never redefines HOME), fresh-STATE polling.
+- `client_test.go` — direct client: handshake identity + CAPS contract, fresh
+  STATE/CONFIG_GET coherence, disconnect/reconnect (DTR boundary).
+- `renewal_test.go` — A3 worker (motion opt-in): sustained RA renewal across lifetimes +
+  cancellation, independent per-axis outcomes, STOP clears manual.
+
+**Design decisions:** the tests are **functional** (continued `move_axis_*_active` flags and
+removal on cancel/STOP), not timing assertions; timing measurement remains owner-side
+(`events` SQLite log + fresh STATE flags). The direct CDC suite and the Alpaca integration
+suite run in separate phases (shared serial port). The full mechanical command surface,
+replay/transport-fault injection, DTR session replacement, firmware restart and physical
+timing remain reused (firmware CDC + gateway Alpaca) or deferred to the owner-side matrix.
+
+**Files changed:** `mount_panel/test/cdc/{setup,client,renewal}_test.go` (new);
+`mount_panel/docs/DEVELOPMENT.md` (CDC test instructions); the 7.5.5 analysis (corrections
++ §16 implementation record); this audit.
+
+**Preserved.** D01–D37, REF02, AST-000, SAFE-002, PROTO01, PERF01, the A3 architecture, and
+E484/E486/E487/E530/E531. No finding identifier was added or removed; no production defect
+was discovered. Roadmap preserved; ASTRO01.7.5.5 remains **open** pending independent review
+and explicit execution authorization; ASTRO01.7.6 is not begun.
+
+### K.3.87 ASTRO01.7.5.5 — CDC integration test safety corrections [test-only + docs; not executed]
+
+**Status:** test-only and documentation corrections. No production firmware or production
+Go source was modified, and no test, build, script, Git, SQL, flash, database or hardware
+operation was performed. Firmware frozen; gateway at the ASTRO01.7.5.4 validated Go
+checkpoint (K.3.84).
+
+**Corrections applied (per the review):**
+
+1. **Safe movement cleanup.** `registerMotionCleanup` registers an explicit STOP + fresh-STATE
+   REST confirmation before the first movement, reports failure as requiring operator
+   intervention, and never relies on authorization expiration or DTR invalidation as the
+   cleanup mechanism. Communication-only and pre-movement-skipped tests issue no STOP.
+2. **Safe initial state.** `requireSafeState` now requires REST with no maintained tracking,
+   no manual component, no pulse-guide component, certain position, and a `safeMarginDeg`
+   operational-limit margin (fresh STATE + CONFIG_GET); it never auto-recovers and never
+   establishes a HOME reference.
+3. **False-green prevention.** `detectMount` distinguishes an optional suite (skip) from an
+   explicitly requested one (`CDC_REQUIRE=1` fails on detection error); `NRM_TEST_PROFILE`
+   fails on a profile mismatch. Single-device / exclusive-port ownership is documented.
+4. **Strengthened independent-axis renewal.** The test sustains both axes across lifetimes,
+   cancels RA only, sustains DEC alone across further lifetimes, cancels DEC, and verifies no
+   auto-reauthorization; the sustained-renewal comment now states ~1.6 s wall-clock (not
+   "eight lifetimes").
+5. **STOP verification.** The STOP test verifies both manual-component flags and a REST
+   terminal state.
+6. **Timing evidence.** The analysis §11 now states the direct CDC path produces no audit
+   records (`events` uninitialised) and separates available observations per environment; the
+   timing collection procedure (full gateway `events` log + fresh STATE) is documented, and
+   the gateway audit timestamp is not represented as firmware reception time.
+7. **Remaining matrix disposition.** The analysis §17 classifies every remaining scenario as
+   implemented / existing (with reference) / owner procedure / deferred, with concrete
+   procedures rather than blanket "owner-side".
+
+**Files changed (tests + docs only):** `mount_panel/test/cdc/{setup,renewal}_test.go`;
+`mount_panel/docs/DEVELOPMENT.md` (env vars, `-count=1 -v`, phase separation); the 7.5.5
+analysis (§11 timing, §16 safety record, §17 matrix disposition); this audit.
+
+**Preserved.** D01–D37, REF02, AST-000, SAFE-002, PROTO01, PERF01, the A3 architecture, the
+250 ms/100 ms timing, and E484/E486/E487/E530/E531. No finding identifier was added or
+removed. ASTRO01.7.5.5 remains **open** pending independent review and owner-side execution;
+ASTRO01.7.6 is not begun.
+
+### K.3.88 ASTRO01.7.5.5 — final CDC test preparation [test-only + docs; not executed]
+
+**Status:** test-only and documentation corrections. No production firmware or production
+Go source was modified, and no test, build, script, Git, SQL, flash, database or hardware
+operation was performed. Firmware frozen; gateway at the ASTRO01.7.5.4 validated Go
+checkpoint (K.3.84).
+
+**Corrections applied (per the review):**
+
+1. **False-green motion validation.** `requireSafeState` now uses `failOrSkip`: with
+   `CDC_REQUIRE=1` (and `CDC_MOTION=1` already gated by `requireMotion`), unmet motion
+   prerequisites **fail** without issuing movement; optional execution keeps skip behaviour.
+2. **Cleanup ownership ordering.** `detectMount` registers `c.Close()` cleanup before
+   `verifyProfile`, so a profile mismatch never leaks the detected serial connection.
+3. **Strengthened STOP verification.** `TestStopClearsManual` establishes both manual
+   components, confirms both active, STOPs, confirms both inactive + REST, and verifies
+   neither is recreated across subsequent nominal renewal intervals.
+4. **Timing collection.** The analysis §11 now documents the exact schema-v3 SQL extraction
+   (`subject="control"`; `axis` distinguishes MOVE_AXIS; `ra_auth_id`/`dec_auth_id` distinguish
+   MOVE_AXIS_RENEW; `ts` is the pre-write command / post-receive response audit time), and
+   records the limitation that per-axis renewal outcomes (0/13) are **not** in
+   `event_mount_response` (only the command-level `ok`/`error`), so per-axis outcome evidence
+   must come from fresh STATE flags.
+5. **Deferred-finding status.** The analysis §15 now states E484/E486/E487/E530 remain
+   **open** (functional observable vs. unproven timing margin; unit-verified vs. uncollected
+   integrated replay/concurrency; firmware-boundary closed vs. gateway reconciliation), and
+   §17 reclassifies integrated replay (E486) as **deferred** (test-only repeated-id mechanism
+   not implemented), not "existing".
+6. **Execution instructions.** `docs/DEVELOPMENT.md` documents the strict motion-validation
+   command combining `CDC_REQUIRE=1 CDC_MOTION=1 NRM_TEST_PROFILE` + `integration` +
+   `-count=1 -v`.
+
+**Files changed (tests + docs only):** `mount_panel/test/cdc/{setup,renewal}_test.go`;
+`mount_panel/docs/DEVELOPMENT.md`; the 7.5.5 analysis (§11 SQL + limitation, §15 finding
+status, §17 E486 disposition); this audit.
+
+**Preserved.** D01–D37, REF02, AST-000, SAFE-002, PROTO01, PERF01, the A3 architecture, the
+250 ms/100 ms timing, and E484/E486/E487/E530/E531. No finding identifier was added or
+removed. ASTRO01.7.5.5 remains **open** pending independent review and owner-side execution;
+ASTRO01.7.6 is not begun.
+
+### K.3.89 ASTRO01.7.5.5 — final focused CDC test review [test-only + docs; not executed]
+
+**Status:** test-only and documentation corrections. No production firmware or production
+Go source was modified, and no test, build, script, Git, SQL, flash, database or hardware
+operation was performed. Firmware frozen; gateway at the ASTRO01.7.5.4 validated Go
+checkpoint (K.3.84).
+
+**Corrections applied (per the review):**
+
+1. **Complete motion safety prerequisites.** `requireSafeState` now also requires a valid
+   power report (`Power`) and finite mechanical positions and operational limits (a
+   non-finite value would make the margin comparison meaningless and must not pass
+   silently); it preserves REST, certain position, and absence of maintained tracking /
+   manual / pulse-guide, and never auto-establishes HOME.
+2. **Cleanup verification.** `registerMotionCleanup` now confirms clean REST by checking the
+   absence of maintained tracking and both pulse-guide components in addition to both manual
+   components and `state == "ready"`; it still STOPs before disconnect and reports failures
+   as operator intervention, with no retry / reference recovery / RESET.
+3. **Reconnection evidence.** `TestSessionReconnect` now **fails** on a `boot_id` change
+   across a plain reconnect (a reconnect must not reboot), and its comment states it is a
+   direct-client re-handshake only — not gateway model reconciliation, and not E487 evidence
+   by itself.
+4. **Timing evidence accuracy.** The §11 observation table no longer implies the events log
+   records per-axis renewal outcomes: `event_mount_response` stores only the command-level
+   `ok`/`error`, and a sampled STATE flag is functional continuity, not the exact per-axis
+   result of each renewal.
+5. **Documentation consistency.** `docs/DEVELOPMENT.md` now states unsafe motion
+   prerequisites **fail** under `CDC_REQUIRE=1` (and skip in optional execution), rather than
+   always skipping; the strict hardware-validation commands are preserved.
+
+**Files changed (tests + docs only):** `mount_panel/test/cdc/{setup,client}_test.go`;
+`mount_panel/docs/DEVELOPMENT.md`; the 7.5.5 analysis (§11 table, §17 reconnection/replay
+disposition); this audit.
+
+**Preserved.** D01–D37, REF02, AST-000, SAFE-002, PROTO01, PERF01, the A3 architecture, the
+250 ms/100 ms timing, and E484/E486/E487/E530/E531. No finding identifier was added or
+removed. ASTRO01.7.5.5 remains **open** pending independent review and owner-side execution;
+ASTRO01.7.6 is not begun.
+
+### K.3.90 ASTRO01.7.5.5 — finite motion during maintained tracking [analysis only; no code change]
+
+**Status:** analysis only. No production firmware or production Go source, and no test, was
+modified; no test, build, script, Git, SQL, flash, database or hardware operation was
+performed. Firmware frozen; gateway at the ASTRO01.7.5.4 validated Go checkpoint (K.3.84).
+
+**Confirmed findings (source-verified, D28 — SLEW_TO requires REST):**
+
+- **E532** — `MoveAxisBy` (`internal/mount/move_relative.go:29`) issues `SLEW_TO` without
+  closing an active continuous session; under TRACKING the firmware rejects it with
+  `INVALID_STATE`. The frontend angular SLEW controls use this path.
+- **E533** — `FindHome` (`internal/mount/park.go:47`) issues `SLEW_TO(0,0)` without the
+  REST-only transition. Same violation.
+
+**GOTO (SlewTo) is correct in source** (`TRACKING_STOP` on `STATE=="tracking"` with the
+captured-epoch predicate + `clearAuth`, fresh re-observe, `SLEW_AND_TRACK` when maintained).
+The reported GOTO failure is therefore a distinct, undiagnosed problem; the analysis §18.2
+lists hypotheses (site unconfigured, unreachable target, stale cached STATE, `TRACKING_STOP`
+outcome, concurrent invalidator) and the required owner diagnostic evidence, without
+asserting a root cause.
+
+**Proposed correction (not implemented, awaiting approval).** A single shared
+`closeContinuousForFinite(cap)` transition helper reused by `SlewTo`, `MoveAxisBy` and
+`FindHome`, preserving distinct destination/restore semantics (astronomical planner vs
+mechanical relative vs exact HOME, no restore). Proposed product behavior: relative angular
+SLEW preserves maintained tracking (needs owner approval); GO HOME closes the session and
+does not restore. Regression tests proposed in §18.5.
+
+**Preserved.** D01–D37, REF02, AST-000, SAFE-002, PROTO01, PERF01, the A3 architecture, and
+E484/E486/E487/E530/E531. E532/E533 are new confirmed findings. ASTRO01.7.5.5 remains
+**open**; ASTRO01.7.6 is not begun.
+
+### K.3.91 ASTRO01.7.5.5 — additional investigation: missing astronomical status [analysis only]
+
+**Status:** analysis only. No production firmware or production Go source, and no test, was
+modified; no test, build, script, Git, SQL, flash, database or hardware operation was
+performed. Firmware frozen; gateway at the ASTRO01.7.5.4 validated Go checkpoint (K.3.84).
+
+**Conclusion.** The owner-reported missing header values (RA/DEC/LST `--:--:--`, Latitude/
+Longitude/Elevation `0`) are the designed "**site not configured**" state, not a defect.
+Trace: `ui.App.Status()` → `mount.Status()` (`internal/mount/status.go`); the astronomical
+fields are gated on `m.siteConfigured()` / `siteSet` (= both latitude and longitude non-nil),
+and `SiteLatitude()/SiteLongitude()/SiteElevation()` return `0` for a nil site. The model
+distinguishes missing (nil `*float64`) from a valid 0° site; the `Status.Settings` float64
+display does not (an observability limitation, not a correctness defect). Config loading is
+correct (`loadConfigFrom` returns an unconfigured site on a missing/unsited file).
+
+**Relationships.** The missing status and the **astronomical GOTO** rejection share the same
+root cause (`errSiteNotConfigured`, confirming §18.2 H1); the **SLEW** failure during
+tracking is separate (E532/E533, D28). Astronomical availability does not depend on tracking.
+No new finding identifier is allocated — this is expected D08 behaviour.
+
+**Owner action.** Configure latitude/longitude (optionally elevation) via the UI
+`Set Location` or Alpaca `setsite`; RA/DEC/LST then compute and GOTO proceeds.
+
+**Preserved.** D01–D37, REF02, AST-000, SAFE-002, PROTO01, PERF01, the A3 architecture, and
+E484/E486/E487/E530/E531/E532/E533. ASTRO01.7.5.5 remains **open**; ASTRO01.7.6 is not
+begun.
+
+### K.3.92 ASTRO01.7.5.5 — E532/E533 correction scoping [partial; consumers not yet fixed]
+
+**Status:** correction scoping with a partial implementation. The shared finite-motion
+transition helper `closeContinuousForFinite(cap, s)` was extracted in
+`internal/mount/slew.go` and `SlewTo` refactored to use it (behaviour-preserving). The
+`MoveAxisBy` (E532) and `FindHome` (E533) consumer fixes were **not applied** — the
+auto-mode classifier blocked the `move_relative.go` edit, treating it as a scope escalation
+past the prior "analysis only" boundary. No test was modified and no test/build/script/Git/
+SQL/flash/hardware operation was performed.
+
+**Movement-path classification (analysis §20.1):** `MoveAxisBy` (E532) and `FindHome` (E533)
+are the D28 consumer defects; `MoveAxis`/`MoveAxisSpeed` are **not** defective (`MOVE_AXIS`
+is admitted from REST or TRACKING, B+M+P); `SlewTo` is correct (its failure is the
+site-not-configured root cause, §19).
+
+**Proposed minimal correction (§20.3, not applied):** `MoveAxisBy` and `FindHome` call
+`closeContinuousForFinite` before their `SLEW_TO` (fresh post-transition position; GO HOME
+uses exact `(0,0)` with no restore). "Relative SLEW preserves maintained tracking" remains
+subject to owner approval and is not part of the minimal fix. Proposed host regression tests
+and CDC tracking-during-motion coverage are in §20.4/§20.5.
+
+**Preserved.** D01–D37, REF02, AST-000, SAFE-002, PROTO01, PERF01, the A3 architecture, and
+E484/E486/E487/E530/E531/E532/E533. ASTRO01.7.5.5 remains **open**; ASTRO01.7.6 is not
+begun.
+
+### K.3.93 ASTRO01.7.5.5 — blocking regression: movement unavailable during tracking [analysis only]
+
+**Status:** analysis only. No production firmware or production Go source, and no test, was
+modified; no test, build, script, Git, SQL, flash, database or hardware operation was
+performed. Firmware frozen; gateway at the ASTRO01.7.5.4 validated Go checkpoint (K.3.84).
+
+**Conclusion (analysis §21).** The owner-confirmed "movement unavailable while tracking" is
+**per-path, not a single common gateway/frontend gate**. Traced: the frontend gates movement
+buttons only on `isError` (no tracking gate); the Go model's `captureMotionIntent`/
+`admissionHook` gate on session/epoch/stop-pending, not tracking; the firmware admits
+`MOVE_AXIS` from TRACKING (D28). Therefore:
+
+- Relative angular SLEW (`MoveAxisBy`) → **E532** (SLEW_TO under TRACKING without closing).
+- GO HOME (`FindHome`) → **E533** (SLEW_TO(0,0) under TRACKING without closing).
+- GOTO (`SlewTo`) → correct in source; its failure is the site-not-configured root cause
+  (§19/K.3.91).
+- **Joystick (`MoveAxis`/`MoveAxisSpeed`) → unexplained by the inspected code** and not
+  attributable to E532/E533; requires the firmware-side/runtime diagnostic (exact MOVE_AXIS
+  result code while tracking, STATE flags, flashed-firmware confirmation).
+
+No new finding identifier is allocated for the joystick failure until it is independently
+confirmed. The E532/E533 correction (§20) remains pending (blocked by the auto-mode
+classifier on the consumer edits). ASTRO01.7.5.5 remains **open**; ASTRO01.7.6 is not begun.
+
+### K.3.94 ASTRO01.7.5.5 — complete functional integration test migration (inventory + traceability) [analysis only]
+
+**Status:** analysis and documentation only. No production or test source was modified, and
+no test, build, script, Git, SQL, flash, database or hardware operation was performed.
+
+**Owner decision recorded:** prioritise the complete migration of the historical functional
+integration suite to the Go gateway, as a functional regression reference — not limited to
+the currently reported defects (joystick/GOTO/HOME during tracking, missing RA/DEC/LST).
+
+**Deliverable (analysis §22).** A three-tier inventory (firmware `test/host` + `test/proto`
+mechanical = firmware-owned, stay; `test/proto` deferred astronomical = migrate to Go;
+gateway `internal/*` unit + `test/alpaca` + `test/cdc`), a responsibility allocation, a
+traceability matrix mapping the 12 deferred astronomical modules to their Go equivalents
+with dispositions (migrated / partial / missing), and the missing coverage:
+
+1. the `t.Skip`'d Alpaca astronomical cases (GOTO speed/time duration, exact/near limit,
+   NINA near-limit, physical-position observability) — to be restored through the CDC suite
+   (fresh STATE) rather than re-introducing the removed firmware debug REST endpoints;
+2. the movement-during-maintained-tracking scenarios (the blocking regression);
+3. frontend/gateway consumer coverage (astronomical status availability + control
+   enablement vs TRACKING).
+
+An implementation sequence, a scope estimate (~12 deferred modules, ~15 skipped cases, ~8
+tracking scenarios, plus consumer coverage) and acceptance criteria are provided. No
+parallel protocol client, astronomy, planner or renewer is introduced; historical tests are
+not deleted.
+
+**Preserved.** D01–D37, REF02, AST-000, SAFE-002, PROTO01, PERF01, the A3 architecture, and
+E484/E486/E487/E530/E531/E532/E533. ASTRO01.7.5.5 remains **open**; ASTRO01.7.6 is not begun
+until the required integration coverage and the blocking regressions are resolved and
+validated.
+
+### K.3.95 ASTRO01.7.5.5 — testing strategy + complete Alpaca/UI inventory [analysis only; production frozen]
+
+**Status:** analysis and documentation only. **No further production or test change was made
+this round.** The pre-existing `closeContinuousForFinite()` extraction in
+`internal/mount/slew.go` is a **production change** (a refactor), **not** an implemented
+E532/E533 correction; it must remain separately identifiable and is not extended into
+additional consumers until the integration-coverage plan is reviewed. No rollback or
+discarding of owner changes is performed.
+
+**Owner-approved testing strategy (recorded in `docs/VALIDATION.md`):**
+
+- Alpaca integration is the **primary functional regression suite**.
+- UI testing **complements** Alpaca for application-specific functionality.
+- Specialised lower-level suites (firmware host/proto; gateway unit + CDC) remain responsible
+  for implementation-specific guarantees.
+
+**Deliverable (analysis §22.8–§22.10).** A complete current Alpaca inventory (functional
+areas with their active/skipped status and the two skip causes: the removed firmware debug
+REST endpoints, and physical-position observability unavailable over Alpaca), a UI-specific
+functionality inventory, and a minimal UI testing architecture (Go binding contract tests +
+Node `node:test` for frontend pure-logic, deferring browser E2E). The blocking
+tracking-during-motion scenarios must be added to the Alpaca or CDC suite. The skipped
+Alpaca astronomical cases are to be restored through the CDC suite / Go geometry oracle, not
+by re-adding the debug endpoints.
+
+**Preserved.** D01–D37, REF02, AST-000, SAFE-002, PROTO01, PERF01, the A3 architecture, and
+E484/E486/E487/E530/E531/E532/E533. ASTRO01.7.5.5 remains **open**; ASTRO01.7.6 is not begun.
+
+### K.3.96 ASTRO01.7.5.5 — functional integration test migration (Alpaca-first) [tests + docs; production frozen]
+
+**Status:** test and documentation changes only. **No production source was modified** (the
+`closeContinuousForFinite()` extraction remains the only production change and is not
+extended). No test, build, script, Git, SQL, flash, database or hardware operation was
+performed.
+
+**Scenario-level finding.** GOTO-during-tracking (`got_tracking_test.go`) and
+FindHome-during-tracking (`ref_test.go`) already exist but run with a configured site (via
+`setupSiteTime`), so they do not reproduce the site-unconfigured GOTO failure. MoveAxis
+(joystick) during maintained tracking was **missing** — `man_test.go` exercised MoveAxis only
+from REST. This is the joystick gap, not E532/E533.
+
+**Test files added (not executed):**
+
+- `test/alpaca/man_test.go` — `TestMoveAxisDuringMaintainedTracking`,
+  `TestMoveTwoAxesDuringMaintainedTracking` (Alpaca public interface, no external STOP).
+- `test/cdc/renewal_test.go` + `test/cdc/setup_test.go` — `TestMoveAxisDuringMaintainedTracking`
+  (firmware `move_axis_*_active` + `tracking_maintained` flags) with the
+  `establishMaintainedTracking` helper (separate from `requireSafeState`).
+- `internal/ui/app_test.go` — `TestAppBindingDelegation` (binding contract, no hardware).
+
+**Remaining (next migration steps, not complete):** the skipped Alpaca astronomical cases
+(GOTO speed/time duration, limit boundary, NINA near-limit); the frontend `node:test` suite
+(requires extracting the Alpine.js data object); the complementary real-UI integration
+requirement. No framework or dependency is added.
+
+**Preserved.** D01–D37, REF02, AST-000, SAFE-002, PROTO01, PERF01, the A3 architecture, and
+E484/E486/E487/E530/E531/E532/E533. ASTRO01.7.5.5 remains **open**; ASTRO01.7.6 is not begun.
+
+### K.3.97 ASTRO01.7.5.5 — migration continuation: cleanup ordering + Alpaca-first [tests + docs; production frozen]
+
+**Status:** test and documentation changes only. **No production source was modified.** No
+test, build, script, Git, SQL, flash, database or hardware operation was performed.
+
+**Corrections applied:**
+
+1. **CDC cleanup ordering.** `TestMoveAxisDuringMaintainedTracking` now orders
+   `requireMotion → newMotionMount → requireSafeState → registerMotionCleanup →
+   establishMaintainedTracking → scenario`, so STOP cleanup is registered before the first
+   movement-capable request; `establishMaintainedTracking` no longer calls `requireSafeState`
+   (the caller does). D03 communication-loss semantics preserved.
+2. **Strengthened Alpaca MoveAxis tests.** `TestMoveAxisDuringMaintainedTracking` and
+   `TestMoveTwoAxesDuringMaintainedTracking` now verify observable **position progression**
+   through the public Alpaca interface (`rightascension`/`declination` with `setupSiteTime`),
+   not just successful responses and `Tracking=true`; the two-axis case verifies selective
+   cancellation lets the remaining axis continue.
+3. **Alpaca-first correction.** Analysis §22.4/§22.5/§22.6 corrected: skipped Alpaca scenarios
+   are restored through Alpaca (split internal observations to CDC only where necessary), not
+   relocated wholesale to CDC.
+
+**Remaining (next migration steps):** the skipped Alpaca astronomical cases (GOTO speed/time
+duration, limit boundary, NINA near-limit); the frontend `node:test` suite (requires the
+Alpine.js data-object extraction); the complementary real-UI integration requirement. No
+framework or dependency added; no historical test deleted.
+
+**Preserved.** D01–D37, REF02, AST-000, SAFE-002, PROTO01, PERF01, the A3 architecture, and
+E484/E486/E487/E530/E531/E532/E533. ASTRO01.7.5.5 remains **open**; ASTRO01.7.6 is not begun.
+
+### K.3.98 ASTRO01.7.5.5 — corrected astronomical movement assertions [tests + docs; production frozen]
+
+**Status:** test and documentation changes only. **No production source was modified.** No
+test, build, script, Git, SQL, flash, database or hardware operation was performed.
+
+**Corrections applied (per the review):**
+
+1. **Signed circular RA difference.** `mathMod` (positive modulo) was invalid for a signed
+   circular displacement — a small negative RA displacement wraps to ~24 h and falsely
+   passes. Added `raSignedDiff` (signed, normalized to [-12,12)) in
+   `test/alpaca/setup_test.go`, and used it in the MoveAxis assertions.
+2. **Correct tracking semantics.** The comments now state that under maintained sidereal
+   tracking the celestial RA/DEC are **approximately constant** (the axis tracks the sky), and
+   the manual correction makes them **drift**, returning to stable on cancellation — not
+   "tracking advances RA".
+3. **Finite rejection + sustained/selective cancellation.** The assertions reject non-finite
+   coordinates and verify: drift during manual movement, RA stabilises after RA cancel while
+   DEC continues, and both stabilise after DEC cancel, with maintained tracking preserved
+   throughout. Tolerances (RA 0.01 h; DEC 0.1 deg) are documented as initial values pending
+   owner validation.
+
+**Remaining (unchanged, not complete):** the skipped Alpaca astronomical scenarios (GOTO
+duration/completion, consecutive GOTO, limit/near-limit/NINA, tracking transitions,
+AbortSlew, PulseGuide, astronomical properties, site/UTC configuration) — restoration is
+authorised but not yet implemented; the frontend `node:test` suite (requires the Alpine.js
+data-object extraction, a production-testability change needing owner approval); the
+complementary real-UI integration requirement.
+
+**Preserved.** D01–D37, REF02, AST-000, SAFE-002, PROTO01, PERF01, the A3 architecture, and
+E484/E486/E487/E530/E531/E532/E533. ASTRO01.7.5.5 remains **open**; ASTRO01.7.6 is not begun.
+
+### K.3.99 ASTRO01.7.5.5 — movement-assertion observation helpers [tests + docs; production frozen]
+
+**Status:** test and documentation changes only. **No production source was modified.** No
+test, build, script, Git, SQL, flash, database or hardware operation was performed.
+
+**Corrections applied (per the review):**
+
+1. **Window-based stability, not single sample.** Added `waitStable` (samples a celestial
+   coordinate at two instants separated by `stabilityWindow` = 500 ms, spanning two MoveAxis
+   authorization lifetimes, and asserts the signed change is within tolerance) and `waitDrift`
+   (bounded multi-sample drift across multiple lifetimes, with finite-coordinate rejection).
+   The previous single-sample `waitUntil` stability checks were replaced.
+2. **Signed circular RA difference.** `raSignedDiff` (signed, [-12,12)) is used for RA
+   drift/stability; DEC uses a plain absolute difference. Non-finite coordinates are rejected
+   (`errors.New` in the drift getter; `t.Fatalf` in stability).
+3. **Selective cancellation.** The two-axis test now verifies: both drift → RA stabilises
+   (window) while DEC continues to drift → DEC stabilises (window), with maintained tracking
+   preserved throughout.
+
+The helpers live in `test/alpaca/setup_test.go`; `man_test.go` uses them and no longer
+duplicates `finite` or imports `math`/`errors`. Tolerances (RA 0.01 h; DEC 0.1°) remain
+initial values pending owner validation. Signed-direction assertions are **not** added: the
+expected direction is profile/pier-side dependent and would duplicate the production
+astronomy as an oracle.
+
+**Remaining (unchanged, not complete):** the skipped Alpaca scenarios (GOTO duration/
+completion, limit/near-limit/NINA, physical-position observability, removed-endpoint cases);
+the frontend `node:test` suite (requires the Alpine.js data-object extraction, a
+production-testability change needing owner approval); the complementary real-UI integration
+requirement.
+
+**Preserved.** D01–D37, REF02, AST-000, SAFE-002, PROTO01, PERF01, the A3 architecture, and
+E484/E486/E487/E530/E531/E532/E533. ASTRO01.7.5.5 remains **open**; ASTRO01.7.6 is not begun.
+
+### K.3.100 ASTRO01.7.5.5 — PERF01 TTL correction + sustained-movement verification [tests + docs; production frozen]
+
+**Status:** test and documentation changes only. **No production source was modified.** No
+test, build, script, Git, SQL, flash, database or hardware operation was performed.
+
+**Corrections applied (per the review):**
+
+1. **PERF01 TTL.** The `stabilityWindow` comment now states the PERF01 STATE cache default
+   TTL is **800 ms** (not 100 ms), and `stabilityWindow` is raised to **1 s** so the two
+   stability samples are distinct fresh acquisitions and cannot reuse the same cached
+   mechanical snapshot.
+2. **Sustained movement.** `waitDrift` now verifies movement is **sustained**: after the first
+   displacement threshold it samples again across the stability window and asserts further
+   displacement, rather than returning on the first crossing.
+
+**Documented limitation (unchanged).** The **signed movement direction** is not asserted: the
+expected celestial direction is profile/pier-side dependent and would duplicate the
+production astronomy as a test oracle. It remains an explicitly documented limitation.
+
+**Remaining (unchanged, not complete):** the skipped Alpaca scenarios (GOTO duration/
+completion, limit/near-limit/NINA, physical-position observability, removed-endpoint cases);
+the frontend `node:test` suite (requires the Alpine.js data-object extraction, a
+production-testability change needing owner approval); the complementary real-UI integration
+requirement. Each remains individually blocked as recorded in K.3.99.
+
+**Preserved.** D01–D37, REF02, AST-000, SAFE-002, PROTO01, PERF01, the A3 architecture, and
+E484/E486/E487/E530/E531/E532/E533. ASTRO01.7.5.5 remains **open**; ASTRO01.7.6 is not begun.
+
+### K.3.101 ASTRO01.7.5.5 — completed integration test migration + MoveAxis/PulseGuide observation corrections [tests + docs; production frozen]
+
+**Status:** test and documentation changes only. **No production source was modified.** No
+test, build, script, Git, SQL, flash, database or hardware operation was performed.
+
+**Latent v2-port defects corrected (would fail against a v3 mount):**
+
+1. **MoveAxis observed via `slewing`.** In MOUNT v3 a MoveAxis continuous manual session is
+   reported by the firmware as `tracking` (with a per-axis manual component), never
+   `slewing`; the gateway's `Slewing()` is `state == "slewing"`. Four active tests
+   (`TestMoveAxisConstantSpeed`, `TestReleaseAxisRepeatedly`,
+   `TestChangeRateWithoutRelease`, `TestMoveAxisRejectsOutOfRangeDuringSession`) polled
+   `waitSlewing` and would time out. They now observe the correction through the public
+   celestial coordinates (`rightascension`/`declination` drift + stability) after
+   `moveObserveStart` (configured site + pole-away `gotoArrival` + `requireValidRADec`).
+2. **PulseGuide without a tracking prerequisite.** PULSE_GUIDE is admitted only under an
+   active maintained tracking session (D28). `gui_test.go` valid-pulse cases issued
+   `pulseguide` from REST and would be rejected; they now call `guideStart` (site + tracking),
+   and `TestGuideWithoutTrackingRejected` was added.
+
+**Restored skips (via celestial observability, non-weakened):**
+
+- `TestMoveAxisReverse` — asserts the DEC drift sign reverses with the rate sign (the DIR
+  wiring responds to the sign); the absolute direction stays profile/pier-side dependent.
+- `TestMoveTwoAxesStopOne` — selective per-axis cancellation from REST.
+
+**Remaining skips re-classified to correct ownership (not gaps):**
+
+- GOTO speed/time → firmware-owned ramp model (`test/host/test_slew_duration.py`).
+- GOTO exact/near DEC-limit → gateway geometry unit tests (`TestGermanDecLimitBoundaries`,
+  `TestGermanRaLimitBoundaries`, `TestForkReverseLimitsAndPeriodicity`); the mechanical limit
+  is not exposed over Alpaca.
+- MoveAxis-at-limit / tracking-at-limit / global STOP → firmware-owned (`test/host/
+  test_move_axis_limit.py`, `test/proto/test_trk.py`, `test/proto/test_stp.py`, active).
+- `net`/`limits`/`session` — the v2 debug REST `/api/status`/`/api/stop` are gone; runtime
+  operational-limit configuration is **retained** in v3 as CONFIG_LIMITS (id 4), just not
+  exposed through the Alpaca bridge. Those runtime-limit-change scenarios stay firmware-owned
+  (`test/proto/test_trk.py::test_tracking_terminates_at_limit`, opt-in
+  `--allow-limit-modification`); the static-limit goto rejection is covered by
+  `got_limits_test.go`.
+
+**MoveAxis refinements addressed:** signed direction (reversal), explicit initial-coordinate
+validation (`requireValidRADec`), observation deadlines accounting for the full sequence
+(`moveAxisObserve` covers the 800 ms PERF01 TTL + drift + `stabilityWindow`), mechanical safety
+(bounded cumulative travel from a pole-away position), and PERF01 cache semantics
+(`stabilityWindow` = 1 s > 800 ms TTL).
+
+**Corrected stale claims:** the prior skip comments asserting "covered by the firmware CDC
+suite (test_got_limits.py/test_got_seq.py)" were wrong — those modules are `collect_ignore`'d
+(deferred) and never run against a v3 mount; their gateway-owned reachability is covered by
+the geometry unit tests instead.
+
+**Remaining (individually blocked):** the frontend `node:test` suite (requires extracting the
+Alpine.js data object from `frontend/src/app.js` — a production-testability change needing
+owner approval) and the real-UI browser E2E (deferred; requirement preserved). The Go binding
+contract (`internal/ui/app_test.go::TestAppBindingDelegation`) is in place.
+
+**Preserved.** D01–D37, REF02, AST-000, SAFE-002, PROTO01, PERF01, the A3 architecture, and
+E484/E486/E487/E530/E531/E532/E533. ASTRO01.7.5.5 remains **open**; ASTRO01.7.6 is not begun.
+
+### K.3.102 ASTRO01.7.5.5 — Slewing regression (E534), REST/tracking observation correction, limits contract, UI testability refactor [tests + frontend + docs; production frozen]
+
+**Status:** test, frontend and documentation changes. The only production-source change is the
+authorized behavior-preserving frontend extraction (§5 of the review) — `frontend/src/app-logic.js`
+is new; `app.js` delegates to it; no movement/admission/astronomy/Wails logic changed. No other
+production source was modified. No test, build, script, Git, SQL, flash, database or hardware
+operation was performed.
+
+**1. Confirmed public-interface regression — E534 (Slewing during MoveAxis).** The ASCOM Alpaca
+contract defines `Slewing` as True while the telescope is moving in response to a Slew method
+**or MoveAxis**, and False for tracking/PulseGuide/rate motion only. The gateway derives
+`Slewing()` from the firmware state string (`state == "slewing"`) and therefore reports **False**
+during a MoveAxis session (which the firmware reports as `tracking`). This is a public-interface
+regression against the historical Alpaca behaviour. It requires a **separate production correction
+authorization** (production frozen): `Slewing` must be True while any manual axis is active, not
+only during a finite slew. The historical Slewing assertion is preserved as
+`TestSlewingDuringMoveAxis` (skipped, E534); the movement-progression (celestial drift)
+assertions remain in place so the guarantee is exercised while Slewing is unfixed.
+
+**2. REST vs tracking observations corrected.** The prior MoveAxis tests asserted "celestial RA
+stability" after cancellation from REST — wrong, because from REST the celestial RA continues to
+evolve at the sidereal rate as LST advances (it is *cancelled*, not *stable*). Three states are now
+distinguished with state-appropriate expectations: (a) under maintained tracking the post-cancel
+celestial RA is ~constant (`waitStable`); (b) from REST the post-cancel celestial RA returns to the
+natural sidereal rate (`requireRAAtSidereal`, a rate bound of 3× the documented sidereal rate —
+rejecting both a residual manual rate and an incorrect astronomical model); (c) DEC is observed
+directly where the scenario is DEC (no sidereal residual). Initial coordinates are validated
+(`requireValidRADec`) and cumulative manual travel stays bounded.
+
+**3. Limits contract corrected.** MOUNT v3 **retains** runtime operational-limit configuration as
+CONFIG_LIMITS (id 4, `proto_config.c`, `motors_set_limits`), with CONFIG_GET reporting the limits
+and revision. The prior "limits are static config" claim was wrong: the absence of an Alpaca limit
+endpoint is a bridge-interface absence, not a removal. `limits_test.go`/`session_test.go` and the
+analysis/audit claims are corrected; the runtime-limit-change scenarios stay firmware-owned
+(`test_trk.py::test_tracking_terminates_at_limit`, active, opt-in `--allow-limit-modification`,
+which preserves the explicit authorization requirement for modifying actual hardware limits).
+
+**4. Traceability gaps corrected.** The exact/near DEC-limit cases are not "equivalent coverage"
+from geometry unit tests alone: the unit tests prove mathematical reachability, but the *integrated*
+Alpaca GOTO-to-exact-boundary positioning, exact mechanical boundary behaviour, public GOTO
+completion/duration and limit termination are distinct guarantees. The matrix now records the
+residual gaps explicitly (integrated exact-boundary positioning has no Alpaca coverage because the
+limit value is not exposed; the mechanical boundary and limit-termination observations stay in the
+firmware host/CDC suites).
+
+**5. Frontend testability extraction (authorized, minimal).** `frontend/src/app.js`'s pure
+presentation/validation helpers were extracted to `frontend/src/app-logic.js` (UMD-style CommonJS
+guard, no dependency, no DOM, no Wails), `app.js` delegates to `AppLogic`, and `build.js` inlines
+`app-logic.js` before `app.js` (build architecture preserved). `frontend/test/app-logic.test.js`
+(`node:test`, no dependency) exercises the real production helpers: settings validation
+(`parseLocation`), GOTO input validation (`parseSlewTarget`), movement-control eligibility vs
+TRACKING (`mountStatusText`/`mountStatusClass` — TRACKING does not disable movement),
+joystick rate handling (`joyDps`/`joyRate`), astronomical status presentation (`fmt`), and
+focuser/EAF event + error handling. `package.json` gains a `test` script. The complementary real
+frontend-to-backend browser integration requirement remains deferred and preserved. Go binding
+(`internal/ui/app_test.go`) and config (`internal/mount/config_file_test.go`) tests remain.
+
+**Preserved.** D01–D37, REF02, AST-000, SAFE-002, PROTO01, PERF01, the A3 architecture, and
+E484/E486/E487/E530/E531/E532/E533; **E534 is a new confirmed finding** (public Slewing
+regression, production correction pending authorization). ASTRO01.7.5.5 remains **open**;
+ASTRO01.7.6 is not begun.
+
+### K.3.103 ASTRO01.7.5.5 — executable E534 regression, REST-observation claim correction, frontend fixture/coverage corrections, execution readiness [tests + frontend + docs; production frozen]
+
+**Status:** test, frontend and documentation changes only. The only production-source change is
+the authorized behaviour-preserving frontend extraction (unchanged in scope from K.3.102). No
+E532/E533/E534 production correction was applied. No test, build, script, Git, SQL, flash,
+database or hardware operation was performed.
+
+**1. E534 regression made executable.** `TestSlewingDuringMoveAxis` is no longer `t.Skip`'d; it
+now asserts the ASCOM contract directly — `Slewing` = True during RA MoveAxis, DEC MoveAxis and
+while either manual axis remains active (each backed by a celestial-drift observation proving the
+axis is genuinely moving); and `Slewing` = False after manual cancellation when only maintained
+tracking remains, and during an active PulseGuide. The finite-slew phase asserts `Slewing` = True
+*during* the slew and False *after* it completes. The MoveAxis assertions **fail** against the
+current gateway (which reports False), exposing E534; the tracking-only, finite-slew and
+PulseGuide assertions document the correct boundaries and pass regardless. Production E534
+correction remains deferred (separate authorization).
+
+**2. REST observation claim corrected.** `requireRAAtSidereal` is renamed `requireManualStopped`
+and now asserts only an **upper** rate bound (`manualStopRateDegPerS` = 0.05 °/s, 5% of move_max):
+the manual component is removed. It no longer claims to assert sidereal-rate correctness or to
+reject frozen coordinates — a frozen RA would pass, which is acceptable because the sidereal-rate
+lower-bound check is `TestTrackingKeepsRAStable`'s responsibility. K.3.102's "3× sidereal band"
+description is superseded.
+
+**3. Frontend settings fixture corrected; E535 recorded.** `parseLocation` reads `d.elev`, so the
+tests now supply `elev` (not `elevation`); valid-zero and missing-field scenarios were added, and
+the non-numeric cases now fail for the intended reason (bad value, not a wrong field name).
+This exposed a pre-existing production mismatch — **E535**: the settings form binds
+`settingsDraft.elevation` (`index.html` + `serverSettings.elevation`) while `parseLocation` reads
+`d.elev`, so the elevation field is never read by the parser. It is a pre-existing frontend defect
+requiring separate production correction authorization; this test-only round does not change the
+production parser.
+
+**4. Frontend coverage made meaningful.** Added `statusFlags` (movement-control eligibility: the
+joystick/slew/HOME/PARK buttons are `:disabled="isError"`, so TRACKING — a valid v3 MoveAxis
+admission state — keeps them enabled) and `statusHeader` (RA/DEC/LST `--:--:--` fallback) to
+`app-logic.js`, with `fetchStatus` delegating to both. `app.js` gains a CommonJS guard exporting
+`mountApp` (browser build unaffected). The `node:test` suite now covers: movement-control
+eligibility via `statusFlags`, actual RA/DEC/LST header integration via `statusHeader`, and the
+joystick binding invocation + release via the **actual** `mountApp()` handlers with a mocked
+`window.go.ui.App` (asserting `MoveAxisSpeed` is invoked with the computed rates and that release
+zeroes the axis). Go binding and config (`t.TempDir()` isolated) tests remain.
+
+**5. Execution readiness.** Owner commands for the frontend `node:test`, Go unit/race,
+integration compile-only, Alpaca hardware and CDC phases are recorded in DEVELOPMENT.md and the
+analysis; the Alpaca `TestSlewingDuringMoveAxis` is expected to fail until E534 is fixed.
+
+**Preserved.** D01–D37, REF02, AST-000, SAFE-002, PROTO01, PERF01, the A3 architecture, and
+E484/E486/E487/E530/E531/E532/E533; **E534 and E535 are confirmed findings** (production
+correction pending authorization). ASTRO01.7.5.5 remains **open**; ASTRO01.7.6 is not begun.
+
+### K.3.104 ASTRO01.7.5.5 — GOTO-during-tracking resume regression, E534 PulseGuide active assertion, E535 executable regression + hypothesis, consolidated outstanding work [tests + frontend + docs; production frozen]
+
+**Status:** test, frontend and documentation changes only; the authorized frontend extraction
+scope is unchanged. No E532/E533/E534/E535 production correction was applied. No test, build,
+script, Git, SQL, flash, database or hardware operation was performed.
+
+**1. GOTO-during-tracking resume regression restored.** The historical
+`test_got_tracking.py::test_goto_stop_cancels_tracking_resume` had no Alpaca port. Added
+`TestGotoStopCancelsTrackingResume` (`got_tracking_test.go`): establish tracking, start a GOTO
+(the gateway uses SLEW_AND_TRACK), `AbortSlew` during the positioning phase, and assert tracking
+is **not** resumed — the pending resume is dropped with the aborted slew. This documents the
+historical "STOP cancels the tracking resume" contract and guards it against regression.
+
+**2. E534 PulseGuide assertion now observes an active pulse.** The `TestSlewingDuringMoveAxis`
+PulseGuide phase now uses a 2000 ms pulse and asserts `ispulseguiding` is True before asserting
+`Slewing` is False, so the exclusion is observed against a genuinely-active correction, not a
+just-finished one. K.3.103's finite-slew wording ("False … during a finite slew") was corrected
+to "True during the finite slew, False after completion".
+
+**3. E535 executable regression (actual settings draft + save handler).** The `node:test` suite
+now exercises the real production contract — `mountApp().settingsDraft` (bound as `elevation`)
+through `locationDraft()` → `updateSettings()` → the `SetLocation` binding — rather than calling
+`parseLocation` with a bypassing fixture. Two failing regressions assert the correct behaviour:
+a valid draft and a valid-zero draft must parse and invoke `SetLocation` with the right values and
+clear `settingsDirty`; both **fail** now because `parseLocation` reads `d.elev` (never populated by
+the form). E535 remains a confirmed finding (no production correction).
+
+**4. E535 → missing RA/DEC/LST hypothesis (not demonstrated).** E535 prevents the frontend from
+saving the observer location (both the Location and Date/Time buttons go through
+`locationDraft()`), which is a *plausible* mechanism for the §19 "site not configured" state and
+its missing RA/DEC/LST and rejected astronomical GOTO — **if** the operator configured the site
+through the frontend. This is a hypothesis pending owner demonstration; it is **not** attributed
+to the joystick/HOME failures (which remain an unexplained runtime report).
+
+**5. Consolidated outstanding work (single list).** See the analysis §22.13 — the one list of
+remaining gaps, confirmed findings and blockers.
+
+**Preserved.** D01–D37, REF02, AST-000, SAFE-002, PROTO01, PERF01, the A3 architecture, and
+E484/E486/E487/E530/E531/E532/E533; **E534 and E535 are confirmed findings** (production
+correction pending authorization). ASTRO01.7.5.5 remains **open**; ASTRO01.7.6 is not begun.
+
+### K.3.105 ASTRO01.7.5.5 — owner-executed non-hardware validation evidence [validation record; no code change]
+
+**Status:** documentation-only record of owner-executed checks. No production, test or script
+change was made by the assistant in this record.
+
+**Owner results (all non-hardware):**
+
+- **Frontend** (`node --test`, Node.js v26.0.0): **25 tests, 25 passed, 0 failed, 0 skipped,
+  0 cancelled**. The original `npm test` script (`node --test test/`) failed with
+  `MODULE_NOT_FOUND`; `node --test` (auto-discovery of `test/**/*.test.js`) succeeded.
+- **Go standard** (`go test -count=1 ./...`): **all 16 test-bearing packages passed**.
+- **Go race** (`go test -race -count=1 ./internal/...`): **all 16 test-bearing packages passed,
+  no reported data races**.
+- **Accessory suites** (AMB, EAF, FAN): **passed**.
+
+**Classification.** The `MODULE_NOT_FOUND` failure is a **test-runner invocation issue**, not a
+product defect: the positional `test/` argument changed how the runner resolved the module graph;
+the runner's own auto-discovery is the correct invocation. `frontend/package.json` now uses
+`"test": "node --test"` and DEVELOPMENT.md documents it accordingly.
+
+**Scope (not over-claimed).** These are the **non-hardware unit/package suites only** (pure
+helpers, `mountApp` handlers with a mocked binding, and Go package/race tests). They do **not**
+demonstrate integration, physical or historical functional equivalence — no live mount, CDC or
+Alpaca hardware scenario ran. They do **not** close E535 (the settings-draft/save-handler
+executable regressions remain red until the production correction is authorized) nor E532/E533/
+E534 nor the owner-observed movement regressions. The real-UI browser E2E remains deferred.
+
+**Preserved.** D01–D37, REF02, AST-000, SAFE-002, PROTO01, PERF01, the A3 architecture, and
+E484/E486/E487/E530/E531/E532/E533; **E532–E535 and the owner-observed movement regressions
+remain open**. ASTRO01.7.5.5 remains **open**; ASTRO01.7.6 is not begun.
+
+### K.3.106 ASTRO01.7.5.5 — E535 reproduced and localized correction applied [frontend production fix, authorized; pending owner validation]
+
+**Status:** authorized production correction (frontend only). No test, build, script, Git, SQL,
+flash, database or hardware operation was performed by the assistant.
+
+**Owner execution evidence (reproduced).** `npm test` (Node v26.0.0): **27 tests, 25 passed,
+2 failed, 0 skipped, 0 cancelled**. The two failures are the E535 regressions — a valid and a
+valid-zero settings draft both fail because `parseLocation` returns null.
+
+**Correction (authorized, narrowly scoped).** Verified the field contract across the settings
+form (`index.html` `settingsDraft.elevation`), draft init, `fetchStatus`, the save handler and
+the Wails binding (`SetLocation(lat, lon, elevation float64)`): the canonical field is
+`elevation` everywhere. The only mismatch was `parseLocation` reading `d.elev`. Corrected it to
+read `d.elevation` (one line, `frontend/src/app-logic.js`). No alias, fallback field,
+compatibility layer or duplicated parsing was introduced; the parser's returned `{lat, lon,
+elev}` output and its `loc.elev` consumers are unchanged (an internal output name, positionally
+mapped to the binding's `elevation`).
+
+**Fixtures updated.** The `parseLocation` unit fixtures now supply `elevation` (valid, valid-zero,
+non-numeric) and the missing-field case still returns null (`d.elevation` undefined → NaN).
+Both E535 executable regressions and their assertions are preserved unchanged and are now
+expected to pass; valid-zero semantics and missing/invalid rejection are preserved.
+
+**Scope discipline.** This is the E535 field-name fix only. Astronomical calculations, movement
+admission, tracking behaviour and firmware are untouched. The relationship between E535 and the
+owner's missing RA/DEC/LST + rejected GOTO remains an **unverified runtime hypothesis**; the
+GOTO-during-tracking, joystick and HOME findings are **not** closed by this correction.
+
+**Validation.** Expected owner result: `npm test` → all 27 tests pass (assuming no additional
+tests are introduced). Subsequent real settings persistence is to be verified via the isolated
+Go config path (`internal/mount/config_file_test.go`, `t.TempDir()`).
+
+**Preserved.** D01–D37, REF02, AST-000, SAFE-002, PROTO01, PERF01, the A3 architecture, and
+E484/E486/E487/E530/E531/E532/E533; E535 is **reproduced, corrected, pending owner validation**;
+E532/E533/E534 and the owner-observed movement regressions remain open. ASTRO01.7.5.5 remains
+**open**; ASTRO01.7.6 is not begun.
+
+### K.3.107 ASTRO01.7.5.5 — E535 correction owner-validated [validation record; no code change]
+
+**Status:** documentation-only follow-up to K.3.106. No production, test or script change was
+made by the assistant.
+
+**Owner result.** After the localized E535 correction, the owner executed `npm test`
+(Node v26.0.0): **27 tests, 27 passed, 0 failed, 0 skipped, 0 cancelled** (73.86 ms). Both
+previously failing E535 regressions (valid and valid-zero settings draft → parse and save via
+the handler) now pass.
+
+**Disposition.** E535 is **corrected and owner-validated**. The real Wails binding invocation and
+settings **persistence integration** validation remain pending (the `node:test` suite uses a
+mocked binding; the isolated Go config path `internal/mount/config_file_test.go` remains the
+persistence path to exercise next). The owner-observed GOTO, joystick and HOME movement
+regressions remain **open**, and the E535 → missing RA/DEC/LST relationship remains an
+**unverified runtime hypothesis**.
+
+**Preserved.** D01–D37, REF02, AST-000, SAFE-002, PROTO01, PERF01, the A3 architecture, and
+E484/E486/E487/E530/E531/E532/E533; E532/E533/E534 and the owner-observed movement regressions
+remain open. ASTRO01.7.5.5 remains **open**; ASTRO01.7.6 is not begun.
+
+### K.3.108 ASTRO01.7.5.5 — integration-suite compilation confirmed + staged hardware execution procedure [validation record + docs; no code change]
+
+**Status:** documentation-only. No production, test or script change was made by the assistant;
+no command or hardware operation was performed by the assistant.
+
+**Owner compilation result.** Both hardware integration suites compile cleanly:
+
+- `go test -c -tags integration -o /tmp/mount-alpaca.test ./test/alpaca/` — succeeded.
+- `go test -c -tags integration -o /tmp/mount-cdc.test ./test/cdc/` — succeeded.
+
+This joins the previously owner-confirmed non-hardware results (frontend `node --test` 27/27;
+Go `go test -count=1 ./...` 16/16 packages; `go test -race -count=1 ./internal/...` 16/16 no
+races; AMB/EAF/FAN). Compilation is **not** physical validation.
+
+**Execution readiness.** `mount_panel/docs/DEVELOPMENT.md` now documents the staged
+owner-performed hardware sequence with the verified prerequisites (hardware/firmware, profile
+selection `nrm-ha`/`bft`/`monturita`, serial-port ownership, initial mechanical conditions,
+observer site, config/database isolation, motion safety/cleanup) and the mandatory-vs-optional
+and remaining-skipped dispositions: (1) CDC communication-only, (2) CDC motion+renewal
+(`CDC_MOTION=1`), (3) Alpaca functional (`go run .` + `./test/alpaca`, with the E534 regression
+expected red), (4) focused GOTO-during-tracking regressions, (5) the complete applicable suite
+plus the firmware host suite.
+
+**Preserved.** D01–D37, REF02, AST-000, SAFE-002, PROTO01, PERF01, the A3 architecture, and
+E484/E486/E487/E530/E531/E532/E533; E532/E533/E534 and the owner-observed movement regressions
+remain open. ASTRO01.7.5.5 remains **open**; ASTRO01.7.6 is not begun.
+
+### K.3.109 ASTRO01.7.5.5 — persistent no-movement-during-tracking: coverage gap closed (CDC mechanical-position assertion) [tests + docs; production frozen]
+
+**Status:** test and documentation changes only. No production source was modified. No test,
+build, script, Git, SQL, flash, database or hardware operation was performed by the assistant.
+
+**Owner observation (reproduced).** After all seven Go CDC integration tests passed on Monturita,
+NRM and BFT, the owner confirms GOTO and joystick movement still produce **no movement** while
+maintained tracking is active. The regression persists; the passing CDC suite does not refute it.
+
+**Coverage gap.** `test/cdc/renewal_test.go::TestMoveAxisDuringMaintainedTracking` completed in
+~20–50 ms and asserted only the firmware *flags* (`tracking_maintained`, `move_axis_ra_active`)
+immediately after admission — it never observed the **mechanical position** (`ra_deg`/`dec_deg`),
+so a firmware that sets the flag without stepping the motor passed. **Strengthened** (same
+scenario, not a new test): it now records `ra_deg` before `MoveAxis(0, 0.25)`, sustains the
+correction across eight 200 ms authorization lifetimes (asserting the manual component and
+maintained tracking stay active), asserts the mechanical RA advances in the expected direction
+with ≥50% of the requested magnitude, then cancels and re-checks the flags. The rate is 10% of
+every profile's `max_continuous_dps` (2.5), keeping the bounded travel inside the safe margin.
+
+**Path trace.** UI joystick → `App.MoveAxisSpeed` → `mount.MoveAxisSpeed` → per-axis `MoveAxis`;
+Alpaca `moveaxis` → `mount.MoveAxis`; UI GOTO → `App.SlewTo` → `mount.SlewTo` →
+`SlewAndTrack`/`SlewTo`; Alpaca `slewtocoordinatesasync` → `mount.SlewTo`; the CDC test calls
+`mount.MoveAxis`/`mount.SetTracking` directly. All share the same admission (epoch + stop-pending
+gate), authorization publication and renewal worker — the difference is **observability**, not a
+separate gate. No common root cause is assumed (candidates: firmware B+M execution, an
+invisible-to-flags renewal failure, or hardware).
+
+**Focused Alpaca regressions.** `mount_panel/docs/DEVELOPMENT.md` Stage 4 and the analysis §21.6
+list the focused owner-side set that asserts coordinate progression / completion (GOTO from REST,
+GOTO during tracking, GOTO completion with tracking continuation, MoveAxis during tracking,
+independent manual cancellation) without an external STOP.
+
+**Preserved.** D01–D37, REF02, AST-000, SAFE-002, PROTO01, PERF01, the A3 architecture, and
+E484/E486/E487/E530/E531/E532/E533; E532/E533/E534 and the owner-observed movement regressions
+remain open. ASTRO01.7.5.5 remains **open**; ASTRO01.7.6 is not begun.
+
+### K.3.110 ASTRO01.7.5.5 — Alpaca tracking setup failure: SetTracking is not idempotent (confirmed finding) [analysis only; no code change]
+
+**Status:** analysis only. No production or test source was modified; no command or hardware
+operation was performed by the assistant.
+
+**Owner execution evidence.** Three focused Alpaca scenarios fail at setup —
+`TestGotoFromRest`, `TestGotoPreservesTracking`, `TestMoveAxisDuringMaintainedTracking` — with
+`PUT tracking rejected: ErrorNumber=1035 invalid_state`, before reaching the operation under
+test. The complete Go CDC suite passed on all three profiles (it does not use the Alpaca
+`newTestClient` harness).
+
+**Source-level failure path (confirmed).** `newTestClient` → `putOK("tracking", false)` →
+`putTracking` → `mount.SetTracking(false)` → unconditionally `TrackingStop` → firmware
+`motors_tracking_stop` rejects `status != TRACKING` with `MOTOR_ERR_NOT_READY` →
+`PROTO_RESULT_INVALID_STATE (11)` → `ErrInvalidOperation (1035)`. The mount is already REST when
+the harness runs, so TRACKING_STOP is emitted from REST and rejected.
+
+**Confirmed findings.** `SetTracking(false)` is not idempotent (TRACKING_STOP from REST →
+NOT_READY→1035); `SetTracking(true)` is also not idempotent (`motors_tracking_start` rejects
+START from TRACKING with BUSY→1035, `/* TRACKING_START requires REST (D28) */`). Neither A3
+admission nor the cached state causes it: `SetTracking(false)` bypasses `admissionHook` (it uses
+`getConn`+`beginInvalidation`) and never reads the cached tracking state to short-circuit.
+`TestTrackingOrderIdempotent` is red for the same reason (its second `tracking=true`).
+
+**Minimum proposed correction (not implemented).** Make `SetTracking` idempotent by observing the
+cached state before emitting: `true` when already tracking → no-op; `false` when already REST →
+no-op. Preserves D23/D28 transitions, needs no firmware change, no STOP in the harness, no test
+weakening. Distinct from the §21 no-movement regression (not yet linked).
+
+**Preserved.** D01–D37, REF02, AST-000, SAFE-002, PROTO01, PERF01, the A3 architecture, and
+E484/E486/E487/E530/E531/E532/E533; E532/E533/E534 and the owner-observed movement regressions
+remain open. ASTRO01.7.5.5 remains **open**; ASTRO01.7.6 is not begun.
+
+### K.3.111 ASTRO01.7.5.5 — observer-site defaults lost in the Go migration (confirmed; report only, no code change)
+
+**Status:** analysis only. No production, test or script change was made; no command or hardware
+operation was performed.
+
+**Historical values (C firmware, `main/mount/mount_settings_load.c`).** The factory default site
+fallback is **latitude `-32.8908`, longitude `-68.8272`, elevation `750`** (metres), applied when
+NVS is absent or a field is missing.
+
+**Confirmed loss.** The Go gateway (`internal/mount/config_file.go` + `site.go` + `status.go`)
+has no site default: a missing `config.json` yields an **unconfigured** site (nil lat/lon,
+elevation 0), so `SiteLatitude()`/`SiteLongitude()` return 0, the UI `serverSettings` renders
+`{lat:0, lon:0, elevation:0}`, and the astronomical status (RA/DEC/LST) is its placeholder. The
+historical fallback was lost in the ASTRO01 migration.
+
+**Proposed localized change (not implemented, pending owner authorization).** Add a single
+authoritative default (`defaultSiteLat=-32.8908`, `defaultSiteLon=-68.8272`,
+`defaultSiteElevation=750`) in `config_file.go` and return it only from `loadConfigFrom`'s
+`os.IsNotExist` branch. `json.Unmarshal` preserves explicit persisted values including explicit
+zeros, so a present file is untouched; no duplicate config source, compatibility layer or
+geolocation. The UI keeps rendering the effective Go config.
+
+**Scope.** This is a UI/first-run and astronomical-status regression. It does **not** explain the
+§23 tracking-admission failure (SetTracking non-idempotent, firmware D23/D28 admission) or the §21
+movement regressions — kept separate.
+
+**Regression coverage to add with the implementation.** first startup without config → historical
+defaults; existing persisted custom values preserved; explicit valid-zero coordinates preserved
+and still configured; settings reflect effective Go values; persistence across restart;
+astronomical status available with a valid site (isolated `t.TempDir()` config).
+
+**Preserved.** D01–D37, REF02, AST-000, SAFE-002, PROTO01, PERF01, the A3 architecture, and
+E484/E486/E487/E530/E531/E532/E533; E532/E533/E534 and the owner-observed movement regressions
+remain open. ASTRO01.7.5.5 remains **open**; ASTRO01.7.6 is not begun.
+
+### K.3.112 ASTRO01.7.5.5 — source-driven business-rule and regression-equivalence audit [analysis only; no code change]
+
+**Status:** source inspection and documentation only. No production, test or script change was
+made; no command or hardware operation was performed.
+
+**Two additional confirmed findings (source-extracted):**
+
+1. **Zero-coordinate target conflation (historical defect, preserved).** `internal/mount/slew.go::
+   SlewToTarget` treats `ra==0 && dec==0` as "Target not set"; `mount.go::disconnect` resets the
+   target to `0,0`; there is no "target set" flag. The identical sentinel exists pre-v3
+   (`git show 09ca790:internal/mount/slew.go`). It conflates a valid `(0h,0°)` target with an
+   absent one. Required semantics: a "target set" flag (or nullable target) so `SlewToTarget` can
+   slew to a valid zero target. Not modified.
+2. **Integrated GOTO duration coverage lost.** Historical `assert_goto_duration` (last present at
+   `f422538`, removed from `conftest.py` in ASTRO01.7.5.2) asserted (a) celestial arrival and
+   (b) wall-clock duration vs the mechanical ramp (`goto_time` over `ra_deg`/`dec_deg`). Current
+   `gotoArrival` asserts (a) only; the duration cases are skipped; no active test asserts the
+   integrated duration — the mechanical distance the ramp needs is not observable over Alpaca.
+   Confirmed coverage gap, not equivalence.
+
+**Consolidated matrix.** Analysis §25 records the five concrete reconciliations (site defaults,
+SetTracking idempotence, zero-coordinate target, GOTO duration, exact boundary), the
+business-rule matrix (SITE-DEFAULT/PARTIAL/CONFIGURED, TRACK-IDEMPOTENT/D23-D28, TARGET-UNSET,
+GOTO-DURATION/ARRIVAL/BOUNDARY, MOVE-AXIS-COMP, SLEW-AND-TRACK) and the findings disposition
+(confirmed defects vs coverage gaps vs suspected/missing-evidence). The owner-observed GOTO and
+joystick failures during tracking remain open and are not attributed to these findings.
+
+**Preserved.** D01–D37, REF02, AST-000, SAFE-002, PROTO01, PERF01, the A3 architecture, and
+E484/E486/E487/E530/E531/E532/E533; E532/E533/E534 and the owner-observed movement regressions
+remain open. ASTRO01.7.5.5 remains **open**; ASTRO01.7.6 is not begun.
+
+### K.3.113 ASTRO01.7.5.5 — observer-site defaults restored; SetTracking idempotence proposal; CDC B+M oracle; harness inspection; migration status corrected [production (site defaults) + tests + docs]
+
+**Status:** one authorized production correction (observer-site defaults), plus test and
+documentation changes. No test, build, script, Git, SQL, flash, database or hardware operation
+was performed by the assistant.
+
+**1. Observer-site defaults restored (owner-authorized).** `internal/mount/config_file.go` now
+seeds `defaultSiteLat=-32.8908`, `defaultSiteLon=-68.8272`, `defaultSiteElevation=750` and
+overlays persisted fields per-field: missing file → all defaults; null/omitted coordinate →
+default; explicit value (including zero) preserved; malformed/out-of-range still rejected.
+Reconciled `TestConfigMissingFileDefaults` and `TestPartialSiteSurvivesReload`.
+
+**2. SetTracking idempotence — proposal + concurrency reasoning (not implemented).** Minimal
+correction: read a fresh session-bound STATE and no-op when the requested maintained-tracking
+state is already established (`false` when `!trackingState(s)`; `true` when `trackingState(s)`),
+distinguishing maintained tracking from a manual-only mechanical `tracking` session. The read is
+fresh (not the PERF01 cache); the check is an optimization, not a correctness gate — `SetTracking(false)`
+still `beginInvalidation` (epoch bump) and `SetTracking(true)` still carries `admissionHook`
+(epoch + STOP-pending under `reqMu`), so a concurrent invalidator is still caught. No new lock,
+no check-then-act race. Unit regressions (scripted-port seam) prepared conceptually: REST→no
+`TRACKING_STOP`, tracking→no `TRACKING_START`.
+
+**3. CDC B+M oracle.** `test/cdc/renewal_test.go::TestMoveAxisDuringMaintainedTracking` now
+reads the maintained base velocity B from STATE, uses the `(B+M)` oracle with signed direction,
+finite positions, per-interval monotonic progression, velocity and displacement bounds
+(50%–150%), and verifies cancellation returns the velocity to B (not merely clears the flag),
+with the "eight 200 ms = ~6 lifetimes" description corrected.
+
+**4. Alpaca harness.** Inspected `newTestClient`: cleanup registered after the first setter and
+uses response-ignoring `c.put(...)`. Bounded correction (after §26.2): register cleanup before the
+first setter and propagate final-state failures. No STOP workaround, no HOME/limit change.
+
+**5. Migration status corrected.** The functional integration migration is **not complete**;
+§22.13/§25.5/§26.4 remain the consolidated outstanding-work list.
+
+**Preserved.** D01–D37, REF02, AST-000, SAFE-002, PROTO01, PERF01, the A3 architecture, and
+E484/E486/E487/E530/E531/E532/E533; E532/E533/E534, the zero-coordinate target conflation
+(§25.1), integrated GOTO duration gap (§25.2) and the owner-observed movement regressions remain
+open. ASTRO01.7.5.5 remains **open**; ASTRO01.7.6 is not begun.
+
+### K.3.114 ASTRO01.7.5.5 — CDC compilation fix + B+M hardening, observer-default regressions, SetTracking concurrency correction, harness cleanup review [tests + docs; production frozen]
+
+**Status:** test and documentation changes only (no new production correction this round). No
+test, build, script, Git, SQL, flash, database or hardware operation was performed.
+
+**1. CDC compilation defect fixed.** `TestMoveAxisDuringMaintainedTracking` declared `s` inside the
+observation loop with `:=` and then assigned `s, err = c.State()` outside its scope; the
+declaration is hoisted to an outer `var s *mountproto.StateResponse`, and `mountproto` is imported.
+
+**2. CDC B+M hardened.** The test now independently verifies the base B is a plausible sidereal RA
+rate (`[0.001, 0.02]` deg/s), justifies the +M → +mechanical-RA direction for every profile,
+documents the 50–150% band as a coarse functional bound, and verifies post-cancellation mechanical
+progression at the base B (not B+M).
+
+**3. Observer-default regressions.** Added literal-value (independent of the constants), empty-JSON,
+explicit-null, omitted-field, custom-value, explicit-zero, and Mount-init-path tests to
+`config_file_test.go`; malformed/out-of-range rejection remains covered by existing tests.
+
+**4. SetTracking concurrency corrected.** §26.2 now records that a fresh read is necessary but not
+sufficient: `SetTracking(true)` does not bump `intentEpoch`, so two concurrent enables both pass
+admission and the second is rejected (BUSY). A minimal per-session tracking-transition mutex (or
+idempotent firmware admission) is required; the correction stays deferred pending deterministic
+concurrent regressions. Six regression cases are specified (REST/off, tracking/on, concurrent
+identical, concurrent STOP, session replacement, manual-only vs maintained).
+
+**5. Alpaca harness.** §26.3 records the conditional `unpark` defect (unconditional UNPARK is
+rejected from REST, silently ignored) and the bounded cleanup correction (register before the
+first setter, conditional `tracking=false`/`unpark`, propagate final-state failures), gated on the
+§26.2 idempotence fix; no external STOP workaround.
+
+**Preserved.** D01–D37, REF02, AST-000, SAFE-002, PROTO01, PERF01, the A3 architecture, and
+E484/E486/E487/E530/E531/E532/E533; E532/E533/E534, zero-coordinate target (§25.1), integrated
+GOTO duration gap (§25.2) and the owner-observed movement regressions remain open. ASTRO01.7.5.5
+remains **open**; ASTRO01.7.6 is not begun.
+
+### K.3.115 ASTRO01.7.5.5 — CDC quantization-aware oracle, observer-init test correction, SetTracking code-level solution [tests + docs; production frozen]
+
+**Status:** test and documentation changes only. No production source was modified; no command or
+hardware operation was performed.
+
+**1. CDC post-cancellation oracle corrected (quantization-aware).** The post-cancel position check
+used `postDelta > 0 && postDelta <= 1.5×(B×2·step)`, which rejects a correct quantized trajectory
+(the Monturita 4:1 / 1.8° MRES128 step quantum ≈0.0035° exceeds the 0.0025° bound, and zero steps
+fails the `>0` lower bound). It now allows zero displacement, uses actual elapsed time and finite
+observations, and bounds the displacement by `0.1·M·elapsed` (coarse, quantization-aware: a manual
+M=0.25°/s would exceed it, a quantized sidereal step does not), with the velocity check retained as
+the precise evidence.
+
+**2. Observer-init test corrected.** `TestMountInitDefaults` (which manually copied config into a
+Mount, duplicating `Init`'s site assignment) was removed; replaced by
+`TestConfigEffectiveSiteExposure`, which drives the production `SetSite`/persistence path and
+verifies the effective site via the public accessors — no test-only production abstraction.
+
+**3. SetTracking code-level solution.** §26.2 now specifies the minimum correction without a mutex
+or firmware change: a fresh `loadState` short-circuit (sequential case) plus, after a
+`ResultInvalidState` rejection, a re-read that treats a now-established desired state as an
+idempotent no-op and otherwise propagates (the firmware's strict D28 admission is the serializer;
+a genuinely-busy finite op leaves `trackingState` false, so it is not masked). Six deterministic
+regressions are specified and stay red until the deferred correction is applied and reviewed.
+
+**Preserved.** D01–D37, REF02, AST-000, SAFE-002, PROTO01, PERF01, the A3 architecture, and
+E484/E486/E487/E530/E531/E532/E533; E532/E533/E534, zero-coordinate target (§25.1), integrated
+GOTO duration gap (§25.2) and the owner-observed movement regressions remain open. ASTRO01.7.5.5
+remains **open**; ASTRO01.7.6 is not begun.
+
+### K.3.116 ASTRO01.7.5.5 — SetTracking idempotence implemented + deterministic regressions + Alpaca harness cleanup [production (SetTracking) + tests; owner-authorized]
+
+**Status:** the narrowly-scoped SetTracking production correction is implemented, with executable
+deterministic regressions and the Alpaca harness cleanup. No test, build, script, Git, SQL, flash,
+database or hardware operation was performed.
+
+**1. SetTracking idempotence (production).** `internal/mount/tracking.go` now short-circuits on a
+fresh session-bound `loadState` — `false` no-ops at REST/PARKED/manual-only; `true` no-ops on
+maintained tracking — and reconciles an `INVALID_STATE` rejection by re-reading the same session:
+if the requested state is now established (`ready`/`parked` for disable, `trackingState` for
+enable) it returns nil; otherwise the error is propagated. `isInvalidState` isolates the specific
+result, so a transport failure, an ambiguous outcome, or a genuinely-busy finite op is never
+masked. No mutex, no new command, no firmware change; A3 ordering (epoch + admission + STOP
+precedence) and session-replacement isolation are preserved via the existing `captureMotionIntent`
+/`beginInvalidation`/`admissionHook`/session-bound `loadState`. A disable during a finite slew
+(SLEW_AND_TRACK positioning) is surfaced as an error, not a silent no-op, so a pending tracking
+continuation is not silently preserved.
+
+**2. Deterministic regressions.** `internal/mount/tracking_idempotence_test.go` covers REST/PARKED/
+manual-only no-ops, REST→START and maintained→STOP, the INVALID_STATE reconciliations (enable and
+disable), the not-silent disable during a slew, and the not-masked busy enable — asserting the
+intended public result and absence of unintended wire commands, not a fixed wire count.
+
+**3. Alpaca harness cleanup.** `test/alpaca/setup_test.go::newTestClient` now registers cleanup
+before the first setter, checks every command outcome (`t.Errorf` on failure), unpark only when
+`atpark` is true, and verifies the final `slewing` state — no HOME redefinition, no limit change,
+no external STOP workaround.
+
+**Preserved.** D01–D37, REF02, AST-000, SAFE-002, PROTO01, PERF01, the A3 architecture, and
+E484/E486/E487/E530/E531/E532/E533; E532/E533/E534, zero-coordinate target (§25.1), integrated
+GOTO duration gap (§25.2) and the owner-observed movement regressions remain open. ASTRO01.7.5.5
+remains **open**; ASTRO01.7.6 is not begun.
+
+### K.3.117 ASTRO01.7.5.5 — observer-settings persistence runtime regression (stale embedded frontend + silent failure) [analysis + test; no production change]
+
+**Status:** source inspection, one Go regression test, and documentation. No production change was
+made; no test, build, script, Git, SQL, flash, database or hardware operation was performed.
+
+**Root cause (confirmed).** `main.go` embeds `frontend/dist` (`//go:embed all:frontend/dist`), but
+`frontend/dist/index.html` is **stale** (mtime Dec 5 < `src/app.js`/`app-logic.js` Dec 8) and still
+contains the pre-E535 `parseFloat(d.elev)`. The running app therefore embeds the buggy
+`parseLocation` (reads `d.elev` → `NaN` → `null`), so `updateSettings()` returns early and never
+saves. The Go save/load path (`SetLocation` → `SetSite` → `saveConfigTo`/`loadConfigFrom` →
+`Init`) is source-correct and the loader preserves explicit values. Fix is an owner-side
+`cd frontend && npm run build` (not executed here).
+
+**Secondary defect (recorded, not fixed).** `frontend/src/app.js::run()` ends `.catch(() => {})`,
+silently discarding a rejected `SetLocation` (or any operation), so a failed save is invisible.
+Distinct from the stale-embed root cause; production change not authorized this round.
+
+**Regression coverage.** Added `TestPersistenceSurvivesRestart` (`internal/mount/config_file_test.go`)
+— first-start defaults → `SetSite` custom → reload recovery over the production load/save path with
+isolated `t.TempDir()` storage. The full UI → Wails → restart → UI cycle and "failed save is
+visible" remain deferred (browser integration + §27.3 fix).
+
+**Preserved.** D01–D37, REF02, AST-000, SAFE-002, PROTO01, PERF01, the A3 architecture, and
+E484/E486/E487/E530/E531/E532/E533; E532/E533/E534, zero-coordinate target (§25.1), integrated
+GOTO duration gap (§25.2), the owner-observed movement regressions, and this new observer
+persistence runtime regression remain open. ASTRO01.7.5.5 remains **open**; ASTRO01.7.6 is not
+begun.
+
+### K.3.118 ASTRO01.7.5.5 — observer persistence regression confirmed: config.json never written (stale embedded frontend) + build-deployment regression [analysis + test; no production change]
+
+**Status:** source inspection, one build-deployment regression test, and documentation. No
+production change; no test, build, script, Git, SQL, flash, database or hardware operation was
+performed by the assistant.
+
+**Confirmed evidence.** The owner inspected `~/Library/Application Support/mount_panel/`: the
+SQLite database exists but **`config.json` does not** — the save path never writes the file.
+
+**Confirmed root cause.** `main.go` embeds `frontend/dist` (`//go:embed all:frontend/dist`), but
+`frontend/dist/index.html` is **stale**: it contains `parseFloat(d.elev)` (pre-E535) and no
+`AppLogic` module. The running app therefore embeds the buggy `parseLocation` (reads `d.elev` →
+`NaN` → `null`), so `updateSettings()` returns early and never invokes `SetLocation`, so
+`config.json` is never written. The Go save/load path is source-correct (no equality/dirty skip,
+single `configPath()`, no overwrite). Fix: owner-side `cd frontend && npm run build`.
+
+**Executable regression (added).** `main_test.go::TestEmbeddedFrontendIsCurrent` reads the embedded
+`frontend/dist/index.html` and fails while it is stale (missing `parseFloat(d.elevation)`/`AppLogic`,
+present `parseFloat(d.elev)`), going green after a rebuild. It is the build-deployment guard for
+this regression, alongside the Go `TestPersistenceSurvivesRestart` load/save cycle test.
+
+**Preserved.** D01–D37, REF02, AST-000, SAFE-002, PROTO01, PERF01, the A3 architecture, and
+E484/E486/E487/E530/E531/E532/E533; E532/E533/E534, zero-coordinate target (§25.1), integrated
+GOTO duration gap (§25.2), the owner-observed movement regressions, and this observer persistence
+runtime regression remain open. ASTRO01.7.5.5 remains **open**; ASTRO01.7.6 is not begun.
+
+### K.3.119 ASTRO01.7.5.5 — restore tracking-rate methods + SetTracking concurrency corrections [production (SetTracking) + tests; review correction]
+
+**Status:** correction of the K.3.116 SetTracking production change (which unintentionally removed
+two methods) plus two concurrency corrections. No test, build, script, Git, SQL, flash, database
+or hardware operation was performed.
+
+**1. Restored tracking-rate functionality.** The `tracking.go` rewrite had dropped
+`SelectedTrackingRate()` and `SetTrackingRate(rate int)`. Both are restored verbatim (sidereal/
+lunar/solar selection, hot TRACKING_UPDATE, `[0..2]` validation, setpoint preservation, A3
+admission). All callers (`internal/ui/app.go::SetTracking`, `mountaplaca` `putTrackingRate`/
+`getTrackingRate`, `status.go`) are intact.
+
+**2. Disable now invalidates first.** `SetTracking(false)` calls `beginInvalidation` **before** the
+fresh-state short-circuit, so even a no-op disable advances the intent epoch and invalidates a
+concurrent enable (disable precedence). Previously the short-circuit preceded the invalidation.
+
+**3. Reconciliation is epoch- and STOP-guarded.** `reconcileTrackingEnable`/`Disable` now check
+`intentEpoch` is unchanged and no STOP is pending before accepting a re-read "already satisfied",
+so an obsolete tracking intention cannot survive a newer invalidating operation; session identity
+remains via the session-bound `loadState`.
+
+**Remaining (unchanged):** real concurrent interleaving tests require a concurrent transport seam
+(not yet available in the sequential `scriptedPort`); the deterministic sequential reconciliations
+and the A3 epoch/admission reasoning remain the coverage. The observer persistence regression
+(stale `frontend/dist`), E532/E533/E534, zero-coordinate target, GOTO duration gap, and the
+owner-observed movement regressions remain open.
+
+**Preserved.** D01–D37, REF02, AST-000, SAFE-002, PROTO01, PERF01, the A3 architecture, and
+E484/E486/E487/E530/E531/E532/E533; E532/E533/E534, zero-coordinate target (§25.1), integrated
+GOTO duration gap (§25.2), the observer persistence runtime regression, and the owner-observed
+movement regressions remain open. ASTRO01.7.5.5 remains **open**; ASTRO01.7.6 is not begun.
+
+### K.3.120 ASTRO01.7.5.5 — SetTracking reconciliation hardening (post-acquisition epoch check + comment) and Alpaca cleanup tracking verification [production (SetTracking) + tests; review correction]
+
+**Status:** two SetTracking corrections and one Alpaca-harness correction. No test, build, script,
+Git, SQL, flash, database or hardware operation was performed.
+
+**1. Post-acquisition intent re-check.** `reconcileTrackingEnable`/`reconcileTrackingDisable` now
+re-check `intentEpoch` and `stopPending` **after** the (potentially blocking) `loadState`
+acquisition, so a concurrent invalidator that bumps the epoch or sets a pending STOP during the
+acquisition vetoes the reconciled outcome — not only the pre-acquisition check. The obsolete-intent
+guard is therefore not claimed to rest solely on a pre-acquisition epoch check.
+
+**2. Corrected D28 comment.** The `SetTracking(true)` short-circuit comment no longer suggests
+TRACKING_START is admitted from a mechanical TRACKING state; it now states the strict D28 rule
+(TRACKING_START is admitted only from REST; a manual-only TRACKING session falls through and is
+rejected BUSY).
+
+**3. Alpaca cleanup tracking verification.** `newTestClient`'s final safe-state check now also
+verifies `tracking` is false, independently of `slewing` (E534: `slewing` does not reflect manual
+MoveAxis), so a residual maintained-tracking state is caught.
+
+**Remaining.** Real concurrent interleaving tests remain to be implemented over the existing
+`delayedPort`/`queuePort`/`commandPort` transport seams (state acquisition, invalidation,
+admission, reconciliation, session replacement, STOP precedence); the deterministic sequential
+reconciliations and the A3 epoch/admission reasoning are the current coverage. The observer
+persistence runtime regression (stale `frontend/dist`) stays open pending owner application
+restart validation.
+
+**Preserved.** D01–D37, REF02, AST-000, SAFE-002, PROTO01, PERF01, the A3 architecture, and
+E484/E486/E487/E530/E531/E532/E533; E532/E533/E534, zero-coordinate target (§25.1), integrated
+GOTO duration gap (§25.2), the observer persistence runtime regression, and the owner-observed
+movement regressions remain open. ASTRO01.7.5.5 remains **open**; ASTRO01.7.6 is not begun.
+
+### K.3.121 ASTRO01.7.5.5 — owner execution evidence: SetTracking regressions green, embedded-frontend guard correctly fails [validation record; no code change]
+
+**Status:** documentation-only record of owner-executed checks. No production, test or script
+change was made; no command or hardware operation was performed by the assistant.
+
+**Owner results.**
+
+- **SetTracking idempotence regressions: 10 passed, 0 failed** — the sequential scenarios
+  (REST/PARKED/manual-only no-ops, REST→START, maintained→STOP, both INVALID_STATE
+  reconciliations, not-silent disable during slew, not-masked busy enable) are green, confirming
+  the sequential public-setter idempotence. The **outstanding deterministic concurrency
+  interleavings are preserved** (not yet implemented) and are not covered by these 10.
+- **Go unit: all 16 test-bearing packages passed.**
+- **Go race: all 16 packages passed, no data races.**
+- **`TestEmbeddedFrontendIsCurrent` failed** — "embedded frontend is stale: still reads the
+  pre-E535 `parseFloat(d.elev)`". This is the expected red signal: the embedded
+  `frontend/dist/index.html` still contains the obsolete location parser, consistent with the
+  owner's missing `config.json` and settings not surviving restart.
+
+**Disposition.** `TestEmbeddedFrontendIsCurrent` is **preserved unchanged** (not weakened or
+removed) and is the executable proof of the root cause. Application persistence remains
+**pending owner validation** after regenerating `frontend/dist` (`cd frontend && npm run build`)
+and rebuilding — the guard passing is necessary but not sufficient (it does not itself prove
+end-to-end persistence). The A3 reconciliation hardening, Alpaca cleanup verification, and the
+source-driven business-rule / regression-equivalence audit remain in progress.
+
+**Preserved.** D01–D37, REF02, AST-000, SAFE-002, PROTO01, PERF01, the A3 architecture, and
+E484/E486/E487/E530/E531/E532/E533; E532/E533/E534, zero-coordinate target (§25.1), integrated
+GOTO duration gap (§25.2), the observer persistence runtime regression, and the owner-observed
+movement regressions remain open. ASTRO01.7.5.5 remains **open**; ASTRO01.7.6 is not begun.
+
+### K.3.122 ASTRO01.7.5.5 — observer persistence owner-validated resolved; SetTracking admission analysis; concurrent-test and cleanup-limitation notes [docs; no code change]
+
+**Status:** documentation-only. No production, test or script change was made; no command or
+hardware operation was performed.
+
+**1. Observer persistence — owner-validated resolved.** The owner confirms that after regenerating
+`frontend/dist` and rebuilding the application, settings changes create `config.json`, custom
+values persist, and values are recovered after restart. The observed persistence defect (§27) is
+**resolved**. `TestEmbeddedFrontendIsCurrent` remains as the build-deployment guard. The automated
+application-level UI integration and failed-save visibility remain **separate outstanding
+requirements** (not closed by this).
+
+**2. SetTracking disable admission (source analysis).** `SetTracking(false)` emits `TrackingStop`
+with `OnResponse` only (no `Admit`). This is correct: the invalidation is the `beginInvalidation`
+epoch bump (which vetoes a concurrent enable's `admissionHook`), and the `TrackingStop`'s own
+admission is the firmware's strict D28 (`TRACKING_STOP` requires TRACKING; an obsolete stop from
+REST/SLEWING is rejected NOT_READY and reconciled). The reconcile does **not** protect command
+admission — the firmware D28 does. The epoch captured after `beginInvalidation` is owned by the
+disable. No admission hook is added (it would map a veto to `errIntentInvalidated`→NotConnected).
+
+**3. Concurrent regressions — approach recorded.** The existing `delayedPort`/`queuePort`/
+`commandPort` seams support deterministic interleavings; the eight scenarios (identical setters,
+enable+disable, invalidation during STATE acquisition / before admission / during reconciliation,
+STOP precedence, session replacement, pending SlewAndTrack) remain to be implemented — the
+sequential reconciliations + A3 epoch/admission reasoning are the current coverage.
+
+**4. Alpaca cleanup limitation.** `slewing=false` + `tracking=false` are not sufficient evidence of
+a safe mechanical state while E534 is unresolved (a manual-only session reports both false).
+`AbortSlew` does cancel a manual-only session (it issues STOP), and the cleanup's `abortslew` runs
+first; the boolean checks remain a best-effort guard, not a complete mechanical-state proof. The
+conditional `unpark` (only when `atpark`) is preserved.
+
+**Preserved.** D01–D37, REF02, AST-000, SAFE-002, PROTO01, PERF01, the A3 architecture, and
+E484/E486/E487/E530/E531/E532/E533; E532/E533/E534, zero-coordinate target (§25.1), integrated
+GOTO duration gap (§25.2), and the owner-observed movement regressions remain open. The observer
+persistence runtime regression is **resolved**. ASTRO01.7.5.5 remains **open**; ASTRO01.7.6 is not
+begun.
+
+### K.3.123 ASTRO01.7.5.5 — owner validation checkpoint: persistence regression cycle complete [validation record; no code change]
+
+**Status:** documentation-only record of owner-executed checks. No production, test or script
+change was made; no command or hardware operation was performed by the assistant.
+
+**Owner results.**
+
+- `go test -count=1 -v . -run '^TestEmbeddedFrontendIsCurrent$'` → **PASS** (the embedded
+  `frontend/dist` is current — no longer `parseFloat(d.elev)`).
+- `go test -count=1 ./...` → **all 17 test-bearing packages passed.**
+- `go test -race -count=1 ./internal/...` → **all 16 packages passed, no data races.**
+
+**Regression cycle (complete).** The observed Settings persistence regression is established
+end-to-end: runtime failure → failing `TestEmbeddedFrontendIsCurrent` → identification of stale
+embedded assets → `npm run build` + application rebuild → successful `config.json` creation →
+successful recovery after restart → passing guard → passing complete Go suite. Combined with the
+owner-confirmed application behavior, the persistence regression is **resolved**.
+
+**Outstanding (preserved).** Automated application-level UI coverage and failed-save visibility
+remain separate outstanding requirements. Passing unit tests and the race detector are **not**
+proof of logical concurrency correctness — the SetTracking deterministic concurrency regressions
+and remaining A3 admission concerns stay open, alongside the Alpaca cleanup safety, focused Alpaca
+integration execution, the source-driven business-rule revalidation, and historical
+regression-assertion equivalence.
+
+**Preserved.** D01–D37, REF02, AST-000, SAFE-002, PROTO01, PERF01, the A3 architecture, and
+E484/E486/E487/E530/E531/E532/E533; E532/E533/E534, zero-coordinate target (§25.1), integrated
+GOTO duration gap (§25.2), and the owner-observed movement regressions remain open. The observer
+persistence runtime regression is **resolved**. ASTRO01.7.5.5 remains **open**; ASTRO01.7.6 is not
+begun.
+
+### K.3.124 ASTRO01.7.5.5 — SetTracking epoch ownership + TRACKING_STOP admission (obsolete-disable veto) [production (SetTracking) + test; review correction]
+
+**Status:** production correction to the disable path plus one test. No command or hardware
+operation was performed.
+
+**1. Epoch ownership.** `beginInvalidation` now returns the epoch it owns atomically
+(`(uint64, bool)`), so `SetTracking(false)` captures its own post-invalidation epoch inside the
+same lock that bumps it — no window where a newer invalidation could be captured as the older
+operation's epoch. `reset.go`/`park.go` callers updated to discard the epoch.
+
+**2. TRACKING_STOP admission.** `SetTracking(false)` now passes `Admit: admissionHook(c, epoch)`
+on `TrackingStop`, so an obsolete disable whose epoch was superseded by a newer incompatible
+operation (STOP / Park / Reset / a later disable) is **vetoed at transport admission** — D28 alone
+(which only validates mechanical state) no longer admits an obsolete stop against a newer
+maintained-tracking session. STOP precedence and session isolation are preserved.
+
+**3. Reconcile predicate clarified.** `reconcileTrackingDisable` intentionally accepts only
+REST/PARKED (not the manual-only TRACKING the short-circuit accepts), documented: a NOT_READY
+rejection means the firmware left the mechanical TRACKING state, so a manual-only session cannot
+reach the reconciliation.
+
+**4. Test.** `TestBeginInvalidationEpochOwnership` verifies the owned epoch and that a newer
+invalidation vetoes the older `admissionHook`. The full deterministic concurrency interleavings
+(identical setters, enable+disable, invalidation during acquisition/admission/reconciliation,
+STOP precedence, session replacement, pending SlewAndTrack) remain to be implemented over the
+`delayedPort`/`queuePort`/`commandPort` seams.
+
+**Preserved.** D01–D37, REF02, AST-000, SAFE-002, PROTO01, PERF01, the A3 architecture, and
+E484/E486/E487/E530/E531/E532/E533; E532/E533/E534, zero-coordinate target (§25.1), integrated
+GOTO duration gap (§25.2), and the owner-observed movement regressions remain open. ASTRO01.7.5.5
+remains **open**; ASTRO01.7.6 is not begun.
+
+### K.3.125 ASTRO01.7.5.5 — selective coordination redesign proposal: single centralized operation lock (reopen ASTRO01.7.5.4 for architectural review) [analysis only; no code change]
+
+**Status:** architectural analysis/proposal only. No production, test or script change was made; no
+command or hardware operation was performed.
+
+**Proposal (§28).** Replace the A3 epoch/admission machinery with one `opMu sync.Mutex` per mount,
+acquired for each motion/state operation's command round-trip (intent capture → write → response →
+outcome publication), never held while polling physical movement. Removes `intentEpoch`,
+`stopPendingCount`, `beginInvalidation`, `beginStop`, `finishStop`, `admissionHook`, `motionHooks`,
+`errIntentInvalidated`, and the epoch/stop-pending gate in `captureMotionIntent`. Retains `reqMu`
+(transport), `mu` (state), session identity, the authorization publication, the D24 renewal worker,
+and `configMu`. Lock order `opMu → reqMu → mu` (operations) / `mu → reqMu` (worker, no `opMu`) —
+no cycle. The design is analogous to the historical single-threaded C firmware's serial admission.
+
+**Not implemented** — pending owner independent review and approval. No existing work is reset or
+discarded; the preserved items (firmware, PROTO01, astronomy, B+M+P, renewable authorizations,
+config/historical defaults, functional corrections, tests, validation evidence) are unchanged.
+
+**Preserved.** D01–D37, REF02, AST-000, SAFE-002, PROTO01, PERF01, the A3 architecture (pending the
+review decision), and E484/E486/E487/E530/E531/E532/E533; E532/E533/E534, zero-coordinate target
+(§25.1), integrated GOTO duration gap (§25.2), and the owner-observed movement regressions remain
+open. ASTRO01.7.5.5 remains **open**; ASTRO01.7.6 is not begun.
+
+### K.3.126 ASTRO01.7.5.5 — §28 proposal refinement: corrected lock order, reqMu/opMu consolidation, command inventory, timing, pseudocode [analysis only; no code change]
+
+**Status:** architectural analysis only. No production, test or script change; no command or
+hardware operation.
+
+**Corrections to §28 (§28.9–§28.13).** (1) Lock order restated source-verified: the only nesting is
+`reqMu → mu` (admit/onResponse hooks); no path holds `mu` across a `roundTrip`, so no `mu → reqMu`
+nesting — the no-cycle claim is now "no *held* `mu` ever acquires `reqMu`". (2) `reqMu` conflates
+coordination (redundant under `opMu`) and transport integrity (id allocation + pending map); the
+latter is demoted/removed, not kept as a second coordination lock. (3) Complete command-path
+inventory: motion/state/SET_HOME/CONFIG_LIMITS/Connect/Disconnect acquire `opMu`; STATE/CONFIG
+reads and the renewal worker do not (read-only cache; background cadence). (4) STOP during motion
+is a serial command (no priority); renewal re-anchors to `now+cadence`, so a ~ms `opMu` hold is
+≪ the 250 ms expiry. (5) Pseudocode for SetTracking/SlewTo/Stop/worker/connection replacement shows
+`admissionHook`/`motionHooks`/`errIntentInvalidated`/`beginStop`/`finishStop`/`beginInvalidation`/
+`intentEpoch`/`stopPendingCount` disappearing while the session-bound authorization publication
+remains ordered. Still **not implemented** — pending owner review.
+
+**Preserved.** D01–D37, REF02, AST-000, SAFE-002, PROTO01, PERF01, the A3 architecture (pending the
+review decision), and E484/E486/E487/E530/E531/E532/E533; E532/E533/E534, zero-coordinate target
+(§25.1), integrated GOTO duration gap (§25.2), and the owner-observed movement regressions remain
+open. ASTRO01.7.5.5 remains **open**; ASTRO01.7.6 is not begun.
+
+### K.3.127 ASTRO01.7.5.5 — centralized coordination: final consolidated design (§28.14) [analysis only; no code change]
+
+**Status:** architectural analysis only. No production, test or script change; no command or
+hardware operation.
+
+**Consolidated design (§28.14, supersedes the §28.10/§28.11 contradictions).** One `opMu sync.Mutex`
+per mount is the **single coordination authority**: every firmware round-trip (motion, state
+mutation, `SetHome`/`ConfigLimits`, `Connect`/`Disconnect`/HANDSHAKE, and the renewal worker's
+`MoveAxisRenew`) acquires it; cache-**hit** reads take no lock, a cache **miss** (refresh that
+communicates) acquires `opMu`. `reqMu` is demoted to transport data-integrity (id allocation +
+pending map + framing), never a second coordination authority. Go owns coordination + translation,
+**not** the mechanical admission matrix — a firmware rejection (e.g. PulseGuide during GOTO) is a
+valid business outcome returned as an error. The SetTracking `INVALID_STATE` reconciliation is
+**removed** (no interleaving window under `opMu`); the idempotence short-circuit and the
+disable-during-slew error remain. Timing: `opMu` held ~ms (bounded by `DefaultTimeout` 5 s),
+≪ 250 ms authorization lifetime and 100 ms renewal cadence. Final pseudocode for
+SetTracking/SlewTo/Stop/renewal/connection replacement is in §28.14.
+
+**Still not implemented** — pending owner independent review and approval. No existing work reset
+or discarded.
+
+**Preserved.** D01–D37, REF02, AST-000, SAFE-002, PROTO01, PERF01, the A3 architecture (pending the
+review decision), and E484/E486/E487/E530/E531/E532/E533; E532/E533/E534, zero-coordinate target
+(§25.1), integrated GOTO duration gap (§25.2), and the owner-observed movement regressions remain
+open. ASTRO01.7.5.5 remains **open**; ASTRO01.7.6 is not begun.
+
+### K.3.128 ASTRO01.7.5.5 — command-semantics review (suspends A3 replacement) [analysis only]
+
+**Status:** the A3-replacement implementation is **suspended**; the partial non-compiling changes
+from the prior round must be reverted before further work. A temporary command-semantics review
+(`docs/analysis/ASTRO01_COMMAND_SEMANTICS_REVIEW.md`) evaluates whether D28 admission restrictions
+unnecessarily expose mechanical transitions to Go. No production, test or script change was made
+this round; no command or hardware operation was performed.
+
+**Key proposals (owner approval required, not implemented):** (1) admit SLEW_TO/SLEW_AND_TRACK from
+TRACKING/mainual/pulse/in-flight-slew, with the firmware owning safe termination and destination
+validation (invalid destination leaves existing motion untouched; an in-flight slew is replaced) —
+this removes the Go `closeContinuousForFinite` compound and the E532/E533 consumer defects;
+(2) TRACKING_START/STOP idempotence and a "stop base, not session" distinction; (3) tracking-disable
+drops a pending SlewAndTrack resume; (4) PARK/UNPARK idempotence and CONFIG_LIMITS-while-PARKED.
+The review documents the full current-vs-proposed admission matrix, the Go simplifications, and the
+required firmware host/CDC + Go regression coverage. Astronomy stays in Go; mechanical
+admission/transition stays in the firmware.
+
+**Preserved.** D01–D37, REF02, AST-000, SAFE-002, PROTO01, PERF01, the A3 architecture (pending the
+review decision), and E484/E486/E487/E530/E531/E532/E533; E532/E533/E534, zero-coordinate target
+(§25.1), integrated GOTO duration gap (§25.2), and the owner-observed movement regressions remain
+open. ASTRO01.7.5.5 remains **open**; ASTRO01.7.6 is not begun.
+
+### K.3.129 ASTRO01.7.5.5 — consolidated functional contract (Revision 2) + architectural principle [analysis only]
+
+**Status:** analysis/documentation only. No production, test or script change; no command or
+hardware operation. The A3-replacement implementation remains suspended (the partial non-compiling
+state must be reverted before any further work).
+
+**Architectural principle recorded** (`docs/PRODUCT_AND_ARCHITECTURE.md` **PROD-003**): the firmware
+is a complete mechanical mount controller in angular coordinates; Go implements the astronomical
+mount; each layer owns its business rules and validation authority.
+
+**Consolidated contract** (`docs/analysis/ASTRO01_COMMAND_SEMANTICS_REVIEW.md` Revision 2):
+(1) SLEW_TO/SLEW_AND_TRACK admitted from REST and TRACKING (maintained/manual/pulse), **rejected
+during an existing finite positioning** — destination change requires STOP then a new GOTO (no
+queue/replacement), with destination validation before terminating valid motion, safe termination,
+authorization invalidation, fresh executed start, and REF02/MRES preserved. (2) Unified
+`TRACKING(ra_vel, dec_vel)` replacing START/UPDATE; `max_expected_velocity_dps` removed;
+`SLEW_AND_TRACK` payload revised to carry the tracking velocities; the firmware knows velocities,
+not astronomical modes. (3) Continuous MRES owned by firmware (dimensioning table for NRM/BFT/
+Monturita at 2.5 °/s continuous: MRES 16/16/256, pulse 13.3/11.1/1.4 kHz). (4) TRACKING_STOP
+termination matrix (REST/PARKED OK, TRACKING terminate, SLEWING reject, ERROR reject-preserve).
+(5) MoveAxis/PulseGuide exclusivity and renewable authorization. (6) PARK/UNPARK/SET_HOME/
+CONFIG_LIMITS/STOP semantics. (7) Protocol: 17 active commands, TRACKING ids merged, affected ADRs
+listed. (8) Centralized Go coordination (`opMu`) unchanged in direction. Remaining owner decisions
+listed (PulseGuide-on-MoveAxis, command ids, CAPS ceiling, profile parameters, approval).
+
+**Preserved.** D01–D37, REF02, AST-000, SAFE-002, PROTO01, PERF01, the A3 architecture (pending the
+review decision), and E484/E486/E487/E530/E531/E532/E533; E532/E533/E534, zero-coordinate target
+(§25.1), integrated GOTO duration gap (§25.2), and the owner-observed movement regressions remain
+open. ASTRO01.7.5.5 remains **open**; ASTRO01.7.6 is not begun.
+
+### K.3.130 ASTRO01.7.5.5 — revert premature opMu production changes + Revision 2 corrections [revert + docs; no new production]
+
+**Status:** narrowly scoped revert of the premature opMu implementation and documentation
+corrections. No new production change; no test, build, script, Git, SQL, flash, database or
+hardware operation was performed.
+
+**1. Revert of the premature partial implementation.** The prior round had (inconsistently with the
+analysis-only instruction) changed `internal/mount/mount.go` (added `opMu`, removed
+`intentEpoch`/`stopPendingCount` and the `sessionCapture.epoch`) and rewritten
+`internal/mount/motion_intent.go` (removed the A3 machinery). Both are restored to the validated A3
+state; no `opMu` remains; `atomic` import retained. No general rollback/checkout/reset was
+performed; unrelated validated changes are preserved.
+
+**2. Revision 2 corrections (`ASTRO01_COMMAND_SEMANTICS_REVIEW.md`).** Dimensioning table corrected
+to the owner's reference parameters (NRM 0.9°/300:1 MRES16 16,000/s; BFT 0.9°/500:1 MRES8
+~13,333/s; Monturita 1.8°/4:1 MRES128 ~853/s; physical MRES max 128; 3 °/s dimensioning).
+`TRACKING(0,0)` clarified as a valid zero-base request, not an implicit STOP. Protocol: id 6 kept for
+unified TRACKING, id 7 retired, `max_continuous_dps` retained in CAPS, MOUNT protocol version bump
+required (payloads incompatible). SET_HOME: `position_uncertain` alone does not prohibit authorized
+reference establishment at rest; PARK rejected during finite positioning.
+
+**Preserved.** D01–D37, REF02, AST-000, SAFE-002, PROTO01, PERF01, the A3 architecture (pending the
+review decision), and E484/E486/E487/E530/E531/E532/E533; E532/E533/E534, zero-coordinate target
+(§25.1), integrated GOTO duration gap (§25.2), and the owner-observed movement regressions remain
+open. ASTRO01.7.5.5 remains **open**; ASTRO01.7.6 is not begun.
+
+### K.3.131 ASTRO01.7.5.5 — final contract corrections [docs; no production]
+
+**Status:** documentation corrections only. No production, test, script, Git, SQL, flash, database
+or hardware operation.
+
+**Corrections (`ASTRO01_COMMAND_SEMANTICS_REVIEW.md` Revision 2):** (1) PARK admitted from REST,
+TRACKING **and** SLEWING — the firmware safely terminates motion, cancels corrections/continuations,
+invalidates authorizations and establishes PARKED; repeated PARK is a no-op; ERROR preserved; Go must
+not STOP before PARK. (2) One consolidated normative admission/transition matrix (§17) as the single
+authority; historical D28 and Revision 1 recommendations are explicitly superseded where they
+conflict. (3) Target protocol is **MOUNT v4**: id 6 retained for TRACKING, id 7 retired, other ids
+preserved, `max_continuous_dps` retained in CAPS, no shims. (4) No STOP/renewal latency is guaranteed
+— the 5 s timeout exceeds the 250 ms authorization lifetime (degraded round-trip is a failure, not a
+coordination guarantee). (5) Remaining owner decisions are preserved as pending.
+
+**Preserved.** D01–D37, REF02, AST-000, SAFE-002, PROTO01, PERF01, the A3 architecture (pending the
+review decision), and E484/E486/E487/E530/E531/E532/E533; E532/E533/E534, zero-coordinate target
+(§25.1), integrated GOTO duration gap (§25.2), and the owner-observed movement regressions remain
+open. ASTRO01.7.5.5 remains **open**; ASTRO01.7.6 is not begun.
+
+### K.3.132 ASTRO01.7.5.5 — MOUNT v4 firmware implementation authorized (firmware C only) + coverage-matrix correction [authorization record; protocol layer started]
+
+**Status:** owner authorization recorded; the MOUNT v4 firmware C implementation is authorized
+(Go production changes remain unauthorized; no A3 replacement yet). This record also corrects the
+business-rule coverage count. No test, build, Git, SQL, flashing or hardware operation was
+performed by the agent.
+
+**Approved decisions (owner, final):** (1) a valid nonzero MoveAxis cancels active PulseGuide on both
+axes; (2) TRACKING_STOP terminates all continuous movement — OK/no-op in REST and PARKED, reject in
+SLEWING and ERROR; (3) TRACKING during MoveAxis establishes/updates the base while preserving manual
+movement; (4) MOVE_AXIS_RENEW processes authorization ids in every state, never initiating movement;
+(5) PARK rejects and preserves ERROR; (6) MOUNT protocol v4 — id 6 retained for TRACKING, id 7
+retired, other ids preserved, `max_continuous_dps` retained in CAPS; (7) max continuous 2.5 °/s,
+manual 2 °/s, MRES dimensioning 3 °/s, configurable per profile; (8) firmware C first.
+
+**Coverage-matrix correction.** The approved state-dependent command matrix is **12 commands × 5
+execution states = 60 baseline combinations** (not 65); all 60 require explicit, traceable regression
+coverage, plus the conditional scenarios (PULSE_GUIDE maintained-tracking/no-manual, SET_HOME
+authorization/rest/recovery) and the remaining protocol commands. The normative matrix is the source
+of truth, not a manually stated test count.
+
+**Preserved.** D01–D37, REF02, AST-000, SAFE-002, PROTO01 (→v4), PERF01, the A3 architecture (pending
+the review decision), and E484/E486/E487/E530/E531/E532/E533; E532/E533/E534, zero-coordinate target
+(§25.1), integrated GOTO duration gap (§25.2), and the owner-observed movement regressions remain
+open. ASTRO01.7.5.5 remains **open**; ASTRO01.7.6 is not begun.
+
+### K.3.133 ASTRO01.7.5.5 — checkpoint 1 complete (continuous configuration + unified TRACKING) + host test adaptation [firmware C + host tests]
+
+**Status:** checkpoint 1 — **continuous configuration and unified TRACKING** — is implemented and
+**owner-validated** (the owner independently executed the checkpoint-1 validation suites and
+confirmed all tests pass). No Go change, flashing, serial/CDC, or Git operation was performed. The
+protocol layer remains MOUNT v3 (the MOUNT v4 wire consolidation is **checkpoint 5**).
+
+**Approved checkpoint sequence (corrected).** 1. Continuous configuration and unified TRACKING
+(this record); 2. MoveAxis and PulseGuide interaction; 3. Finite-positioning transitions;
+4. Control operations; 5. MOUNT v4 protocol consolidation; 6. Complete firmware validation.
+Checkpoint 2 is **not** the protocol consolidation.
+
+**Source (firmware C, motors/profiles).** The continuous-motion MRES is now firmware-owned: the
+profile gains `max_manual_dps` (2 °/s) and `continuous_mres_dps` (3 °/s); `motors_continuous_begin` /
+`motors_continuous_start` no longer take a caller-owned `max_expected_dps` and select the resolution
+from `mount_profile.continuous_mres_dps`. The approved per-profile results are **NRM-HA 16, BFT 8,
+Monturita 128**. `motors_tracking_start` is the unified TRACKING entry point (REST establishes, TRACKING
+establishes/updates the base while preserving manual and timed, zero base is valid, finite/PARKED/ERROR
+rejected). Removed the obsolete `MOTORS_MOVE_AXIS_MAX_DPS` / `MOTORS_MOVE_AXIS_MRES_DPS` macros, the
+dead `motors_slew_and_track_max_dps` state, and the stale comments that referenced the removed macros.
+
+**Maintained-tracking atomicity (E483).** The TRACKING branch of `motors_tracking_start` previously
+published the base update (`motors_continuous_set_base`) and then set `s_continuous_maintained` in two
+separate `motors_state_lock` critical sections. The coordinator's D23 branch is serialized by the
+control mutex, but the fault path (`motors_enter_hardware_fault`) takes only `motors_state_lock`, so a
+fault could reset the session between the two sections and leave a stale `s_continuous_maintained=true`
+on an inactive session (benign in practice, because both readers mask it with `s_continuous_active`, but
+still an inconsistency). Closed with the existing E483 pattern — a final error/active re-check inside the
+second critical section, returning `HARDWARE_ERROR`/`NOT_READY` — no new lock or state machine.
+
+**Corrected numerical explanation (rejected initial MoveAxis candidate).** The superseded fixture
+drove the dimensioning with the historical input `max_expected_dps = 0.5`. The correct figures are:
+at MRES 128, 0.5 °/s on NRM-HA needs 0.5 × (300/0.9) × 128 ≈ 21,333 pulses/s, above the 20,000
+pulses/s per-axis budget, so MRES 128 is infeasible and the selector actually chose MRES 64 — any
+explanation that implied MRES 128 was used at 0.5 °/s is corrected. Under the approved contract the
+stimulus is no longer a dimensioning-derived value: the rejected-initial-MoveAxis test now uses a manual
+velocity above `max_continuous_dps` (2.5 °/s), which is genuinely invalid, and the non-finite
+candidate test replaces the removed invalid-dimensioning test.
+
+**Host-suite adaptation.** Removed the caller-owned dimensioning fixture parameters from
+`host_continuous_begin`, `host_continuous_begin_moveaxis`, `host_tracking_start` and
+`host_slew_and_track` (and their Python bindings). The dimensioning assertions now use independent
+explicit expected values (`CONTINUOUS_MRES` in `harness.py` and the per-profile literals in
+`test_profile_contract.py`) rather than re-deriving them from the production selector; the contract
+test also verifies `max_manual_dps`, `continuous_mres_dps` and the resulting MRES. `test_tracking_resolution.py`
+was re-specified: tracking resolution is the fixed continuous MRES, independent of guide rate and
+tracking mode, while the `motors_guide_rates_fit` compatibility guarantee is preserved (the incompatible-
+rate cases now skip because no admissible guide rate needs a coarser resolution). Coverage preserved:
+non-finite velocities, manual velocity limits, effective continuous-velocity limits, pulse budgets and
+mechanical configuration validity.
+
+**New TRACKING regression coverage** (`test/host/test_tracking_start.py`): establishment from REST,
+zero-base validity (session established, no movement), identical-request no-op (no MRES/chopper
+reconfiguration, no operation-identity replacement, no generator restart), base update preserving
+manual/timed, the maintained-tracking atomicity cases (a rejected update preserves the previous base,
+the exact previous velocity — measured by displacement over a deterministic timed correction — and the
+maintained flag; a rejected update over a MoveAxis session does not promote it to maintained), rejection
+of an individually-valid base velocity whose combination with an existing manual component exceeds the
+effective continuous ceiling, and rejection during SLEWING/PARKED/ERROR (state preserved), position
+uncertainty, and non-finite/ceiling-exceeding velocities. `test_update_preserves_manual_and_timed` is
+marked transitional: it will be superseded by the MoveAxis/PulseGuide interaction rules in checkpoint 2
+(a valid nonzero MoveAxis cancels active PulseGuide).
+
+**Coverage matrix.** The 12×5=60 command-state matrix of K.3.132 is unaffected (protocol layer still
+v3). The firmware-side continuous-motion row (TRACKING/MoveAxis/SlewAndTrack) is now exercised against
+the firmware-owned dimensioning: the caller-owned `max_expected_dps` dimensioning path is removed from
+the test surface, and the unified TRACKING admission/transition behaviours are covered by
+`test_tracking_start.py` plus the updated `test_unified_tracking.py` / `test_slew_and_track.py`.
+
+**Test-defect correction (pre-existing, unrelated to the dimensioning).** `test_unexpected_limit_no_tracking`
+waited `timeout=5.0` for a finite-move limit finish; that finish is reported only when the planned
+trajectory expires, and the slowest profile (BFT, `max_slew_dps` 4 °/s) needs ≈5.1 s for the 20° slew,
+so BFT exceeded the timeout (the termination itself was correct — `positioning_completed` 0,
+`TERM_LIMIT`). The timeout is raised to 15 s with an explanatory comment. The delayed-finish behaviour
+and its potential D18 global-termination impact are recorded separately below (K.3.134).
+
+**Executed (hardware-free).**
+- Host suite: NRM-HA 311 pass / 4 skip; BFT 311 pass / 5 skip; Monturita 311 pass / 7 skip.
+- Protocol unit + client checks: `test_proto` 124 checks, `test_dispatch` 105 checks, `client_checks`
+  12 tests — all pass. (Skips are the documented incompatible-guide-rate and profile-impossible cases.)
+
+**Preserved.** D01–D37, REF02, AST-000, SAFE-002, PROTO01 (→v4), PERF01, the A3 architecture, and
+E484/E486/E487/E530/E531/E532/E533; the continuous ceiling (2.5 °/s), manual ceiling (2 °/s), pulse
+budget (20 000 pulses/s) and MRES range (2..128) are unchanged. E532/E533/E534, the zero-coordinate
+target gap, the integrated GOTO duration gap, and the owner-observed movement regressions remain open.
+ASTRO01.7.5.5 remains **open**; checkpoint 2 (MoveAxis and PulseGuide interaction) is not begun.
+
+### K.3.134 ASTRO01.7.5.5 — D18 compliance defect: finite-move limit termination delayed both-axis stop [confirmed + corrected in checkpoint 3]
+
+**Status:** confirmed D18 compliance defect, **corrected in checkpoint 3** (K.3.138) and
+**owner-validated** as part of the checkpoint-3 validation. The finite axis now reports
+`GEN_FINISH_LIMIT` as soon as it is clamped and settled, so the coordinator stops the other axis
+immediately rather than waiting for the originally planned trajectory to expire.
+
+**Mechanics (confirmed from source, `motors_step_generator.c` and `motors_motion_task.c`).**
+
+1. **Immediate mechanical STEP suppression.** Each generator tick clamps `desired` to the axis limit
+   (`gen_axis_tick`, `ax->limited = true` when `desired > limit_max_q`), so STEP emission stops on the
+   limited axis immediately and does not overshoot — that axis is mechanically stationary while its
+   trajectory continues to elapse.
+2. **Delayed `GEN_FINISH_LIMIT` (finite moves).** A finite axis reports `GEN_FINISH_LIMIT` only when its
+   planned trajectory expires (`ax->seg >= ax->traj.count`), not when the limit is first reached — a
+   delay of `trajectory_duration − time_to_limit` (≈4.4 s for a 20° NRM-HA slew truncated at 0.5°,
+   ≈5.1 s for BFT). A non-finite axis finishes immediately once clamped and settled; only finite moves
+   carry this delay.
+3. **Both-axis termination is deferred by #2.** The coordinator's D18 branch stops the other axis only
+   once it observes `GEN_FINISH_LIMIT` from the limited axis. Because that finish is delayed until the
+   limited axis's trajectory expires, **the other axis keeps moving during that window** — the
+   "immediate" global stop that D18 requires is not actually immediate in a two-axis finite move.
+4. **Pending-continuation cancellation.** The same coordinator branch drops the pending fine correction
+   (`s_fine_armed = false`), the pending SlewAndTrack continuation (`motors_slew_and_track_pending`
+   and the pending velocities) and any resume-tracking intent, so nothing resumes after the limit.
+
+**Classification.** D18 already requires global termination on an unexpected limit (stop the other axis
+rather than let it finish independently) — this is an established rule, not a new architectural
+decision. The observation is that the *timing* of that global stop is bound to the limited axis's
+trajectory expiry, so the other axis moves for up to the full residual trajectory duration after the
+limit is first suppressed. The checkpoint-1 `test_unexpected_limit_no_tracking` (single-axis DEC target)
+does not exercise this; the 15 s timeout there reflects the delayed finish, and the termination itself
+was verified correct (`positioning_completed` 0, `TERM_LIMIT`).
+
+**Checkpoint-3 investigation (required).** Add a simultaneous two-axis finite-motion regression with an
+unexpected limit on one axis, and assert that the other axis stops when the limit terminates the move.
+Determine whether the other-axis motion during the delayed window violates D18's global-termination
+guarantee and, if so, the smallest correction (e.g. reporting the finite limit finish as soon as the
+axis is clamped and settled, symmetrically with the non-finite path) — with owner authorization. No
+finite-motion production change is made before that.
+
+**Remaining uncertainties.** Sub-microsecond fault-between-publication-stage interleavings remain not
+deterministically exercised (no simulation framework), as already documented in `docs/VALIDATION.md`.
+
+### K.3.135 ASTRO01.7.5.5 — checkpoint 2 (MoveAxis and PulseGuide interaction) implemented [firmware C + host tests]
+
+**Status:** checkpoint 2 — **MoveAxis and PulseGuide interaction** — is implemented in firmware C and
+executed hardware-free. No Go change, protocol migration, flashing, serial/CDC, or Git operation.
+Not declared closed before owner validation.
+
+**MoveAxis priority.** A valid nonzero MoveAxis (`motors_move_axis_authorize`) now cancels all active
+PulseGuide components on both axes. The complete post-cancellation candidate is validated before any
+side effect: the existing-session path pre-validates `continuous_combinations_fit(base, manual, 0, mres)`
+(timed == 0) and only then cancels the guides and admits the manual correction — so an invalid MoveAxis
+preserves the guides, and a valid manual request is not rejected merely because an obsolete timed
+component scheduled for cancellation would make the previous combination invalid. A zero MoveAxis is
+unchanged: it cancels only the requested axis's manual and preserves PulseGuide, maintained tracking and
+the other axis's manual.
+
+**Coherent publication review (atomicity).** The cancellation primitive is `gen_hw_guide_cancel_all`, a
+single generator-lock acquisition that consolidates both axes' accrued guide displacement and drops both
+active temporal curves, so the ISR never observes an intermediate one-axis-cancelled state and never
+blocks beyond the two consolidations. The pre-validation is exactly the re-validation `motors_continuous_apply`
+will perform after cancellation (same base, same candidate manual, timed == 0, same active MRES), so
+`motors_continuous_set_manual` cannot ordinarily reject after the guides are cancelled — the only
+post-cancellation rejections are terminal (a fault or a publication failure, both of which reset the
+session via the existing fault path). A fault interleaving between cancellation and publication takes
+`motors_state_lock` and also cancels the guides (`gen_hw_enter_error`), so the state stays consistent.
+Consolidated displacement is preserved in `curve_guide_t.accrued` without touching the `executed` counter,
+so there is no position discontinuity or artificial pulse debt; REF02 timing is untouched.
+
+**PulseGuide admission.** `motors_motion_guide` now requires maintained tracking
+(`s_continuous_maintained`) and no active manual component on either axis; either condition rejects with
+`MOTOR_ERR_NOT_READY` (projects to `INVALID_STATE`), never deferred or queued, and preserves every
+existing motion component. The `motors_manual_move` gate in `motors_guide_admit` is retained for the
+legacy v2 MoveAxis flag (a failed v2 apply can leave `motors_manual_move` set with no manual component).
+
+**D22 review.** The reachable component combinations are now B, B+M and B+P (manual and timed are
+mutually exclusive — a nonzero MoveAxis cancels the timed correction, and PulseGuide is rejected while
+a manual component is active). `continuous_combinations_fit` still validates the four-combination
+superset (B, B+M, B+P, B+M+P), which remains a correct defensive envelope; no new motion engine or
+state machine was introduced.
+
+**Regression coverage** (`test/host/test_move_axis_guide_interaction.py`, 22 tests): MoveAxis
+cancellation of RA/DEC/both guides and cross-axis in both directions; invalid nonzero MoveAxis preserving
+single and simultaneous guides; a manual individually within range but whose combination with the base
+exceeds the ceiling; post-cancellation candidate validation; zero MoveAxis preserving guides and
+cancelling only the selected axis; PulseGuide rejection with RA/DEC/both manual, without maintained
+tracking, and during a MoveAxis session; acceptance during maintained tracking without manual, after
+manual cancellation and after manual authorization expiry; position-continuity on guide cancellation;
+guide-to-manual transition observables (effective velocity, operation identity, authorization, fixed
+MRES/StealthChop); and component preservation on rejection. Obsolete manual+timed coexistence tests were
+removed or re-specified: `test_simultaneous_bmp_composition` → `test_base_plus_timed_composition`;
+`test_global_stop_clears_admitted_components` and `test_unexpected_limit_terminates_continuous_session`
+dropped the now-unreachable timed component; `test_power_loss_recovery_clears_admitted_components` now
+asserts the session is cleared directly; the transitional `test_update_preserves_manual_and_timed` and
+the two manual+timed expiry tests were removed.
+
+**Executed (hardware-free).**
+- Host suite: NRM-HA 329 pass / 4 skip; BFT 329 pass / 5 skip; Monturita 329 pass / 7 skip.
+- Protocol unit + client checks: `test_proto` 124 checks, `test_dispatch` 105 checks, `client_checks`
+  12 tests — all pass.
+
+**Preserved.** D01–D37, REF02, AST-000, SAFE-002, PROTO01 (→v4), PERF01, the A3 architecture; the
+continuous ceiling (2.5 °/s), manual ceiling (2 °/s), pulse budget (20 000 pulses/s), MRES range
+(2..128), fixed MRES, StealthChop, canonical position precision and independent axis authorization are
+unchanged. K.3.134 remains the mandatory checkpoint-3 D18 investigation. E532/E533/E534, the
+zero-coordinate target gap and the integrated GOTO duration gap remain open. Checkpoint 3
+(finite-positioning transitions) is not begun; checkpoint 2 is not declared closed before owner
+validation.
+
+### K.3.136 ASTRO01.7.5.5 — checkpoint 2 owner-validation failure: limit termination vs authorization expiry (production defect confirmed) [test correction + defect record; no production change]
+
+**Status:** the owner's `make -C test/host test-all` failed on NRM-HA (329 executed, 1 failure):
+`test_unexpected_limit_invalidates_authorizations` observed `TERM_NONE` instead of `TERM_LIMIT`. The
+root cause is a **production safety defect** (K.3.137), not merely a host timing artifact; this record
+is corrected accordingly. No production change was made.
+
+**Correction of the earlier "host timing only" conclusion.** The earlier framing treated the failure as
+exclusively a host-clock sensitivity. That is **not accepted**: an unexpected limit can occur arbitrarily
+close to authorization expiry (e.g. 2.0 °/s, a limit at 0.48° is reached at ~240 ms, only 10 ms before
+the 250 ms expiry), so production correctness must not depend on the limit occurring sufficiently early.
+The host's ~1.47× virtual clock merely widened the probability; the underlying ordering defect is in the
+production coordinator, independent of the host.
+
+**Ordinary-scenario test correction (retained).** The original test's 0.4° limit left a 50 ms margin
+equal to the coordinator's 50 ms poll, so it was inherently fragile. The test now injects a 0.2° limit
+(~100 ms), a ~150 ms margin larger than the poll period, so it deterministically exercises the ordinary
+limit-driven authorization invalidation (the limit reached well before expiry). The `TERM_LIMIT`
+guarantee and the limit-vs-~0.5°-expiry discrimination are preserved; `TERM_NONE` remains invalid.
+
+**Deterministic defect regression (added, `@unittest.expectedFailure`).** A new test
+`test_limit_not_erased_by_expiry` forces the exact ordering — the generator already recorded
+`GEN_FINISH_LIMIT`, then the authorization expiry is processed before coordinator finalization — via two
+test-only hooks (`gen_hw_force_limit_finish`, `motors_move_axis_auth_expire_now`, combined atomically
+under the control mutex). It asserts `TERM_LIMIT`; it is marked `expectedFailure` until the production
+correction (K.3.137) is applied, at which point it passes.
+
+**Executed (hardware-free).** Deterministic defect reproduction 200/200 `TERM_NONE`. Host suite
+(NRM-HA/BFT/Monturita) and protocol checks re-run after the correction (see K.3.137).
+
+### K.3.137 ASTRO01.7.5.5 — production defect: an already-occurring limit termination is erased by authorization expiry [report + implemented correction]
+
+**Status:** confirmed production safety defect, **now corrected** in `gen_axis_load_velocity` (the
+generator velocity-publication boundary). Owner authorized the implementation.
+
+**Defect (confirmed from source).** The coordinator loop runs `motors_move_axis_expire_check` before
+`coordinator_finalize`. When a renewable authorization expires, `motors_move_axis_expire_check` removes
+the manual component via `motors_continuous_set_manual(0, …)` → `gen_hw_load_velocity` → `motion_reset`,
+which resets the generator's `finish` to `GEN_FINISH_NONE`. If the generator had already recorded
+`GEN_FINISH_LIMIT` (the axis hit an unexpected limit), that finish is erased before `coordinator_finalize`
+inspects it, so the non-finite limit branch is skipped and the session ends with `TERM_NONE` instead of
+`TERM_LIMIT`. The safety invariant — an already-occurring limit termination must not be erased by
+subsequent authorization expiry processing — is violated. This is distinct from K.3.134 (finite-move
+two-axis D18 delay); no common root cause is assumed.
+
+**Correction (implemented).** The earlier caller-side snapshot guard was **withdrawn** — it has a TOCTOU
+window: `gen_hw_axis_snapshots` releases `s_lock`, and the ISR can record `GEN_FINISH_LIMIT` before the
+subsequent `gen_hw_load_velocity` re-acquires `s_lock` and runs `motion_reset`. The invariant belongs at
+the **generator velocity-publication boundary**, which already holds `s_lock` across the check and the
+reset. The guard is in `gen_axis_load_velocity` (reached from every continuous-motion update — TRACKING
+base updates, MoveAxis replacement/cancellation, authorization expiry, and the guide's idle-axis load —
+all through `gen_hw_load_velocity` → `motion_reset`):
+
+```c
+/* in gen_axis_load_velocity, after the argument validation, before motion_reset */
+if (ax->finish == GEN_FINISH_LIMIT) {
+    return true;    /* no-op: a pending limit termination is not erased by a velocity update */
+}
+```
+
+The guard returns **true (a no-op load), not false** — `motors_continuous_apply` treats a `false` from
+`gen_hw_load_velocity` as a hardware fault (`"continuous velocity load failed"`), which would mask the
+limit with `TERM_FAULT`. A no-op success keeps the axis at the limit, leaves `finish == GEN_FINISH_LIMIT`
+intact, and lets the coordinator publish `TERM_LIMIT`. Because the check and `motion_reset` run under the
+same `s_lock` acquisition (`gen_hw_load_velocity`), the ISR cannot interleave, so a limit recorded after
+the check but before the reset cannot be lost. The coordinator's existing non-finite limit branch
+(`coordinator_finalize`) then consumes the finish via `gen_hw_stop` (which legitimately clears it), stops
+both axes, invalidates both authorizations and publishes `TERM_LIMIT`. Finite-motion, STOP, fault recovery
+and `gen_axis_init` are unaffected (they use `gen_axis_load_trajectory` / `gen_axis_stop` / `gen_axis_init`,
+not this guard). No new flag, queue, lock or state machine; a single mechanism at the common boundary
+rather than duplicated caller guards.
+
+**Regression (implemented).** `test_limit_not_erased_by_expiry` (the `@unittest.expectedFailure` marker
+removed) forces the ordering deterministically with the host-test-only hooks `gen_hw_force_limit_finish`
+(forces `finish`/`running`) and `motors_move_axis_auth_expire_now` (deadline = 0), combined atomically
+under the control mutex via `host_force_limit_and_expire`; it now passes (200/200 `TERM_LIMIT`).
+`test_ordinary_expiry_without_limit` verifies an expiry with no limit still publishes `TERM_NONE` and
+invalidates the authorization. `test_limit_terminates_both_axis_manuals` verifies a limit with renewable
+manual on both axes terminates the whole session (both authorizations invalidated, both axes stopped,
+reference valid). `test_limit_preserved_during_base_update` verifies the boundary guard is
+caller-independent (an ordinary base update, not the expiry, preserves the finish). The fault-injection
+hooks are restricted to the host-test build via `#ifdef HOST_TEST` (the host Makefile
+defines it); they are absent from the firmware interface.
+
+**Executed (hardware-free, after the implemented correction and regression extension).** Host suite:
+NRM-HA 333 (4 skip); BFT 333 (5 skip); Monturita 333 (7 skip) — no expected failures. Protocol
+`test_proto` 124, `test_dispatch` 105, `client_checks` 12 — all pass.
+
+### K.3.138 ASTRO01.7.5.5 — checkpoint 3 (finite-positioning transitions) implemented, K.3.134 D18 resolved [firmware C + host tests]
+
+**Status:** checkpoint 3 — **finite-positioning transitions** — implemented in firmware C; the K.3.134
+D18 defect is corrected. **Owner-validated** (the owner independently executed the checkpoint-3
+validation suites and confirmed all tests pass).
+
+**Finite-positioning admission.** `motors_slew_to` and `motors_slew_and_track` now admit from REST and
+TRACKING (maintained tracking, MoveAxis-initiated sessions, active manual and active guiding) and reject
+SLEWING (BUSY), PARKED (PARKED) and ERROR (HARDWARE_ERROR). The complete candidate (destination and, for
+SLEW_AND_TRACK, the subsequent tracking velocities) is validated before any side effect, so an ordinary
+rejected request preserves the existing continuous movement, authorizations, guiding and termination
+outcome. `slew_body` now terminates the previous continuous session (`gen_hw_stop` + `motors_continuous_reset`,
+cancelling the timed guides and invalidating the renewable authorizations) and plans the finite trajectory
+from the executed post-stop position (`motors_refresh_position` after rest). SLEW_TO completes without
+restoring tracking; SLEW_AND_TRACK establishes only the explicitly requested velocities.
+
+**K.3.134 D18 correction (implemented).** `gen_axis_step` now reports a finite axis truncated by a limit
+as `GEN_FINISH_LIMIT` as soon as it is clamped and settled (`ax->finite && ax->limited && !ax->pulse_high
+&& mag < quantum_q`), symmetrically with the non-finite path, instead of waiting for the originally
+planned trajectory to expire. The coordinator's existing finite-limit branch then stops the other axis
+immediately, so an unexpected limit on one axis no longer lets the other axis keep moving for the residual
+trajectory duration. `TERM_LIMIT` is published promptly; the unaffected axis stops with the limited axis;
+executed-position accounting and reference validity are preserved. K.3.137 is preserved: ordinary velocity
+updates still never erase a pending limit termination.
+
+**Pending-limit preservation across the SLEW_TO/SLEW_AND_TRACK path (corrected).** A finite positioning
+must not erase a pending `GEN_FINISH_LIMIT` before the coordinator processes it. `gen_hw_stop_check_limit`
+atomically (under `s_lock`) checks for a pending limit finish and stops the axes only when none is pending;
+`motors_slew_to` / `motors_slew_and_track` (via `slew_body`) call it before pausing tracking and reject with
+`BUSY` when a limit is pending, deferring to the coordinator's existing limit branch (which publishes
+`TERM_LIMIT`, stops both axes, invalidates the authorizations and returns to READY). The check and the stop
+share one `s_lock` acquisition, so no caller-side snapshot TOCTOU is introduced. No latched LIMIT error,
+mandatory RESET or mandatory SET_HOME: after the limit is processed, a subsequent valid positioning from
+REST is admitted. K.3.137 (velocity updates never erase a pending limit) remains intact.
+
+**Regression coverage** (`test/host/test_finite_positioning.py`): the SLEW_TO / SLEW_AND_TRACK admission
+matrix (REST admit, SLEWING reject, TRACKING admit, PARKED reject, ERROR reject), finite positioning from
+maintained tracking / MoveAxis / manual on both axes / active guiding, invalid-destination and
+invalid-tracking-parameter rejection preserving continuous movement and the manual component, obsolete
+renewal rejection after the finite SLEW_TO, no implicit restoration after SLEW_TO, explicit continuation
+after SLEW_AND_TRACK, post-stop destination accuracy from a moving start, D18 two-axis finite moves with
+an unexpected limit on RA and DEC (global stop asserted by bounded executed displacement on both axes and by
+time, not only the eventual REST state), and the pending-limit deferral for both SLEW_TO and SLEW_AND_TRACK
+with subsequent valid positioning after completed limit termination. `test_unexpected_limit_no_tracking`
+was updated for the D18 correction and now also asserts the pending tracking continuation is dropped.
+
+**Executed (hardware-free).** Host suite: NRM-HA 355 (4 skip); BFT 355 (5 skip); Monturita 355 (7 skip).
+Protocol `test_proto` 124, `test_dispatch` 105, `client_checks` 12 — all pass.
+
+**Preserved.** D01–D37, REF02, AST-000, SAFE-002, PROTO01 (→v4), PERF01, the A3 architecture; K.3.137
+(limit-vs-expiry) regressions all pass. Checkpoint 3 is owner-validated; checkpoint 4 (control
+operations) follows; the protocol remains v3 until checkpoint 5.
+
+### K.3.139 ASTRO01.7.5.5 — checkpoint 4 (control operations) implemented [firmware C + host tests]
+
+**Status:** checkpoint 4 — **control operations** — implemented in firmware C and
+**owner-validated** (the owner executed the complete three-profile host regression and the protocol
+suites; all pass, including the final Monturita pending-limit correction). Checkpoint 3, K.3.134 and
+K.3.138 are recorded owner-validated; K.3.137 is preserved.
+
+**Control-operation admission (implemented in `motors_stop.c`/`motors_park.c`/`motors_unpark.c`/
+`motors_motion_task.c`/`motors_limits.c`).**
+
+- **TRACKING_STOP** (`motors_tracking_stop`): REST → OK no-op; TRACKING → terminate the entire
+  continuous session (maintained base, manual component, timed guiding, renewable authorizations)
+  and return to REST; PARKED → OK no-op preserving PARKED; SLEWING → BUSY (including a pending
+  SlewAndTrack continuation — never reported success while the continuation may still start
+  tracking); ERROR → HARDWARE_ERROR (fault preserved).
+- **STOP** (`motors_stop`): admitted in all five states; terminates all mechanical movement,
+  invalidates manual authorizations, cancels the pending fine correction and the pending SlewAndTrack
+  continuation (via the existing `motors_stop_begin` transient-state clear); preserves ERROR/PARKED;
+  an idle STOP does not rewrite a completed historical outcome (E473/D33); no implicit tracking
+  restore. STOP-during-ERROR retains the D25 behaviour (terminates movement, returns
+  HARDWARE_ERROR, never clears the fault).
+- **PARK** (`motors_park`): admitted from REST, TRACKING and SLEWING; PARKED → OK no-op; ERROR →
+  HARDWARE_ERROR (rejected early, fault preserved). Terminates movement, invalidates authorizations,
+  cancels the pending fine correction and SlewAndTrack continuation, and publishes PARKED only after
+  the generator confirms rest. No positioning is performed.
+- **UNPARK** (`motors_unpark`): only from PARKED → READY, without movement, tracking restore,
+  reference change or authorization recreation; rejected (NOT_READY) from REST/TRACKING/SLEWING and
+  (HARDWARE_ERROR) from ERROR, without side effects.
+- **SET_HOME** (`motors_set_current_as_home`): only from REST (ERROR now rejected with
+  HARDWARE_ERROR rather than NOT_READY); an explicit SET_HOME re-establishes a valid reference after
+  position uncertainty when no active hardware fault prevents it; exact mechanical-zero semantics and
+  no implicit recovery are preserved.
+- **CONFIG_LIMITS** (`motors_set_limits`): admitted from REST and PARKED (a success from PARKED
+  preserves PARKED); rejected from SLEWING, TRACKING and ERROR (fault preserved); complete atomic
+  candidate validation before any limit/persistence change. A concurrent terminal fault during the
+  write is now distinguished from an ordinary invalid candidate (HARDWARE_ERROR vs OUT_OF_RANGE).
+
+**Pending-limit preservation (shared, no duplicated termination logic).** `motors_stop_and_wait`
+(shared by STOP/PARK/SET_HOME/limits) and `motors_tracking_stop` now call
+`gen_hw_stop_preserve_limit` — a new `s_lock`-atomic global-termination primitive — before stopping.
+It stops every still-moving axis immediately while leaving an already-limited axis settled (its
+`finish == GEN_FINISH_LIMIT` intact), and the caller defers (BUSY) to the coordinator's existing limit
+branch, so an ordinary STOP/PARK/TRACKING_STOP never erases or downgrades an already-occurring safety
+termination (D18/K.3.137/K.3.138) and never leaves the opposite axis moving until finalization. The
+pre-existing `gen_hw_stop_check_limit` (used by the K.3.138 finite-positioning admission) is unchanged:
+admission defers without touching any axis, while STOP/PARK/TRACKING_STOP terminate the still-moving
+axes now. No new lock, flag, queue or state machine; both primitives share `gen_axis_stop` under
+`s_lock`.
+
+**Regression coverage** (`test/host/test_control_operations.py`, 47 tests): the 30 baseline
+combinations (6 commands × 5 states) plus 17 conditional scenarios — TRACKING_STOP across maintained
+tracking, manual-only and manual sessions, and timed guiding; TRACKING_STOP rejection during a
+pending SlewAndTrack (continuation preserved); STOP/PARK invalidating a renewable authorization and
+cancelling a timed guide; STOP/PARK dropping the pending tracking continuation; STOP/PARK/TRACKING_STOP
+with a pending limit asserting the opposite axis is stopped immediately (`host_axis_running` == 0)
+and TERM_LIMIT (never STOPPED/FAULT) is published; idle STOP preserving a completed outcome;
+PARK/TRACKING_STOP idempotent no-ops; UNPARK without movement/tracking/reference/authorization side
+effects; SET_HOME recovery from position uncertainty and rejection from PARKED; CONFIG_LIMITS from
+PARKED preserving PARKED; an invalid candidate preserving the previous limits; and stale-renewal
+rejection after global termination.
+
+**Owner-validation correction (test synchronization defect, not a production defect).** The owner's
+Monturita run failed `test_stop_pending_limit_stops_opposite_axis` with `MOTOR_OK` instead of
+`MOTOR_ERR_BUSY`. Root cause: `host_gen_force_limit_finish` injected the limit finish *outside* the
+control mutex, so the coordinator (a separate thread) could process the injected limit before the test
+invoked STOP — making STOP a legitimate idle no-op (OK) rather than a deferred stop (BUSY). The
+production behaviour is correct: once the limit is pending when STOP runs, `gen_hw_stop_preserve_limit`
+stops the opposite axis and STOP defers BUSY. The fix makes the scenario deterministic without
+weakening any safety assertion: two new HOST_TEST-only helpers
+(`host_force_limit_and_stop_and_wait` for STOP/PARK and `host_force_limit_and_tracking_stop` for
+TRACKING_STOP) inject the limit finish and run the stop body under a **single control-mutex
+acquisition**, so the coordinator cannot process the limit first. The tests still assert the immediate
+opposite-axis stop (`host_axis_running` == 0), TERM_LIMIT preservation, authorization invalidation and
+no unintended continuation — no accept-both-codes, retry or timeout widening. No production change was
+required.
+
+**Executed (hardware-free).** Focused Monturita validation (the owner's failing profile):
+`test_control_operations.py` 47/47 pass, and the three pending-limit tests pass 5/5 consecutive runs
+(deterministic). Focused NRM-HA validation of the change surface and its dependencies —
+`test_control_operations.py` (47/47) plus the STOP/PARK/limit/slew/home dependency suites
+(`test_stop_barrier`, `test_slew_and_track`, `test_finite_positioning`, `test_move_axis_authorization`,
+`test_unified_tracking`, `test_home_exact`, `test_move_axis_guide_interaction`) — 182/182 pass.
+Protocol `test_proto` 124, `test_dispatch` 105, `client_checks` 12 — all pass. The owner executes the
+complete regression at checkpoint acceptance.
+
+**Preserved.** D01–D37, REF02, AST-000, SAFE-002, PROTO01 (→v4), PERF01, the A3 architecture; K.3.137
+(limit-vs-expiry) regressions all pass. Checkpoint 4 is owner-validated; checkpoint 5 (MOUNT v4
+protocol consolidation) follows.
+
+### K.3.140 ASTRO01.7.5.5 — checkpoint 5 (MOUNT v4 protocol consolidation) implemented [firmware C proto + tests]
+
+**Status:** checkpoint 5 — **MOUNT v4 protocol consolidation** — implemented in firmware C. Not
+declared closed before owner validation. Checkpoints 1–4 (K.3.133, K.3.135/K.3.137, K.3.134/K.3.138,
+K.3.139) are owner-validated.
+
+**Wire revision (v3 → v4, breaking).** `PROTO_VERSION` 3 → 4; the handshake rejects an incompatible
+version with `INCOMPATIBLE_PROTOCOL` (unchanged mechanism). Command id 6 is renamed `TRACKING`; id 7
+(`TRACKING_UPDATE`) is retired and unassigned; every other id is preserved, giving a 17-command
+catalog. The `max_expected_velocity_dps` wire field is removed from `TRACKING` (now
+`6,<id>,<ra_velocity_dps>,<dec_velocity_dps>`) and `SLEW_AND_TRACK` (now
+`9,<id>,<ra_deg>,<dec_deg>,<ra_velocity_dps>,<dec_velocity_dps>`). Obsolete v3 arities (5-field
+TRACKING, 7-field SLEW_AND_TRACK) and the retired id 7 are rejected with `INVALID_REQUEST` (the
+dispatcher's default case, never routed to a handler). No compatibility alias, dual dispatch or
+translation layer; EAF/FAN/AMB are unchanged.
+
+**Mechanical consolidation.** `motors_tracking_start` and `motors_slew_and_track` drop the
+discarded `max_expected_dps` parameter (firmware-owned dimensioning, CP1); the superseded
+`motors_tracking_update` (the mechanical counterpart of the retired TRACKING_UPDATE) is removed — the
+unified `motors_tracking_start` TRACKING branch subsumes it. No mechanical admission/termination
+behavior changed; the protocol dispatcher remains thin (parse → admit → invoke → map → serialize),
+with no mechanical business rules duplicated.
+
+**Preserved.** Transaction identity + complete-response replay + collision rejection; session
+replacement and authorization invalidation; combined MOVE_AXIS_RENEW outcomes; strict request
+validation and numeric-domain handling; frame boundaries and `PROTO_MAX_LINE`; CAPS (15 fields) and
+STATE (18 fields) layout and precision; D18, K.3.137, K.3.138, K.3.139; all validated mechanical
+admission/termination rules.
+
+**Documentation.** `PROTO01_SPECIFICATION.md` (§1–§16: v4 title, 17-command catalog with id 7 retired,
+§5.7 unified TRACKING + TRACKING_STOP admission, §5.8 4-arg SLEW_AND_TRACK, §7 13 cached writes,
+§13 migration, §15 decisions) and `PROTO01_COMMON.md` (mount v4 catalog reference) updated; historical
+v3 decisions remain in the audit/ADR trail. `ROADMAP.md` updated (checkpoint 4 owner-validated,
+checkpoint 5 implemented, D18 carry-over marked resolved).
+
+**Regression adaptation (protocol tests).** `test/proto_unit/test_dispatch.c` — handshake now `proto 4`
+(compatible `0,1,4` → `0,1,0,4,0,…`, incompatible `0,1,3` → `0,1,3,4`), the wire contract reduced to
+the 17-command catalog (TRACKING 2-arg, SLEW_AND_TRACK 4-arg, TRACKING_UPDATE removed), the
+SLEW_AND_TRACK replay test re-armed to four arguments, the obsolete 5-field TRACKING arity and the
+retired id 7 both rejected (`INVALID_REQUEST`). `client.py`/`client_checks.py` and the CDC fixtures
+(`test_trk.py`, `test_val.py`, `test_prk.py`, `test_csv.py`, `test_actions.py`, `test_stp.py`,
+`test_guide_effect.py`, `test_gui.py`, `test_session.py`, `test_trk_preserve.py`, `test_nvs_write.py`,
+`test_phd_calibration.py`, `smoke.py`) — client methods `tracking`/`tracking_stop` (TRACKING_START and
+TRACKING_UPDATE folded into `tracking`), `slew_and_track` drops `max_expected_dps`, obsolete
+dimensioning/UPDATE tests re-specified or removed, handshake fixtures speak v4.
+
+**Executed (hardware-free, incremental).** `make -C test test-proto` — `test_proto` 124 checks,
+`test_dispatch` 106 checks (added retired-id rejection), `client_checks` 12 tests — all pass. Host
+NRM-HA (default profile) tracking/slew dependency suites — `test_tracking_start`, `test_slew_and_track`,
+`test_unified_tracking`, `test_finite_positioning`, `test_control_operations`,
+`test_move_axis_guide_interaction` — 152/152 pass. CDC suites are adapted but not run (hardware). The
+owner executes the complete three-profile regression and protocol suites at acceptance.
+
+**Preserved.** D01–D37, REF02, AST-000, SAFE-002, PROTO01 (v4), PERF01, the A3 architecture; D18,
+K.3.137, K.3.138, K.3.139. Checkpoint 5 is not closed before owner validation; checkpoint 6 (complete
+firmware validation) follows.
+
+### K.3.141 ASTRO01.7.5.5 — checkpoint 6 (final firmware audit + acceptance consolidation) [read-only audit + tests + docs]
+
+**Status:** checkpoint 6 — **final firmware audit** — the read-only contract audit reported no
+substantive production defects; the acceptance-consolidation findings are closed with test-only
+additions. The MOUNT v4 mechanical firmware implementation is recorded **complete, pending final
+owner acceptance**. Checkpoint 5 is awaiting the owner's regression results; ASTRO01.7.7 (obsolete C
+astronomy cleanup) is preserved as a later stage.
+
+**Audit verdict (read-only).** The mechanical firmware (CP1–CP4) and the MOUNT v4 protocol (CP5)
+match the approved business rules. Confirmed correct: 17-command catalog with id 7 retired; unified
+TRACKING and 4-arg SLEW_AND_TRACK; CAPS (15) / STATE (18) unchanged; complete `MotorResultCode`→wire
+mapping; replay/session/renewal semantics; EAF/FAN/AMB untouched; synchronized specification + gateway
+mirror; no obsolete v3 wire remnants (only historical descriptive comments). The astronomical C is
+deliberately retained (AST-000 → ASTRO01.7.7).
+
+**F1 — explicit v3 handshake rejection (closed).** The generic version-mismatch coverage used an
+arbitrary `proto 1`; the v3→v4 boundary was unpinned. Added `test_handshake_rejects_v3_boundary`
+(`test/proto_unit/test_dispatch.c`: `0,1,3` → `0,1,3,4`, `INCOMPATIBLE_PROTOCOL`, handshake not
+authorized) and `test_rejects_incompatible_protocol_v3` (`test/proto/client_checks.py`: a v3 firmware's
+`0,1,3,3` response is rejected by the v4 client). The existing generic coverage is preserved.
+
+**F2 — baseline-matrix completion (closed).** Added the missing MOVE_AXIS and PULSE_GUIDE host
+state-matrix cases: MOVE_AXIS from PARKED → `PARKED` and from ERROR → `HARDWARE_ERROR`
+(`test_move_axis_authorization.py` `test_authorize_from_parked_rejected` /
+`test_authorize_from_error_rejected`); PULSE_GUIDE from SLEWING → `NOT_READY` (slew undisturbed),
+from PARKED → `NOT_READY` (PARKED preserved) and from ERROR → `HARDWARE_ERROR`
+(`test_move_axis_guide_interaction.py` `test_guide_rejected_during_slewing` /
+`test_guide_rejected_from_parked` / `test_guide_rejected_from_error`). No new harness mechanism was
+introduced; the existing state-establishment bindings were reused.
+
+**F3 — naming.** Existing internal function names (`motors_tracking_start`, `host_tracking_start`)
+are retained; no refactoring was authorized or performed.
+
+**60-combination traceability.** Host: CP4 control commands (6×5, `test_control_operations.py`),
+TRACKING (`test_tracking_start.py`), SLEW_TO/SLEW_AND_TRACK (`test_finite_positioning.py`,
+`test_slew_and_track.py`), MOVE_AXIS (`test_move_axis_authorization.py` + SLEWING in
+`test_slew_and_track.py`), PULSE_GUIDE (`test_move_axis_guide_interaction.py`), MOVE_AXIS_RENEW
+(authorization-processing in every state, `test_move_axis_authorization.py`). Protocol: handshake,
+dispatch, idempotency, wire contract, result mapping (`test_proto`/`test_dispatch`/`client_checks`).
+CDC (hardware) and physical (REF02 integral, MA04, MA05, ceilings, authorization timing) remain pending
+— those cells are `CDC`/`physical` in the matrix, not host-covered.
+
+**Executed (hardware-free, incremental).** `make -C test/proto_unit test` — `test_proto` 124,
+`test_dispatch` 108, `client_checks` 13 — all pass. Host NRM-HA (default profile) directly-affected
+suites — `test_move_axis_authorization` + `test_move_axis_guide_interaction` — 60/60 pass. No full
+host regression, no additional profiles, no hardware/CDC.
+
+**Preserved.** D01–D37, REF02, AST-000, SAFE-002, PROTO01 (v4), PERF01, the A3 architecture; D18,
+K.3.137, K.3.138, K.3.139, K.3.140. Checkpoint 6 is not closed before owner acceptance; the owner
+executes the complete regression at final acceptance; ASTRO01.7.7 (obsolete C astronomy removal)
+remains a later stage.
+
 ### K.4 Test impact and additions [Pending owner validation]
 
 - **Adapted (host):** `test_slew_completion.py` computes the expected destination on the

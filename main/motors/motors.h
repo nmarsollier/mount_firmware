@@ -67,22 +67,6 @@ typedef enum TrackingMode {
 #define MOTORS_MAX_GUIDE_RATE_DPS 1.0f
 
 /*
- * MoveAxis (continuous manual motion) functional speed limit (deg/s), global
- * and identical for every profile.  A setpoint whose magnitude exceeds this is
- * rejected — never silently clamped.  This is the single source of truth for
- * the MoveAxis contract; it is independent of the predefined manual speeds.
- */
-#define MOTORS_MOVE_AXIS_MAX_DPS 2.0f
-
-/*
- * Experimental MoveAxis MRES-sizing speed (deg/s).  The manual session reserves
- * the pulse budget for this speed so a setpoint up to MOTORS_MOVE_AXIS_MAX_DPS
- * never needs a mid-session resolution change.  It is a sizing value, not a
- * functional limit, and may be revised after the physical tests.
- */
-#define MOTORS_MOVE_AXIS_MRES_DPS 3.0f
-
-/*
  * Renewable MoveAxis authorization validity (ms), per D24/D30 (experimental; not
  * proven).  A manual correction is authorized for this long from its admission or
  * last successful renewal; the gateway renews at its own ~100 ms cadence (the
@@ -95,7 +79,7 @@ typedef enum TrackingMode {
  * Number of predefined manual speeds announced through CAPABILITIES
  * `move_axis_speeds_dps` (2x, 8x, 32x, 128x, 256x sidereal).  These are
  * interface options for the panel, not a discrete restriction on MoveAxis — the
- * continuous range is bounded by MOTORS_MOVE_AXIS_MAX_DPS.
+ * continuous range is bounded by mount_profile.max_manual_dps.
  */
 #define MOTORS_MOVE_AXIS_SPEED_COUNT 5
 
@@ -286,7 +270,7 @@ float motors_get_slewing_speed(int speed_rate);
  * Return the predefined manual move-axis speed (deg/s) for a given speed_rate
  * profile (1..MOTORS_MOVE_AXIS_SPEED_COUNT, the sidereal multiples 2x..256x).
  * These are interface options, not a discrete restriction: the continuous
- * MoveAxis range is bounded by MOTORS_MOVE_AXIS_MAX_DPS.
+ * MoveAxis range is bounded by mount_profile.max_manual_dps.
  */
 float motors_get_move_axis_speed(int speed_rate);
 
@@ -317,14 +301,16 @@ MotorResultCode motors_slew_axis_ra(float degrees, int speed_rate);
 MotorResultCode motors_slew_axis_dec(float degrees, int speed_rate);
 
 /*
- * Arm a PulseGuide correction on one axis.  Works whether tracking is active or
- * not.
+ * Arm a PulseGuide correction on one axis.  Requires maintained tracking and no
+ * active manual component on either axis (D28/§12); rejected with INVALID_STATE
+ * otherwise, never deferred or queued.
  *
  * axis: 0 = RA, 1 = DEC
  * offset_dps: signed angular speed offset in deg/s
  * duration_ms: guide pulse duration in milliseconds
  *
- * Returns MOTOR_ERR_HARDWARE_ERROR if motors are in ERROR state.
+ * Returns MOTOR_ERR_HARDWARE_ERROR if motors are in ERROR state,
+ * MOTOR_ERR_NOT_READY without an active TRACKING session.
  */
 MotorResultCode motors_pulse_guide_start(int axis, float offset_dps, uint32_t duration_ms);
 
@@ -404,19 +390,18 @@ typedef enum {
  * transaction id (D33).  Refused unless REST and with a valid reference. */
 MotorResultCode motors_slew_to(float ra_axis_deg, float dec_axis_deg, uint32_t operation_id);
 
-/* Composite finite positioning + maintained tracking (SLEW_AND_TRACK, D17). */
+/* Composite finite positioning + maintained tracking (SLEW_AND_TRACK, D17).  The continuous
+ * dimensioning is firmware-owned (mount_profile.continuous_mres_dps). */
 MotorResultCode motors_slew_and_track(float ra_axis_deg, float dec_axis_deg,
                                       float tracking_ra_dps, float tracking_dec_dps,
-                                      float max_expected_dps, uint32_t operation_id);
+                                      uint32_t operation_id);
 
-/* Start a maintained continuous tracking session (TRACKING_START, D29).  The complete
- * candidate (dimensioning + signed base velocities) is validated before any side effect. */
-MotorResultCode motors_tracking_start(float ra_dps, float dec_dps,
-                                      float max_expected_dps, uint32_t operation_id);
-
-/* Hot-update the base velocities of the active tracking session (TRACKING_UPDATE, D16/D22).
- * Refused unless TRACKING; never changes MRES/chopper or starts a new session. */
-MotorResultCode motors_tracking_update(float ra_dps, float dec_dps);
+/* Establish/update a maintained continuous tracking session (unified TRACKING, D29).  From
+ * REST it establishes a new maintained session; from TRACKING it establishes/updates the base
+ * velocities while preserving the admitted manual and timed components.  The complete
+ * candidate (signed base velocities) is validated before any side effect.  The continuous
+ * dimensioning is firmware-owned. */
+MotorResultCode motors_tracking_start(float ra_dps, float dec_dps, uint32_t operation_id);
 
 /* Terminate the active tracking session (TRACKING_STOP, D20): stop, confirm rest, close the
  * session and return to REST.  Refused unless TRACKING. */

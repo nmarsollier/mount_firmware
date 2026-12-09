@@ -51,6 +51,15 @@ avoids a permanent compatibility layer.
 
 ## Subsequent refinements
 
+- **MOUNT v4 protocol consolidation (checkpoint 5, 2026-12-09).** The catalog advances to 17
+  commands and the version to `proto = 4`: command id 6 is the unified `TRACKING` (two velocity
+  parameters, `max_expected_velocity_dps` removed from the wire) and id 7 (`TRACKING_UPDATE`) is
+  retired and unassigned; every other id is preserved. `SLEW_AND_TRACK` drops the
+  `max_expected_velocity_dps` wire field (four parameters). This is a breaking revision requiring
+  coordinated firmware and gateway deployment; no compatibility alias, dual dispatch or
+  translation layer. The accessory protocols are unchanged. This supersedes the D27 18-command
+  inventory and the D37 `proto = 3` version (the historical decisions remain recorded here); the
+  authoritative catalog is now `PROTO01_SPECIFICATION.md` §5 (see audit K.3.140).
 - **Device-scoped command and domain-result allocation (owner-approved,
   2026-12-08).** Command ids and domain result codes are scoped **per device** and
   authoritative in each device specification; the shared command ids are `0`

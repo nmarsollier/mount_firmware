@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""Smoke-test the mount serial protocol (CSV, MOUNT v3) over USB CDC-ACM.
+"""Smoke-test the mount serial protocol (CSV, MOUNT v4) over USB CDC-ACM.
 
 Usage:
     pip install pyserial
     python3 smoke.py /dev/cu.usbmodemXXXX
 
-Exercises: handshake, CAPS, STATE, CONFIG_GET, TRACKING_START/STOP, MOVE_AXIS +
+Exercises: handshake, CAPS, STATE, CONFIG_GET, TRACKING/STOP, MOVE_AXIS +
 MOVE_AXIS_RENEW, PULSE_GUIDE (during tracking), STOP, PARK/UNPARK and SLEW_TO.  Read-only
 against the mount's limits and HOME: it never redefines HOME or changes limits.
 """
@@ -42,7 +42,7 @@ def main():
 
     check("config_get has limits", "limits" in c.config_get())
 
-    c.tracking_start(0.004, 0.0, 1.0)
+    c.tracking(0.004, 0.0)
     check("tracking active", c.state()["state"] == "tracking")
     check("tracking maintained", c.state()["tracking_maintained"] is True)
     c.pulse_guide("ra", 0.5, 200)

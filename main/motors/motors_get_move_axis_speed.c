@@ -3,7 +3,7 @@
  * The approved predefined manual speeds exposed through CAPABILITIES: 2x, 8x,
  * 32x, 128x and 256x sidereal.  They are interface options for the panel, not a
  * discrete restriction of the firmware — the continuous MoveAxis range is instead
- * bounded by MOTORS_MOVE_AXIS_MAX_DPS.
+ * bounded by mount_profile.max_manual_dps.
  */
 #include "motors.h"
 #include "motors_internal.h"

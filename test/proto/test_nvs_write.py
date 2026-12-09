@@ -1,7 +1,7 @@
-"""NVS/FLASH write validation — repeated persistent writes stay safe (MOUNT v3).
+"""NVS/FLASH write validation — repeated persistent writes stay safe (MOUNT v4).
 
 The historical test wrote the persisted site during active sidereal tracking to validate that
-the GPTimer ISR survives a FLASH write without losing steps.  In MOUNT v3 the persisted site
+the GPTimer ISR survives a FLASH write without losing steps.  In MOUNT v4 the persisted site
 was removed (site/time moved to the gateway, D08/D34) and the only persisted configuration
 write — CONFIG_LIMITS — is admitted only at REST (C.6), so no wire-reachable command issues a
 FLASH write concurrent with an active step stream.  The cache-safe-ISR-during-FLASH property is
@@ -48,7 +48,7 @@ def test_nvs_write_and_tracking_survive(proto):
     assert proto.config_get()["limits"]["dec_min"] == lim["dec_min"]
 
     # Tracking must start and advance cleanly after the writes (no latched ERROR).
-    proto.tracking_start(TRACK_DPS, 0.0, 1.0)
+    proto.tracking(TRACK_DPS, 0.0)
     start = axis_position(proto)["ra_deg"]
     t0 = time.monotonic()
     time.sleep(2.0)

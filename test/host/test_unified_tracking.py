@@ -5,9 +5,11 @@ The production motors layer composes one continuous velocity per axis as
 MOUNT v2 entry points preserve their legacy behavior; these tests exercise the internal
 additive mechanism directly through the host-only surface.
 
-Direction and magnitude are verified through the generator's authoritative executed
-position.  Rejection fixtures are derived from the mechanical profile and the *active*
-pulse-budget capacity, never from a hard-coded dimensioning-to-rejection assumption.
+The continuous resolution is firmware-owned (sized from mount_profile.continuous_mres_dps,
+so the pulse budget always has headroom above the continuous ceiling).  Direction and
+magnitude are verified through the generator's authoritative executed position; rejection
+fixtures are derived from the continuous ceiling and the *active* pulse-budget capacity,
+never from a caller-owned dimensioning input.
 """
 import time
 import unittest
@@ -36,11 +38,11 @@ class UnifiedTrackingTests(unittest.TestCase):
 
     # ── helpers ─────────────────────────────────────────────────────────────
 
-    def _begin(self, max_expected_dps):
-        self.assertEqual(self.h.lib.host_continuous_begin(max_expected_dps), 1)
+    def _begin(self):
+        self.assertEqual(self.h.lib.host_continuous_begin(), 1)
 
-    def _begin_moveaxis(self, max_expected_dps, manual_ra, manual_dec):
-        return self.h.lib.host_continuous_begin_moveaxis(max_expected_dps, manual_ra, manual_dec)
+    def _begin_moveaxis(self, manual_ra, manual_dec):
+        return self.h.lib.host_continuous_begin_moveaxis(manual_ra, manual_dec)
 
     def _apply(self, base_ra, base_dec, manual_ra, manual_dec):
         return self.h.lib.host_continuous_apply(base_ra, base_dec, manual_ra, manual_dec)
@@ -69,8 +71,9 @@ class UnifiedTrackingTests(unittest.TestCase):
     def _effective_capacity(self):
         """The binding admissible capacity: min(pulse budget, continuous ceiling).
 
-        On low-reduction mounts the pulse budget can exceed the 2.5 deg/s continuous
-        ceiling, so the ceiling — not the pulse budget — is the binding rejection."""
+        The continuous resolution is sized from the firmware-owned dimensioning speed
+        (continuous_mres_dps, above the ceiling), so the pulse budget always has
+        headroom above the continuous ceiling — the ceiling is the binding rejection."""
         return min(self._capacity(), self.h.lib.host_max_continuous_dps())
 
     def _rejecting_velocity(self):
@@ -84,8 +87,7 @@ class UnifiedTrackingTests(unittest.TestCase):
 
     def _assert_only_combo_exceeds(self, cap, b, m, p, exceed_combo):
         """Independently verify which of B / B+M / B+P / B+M+P exceed `cap` (the binding
-        admissible capacity — the pulse-budget boundary on high-reduction mounts, the
-        continuous ceiling on low-reduction mounts)."""
+        admissible capacity, the continuous ceiling)."""
         combos = {"B": abs(b), "B+M": abs(b + m), "B+P": abs(b + p),
                   "B+M+P": abs(b + m + p)}
         for name, mag in combos.items():
@@ -98,7 +100,7 @@ class UnifiedTrackingTests(unittest.TestCase):
 
     def test_signed_base_velocities_opposite_signs(self):
         h = self.h
-        self._begin(1.0)
+        self._begin()
         self.assertEqual(self._apply(1.0, -1.0, 0.0, 0.0), MOTOR_OK)
 
         ra0 = h.lib.host_ra_steps()
@@ -108,42 +110,40 @@ class UnifiedTrackingTests(unittest.TestCase):
         self.assertGreater(h.lib.host_ra_steps(), ra0, "RA must move positive")
         self.assertLess(h.lib.host_dec_steps(), dec0, "DEC must move negative")
 
-    def test_velocity_above_dimensioning_accepted(self):
-        # D29: max_expected_velocity_dps is a dimensioning input, not a hard limit.  A
-        # velocity above the dimensioning is admitted when it still fits the selected MRES.
+    def test_continuous_ceiling_bounds_base_velocity(self):
+        # The continuous ceiling (max_continuous_dps) is the binding hard limit.  The
+        # dimensioning velocity (continuous_mres_dps) is a firmware-owned sizing value
+        # that may exceed the ceiling — it is never a caller-owned limit, and the
+        # resolution is fixed at the approved per-profile value.  A velocity at the
+        # ceiling is admitted; one above it is rejected before any side effect.
         h = self.h
-        dimensioning = 0.5
-        self._begin(dimensioning)
-        cap = self._effective_capacity()
-        # Pick a velocity between the dimensioning and the binding capacity, so it is
-        # above the dimensioning yet genuinely admissible at the selected resolution.
-        above = (dimensioning + cap) / 2.0
-        self.assertGreater(above, dimensioning, "fixture: above the dimensioning")
-        self.assertLess(above, cap, "fixture: below the active capacity")
-        self.assertEqual(self._apply(above, 0.0, 0.0, 0.0), MOTOR_OK,
-                         "a velocity above the dimensioning fits the selected MRES")
+        self._begin()
+        ceiling = h.lib.host_max_continuous_dps()
+        self.assertEqual(self._apply(ceiling, 0.0, 0.0, 0.0), MOTOR_OK)
         self._wait_move(0)
+        self.assertEqual(self._apply(ceiling * 1.1, 0.0, 0.0, 0.0),
+                         MOTOR_ERR_OUT_OF_RANGE)
 
-    def test_reject_base_exceeding_budget(self):
-        self._begin(0.5)
+    def test_reject_base_exceeding_capacity(self):
+        self._begin()
         v = self._rejecting_velocity()
         self.assertEqual(self._apply(v, 0.0, 0.0, 0.0), MOTOR_ERR_OUT_OF_RANGE)
 
-    def test_reject_base_plus_manual_exceeding_budget(self):
-        self._begin(0.5)
+    def test_reject_base_plus_manual_exceeding_capacity(self):
+        self._begin()
         self.assertEqual(self._apply(0.1, 0.0, 0.0, 0.0), MOTOR_OK)
         v = self._rejecting_velocity()
         self.assertEqual(self._set_manual(v - 0.1, 0.0), MOTOR_ERR_OUT_OF_RANGE)
 
-    def test_reject_base_plus_timed_exceeding_budget(self):
-        self._begin(0.5)
+    def test_reject_base_plus_timed_exceeding_capacity(self):
+        self._begin()
         self.assertEqual(self._apply(0.1, 0.0, 0.0, 0.0), MOTOR_OK)
         self.assertEqual(self._guide(0, 0.1, 1000), MOTOR_OK)
         v = self._rejecting_velocity()
         self.assertEqual(self._set_base(v - 0.1, 0.0), MOTOR_ERR_OUT_OF_RANGE)
 
-    def test_reject_base_plus_manual_plus_timed_exceeding_budget(self):
-        self._begin(0.5)
+    def test_reject_base_plus_manual_plus_timed_exceeding_capacity(self):
+        self._begin()
         self.assertEqual(self._apply(0.1, 0.0, 0.0, 0.0), MOTOR_OK)
         self.assertEqual(self._guide(0, 0.1, 1000), MOTOR_OK)
         v = self._rejecting_velocity()
@@ -174,26 +174,26 @@ class UnifiedTrackingTests(unittest.TestCase):
                          "the preceding timed correction must be preserved")
 
     def test_reject_only_base(self):
-        self._begin(0.5)
+        self._begin()
         self._assert_d22_rejection(1.2, -0.3, -0.3, "B")
 
     def test_reject_only_base_plus_manual(self):
-        self._begin(0.5)
+        self._begin()
         self._assert_d22_rejection(0.8, 0.4, -0.3, "B+M")
 
     def test_reject_only_base_plus_timed(self):
-        self._begin(0.5)
+        self._begin()
         self._assert_d22_rejection(0.8, -0.4, 0.4, "B+P")
 
     def test_reject_only_base_plus_manual_plus_timed(self):
-        self._begin(0.5)
+        self._begin()
         self._assert_d22_rejection(0.6, 0.3, 0.3, "B+M+P")
 
     # ── additive manual corrections ─────────────────────────────────────────
 
     def test_additive_manual_reverses_direction(self):
         h = self.h
-        self._begin(3.0)
+        self._begin()
         self.assertEqual(self._apply(1.0, 0.0, 0.0, 0.0), MOTOR_OK)   # base +1
         self._wait_move(0)
         self.assertEqual(self._set_manual(-2.0, 0.0), MOTOR_OK)  # effective -1
@@ -212,7 +212,7 @@ class UnifiedTrackingTests(unittest.TestCase):
         # active, preserves the base component, the timed correction and the fixed
         # configuration (MRES/chopper).
         h = self.h
-        self._begin(3.0)
+        self._begin()
         self.assertEqual(self._apply(1.0, 0.0, 0.0, 0.0), MOTOR_OK)
         self.assertEqual(self._guide(0, 0.1, 1000), MOTOR_OK)  # P = 0.1
         mres = h.lib.host_microsteps_active()
@@ -228,29 +228,27 @@ class UnifiedTrackingTests(unittest.TestCase):
 
     # ── timed correction component updates ──────────────────────────────────
 
-    def test_simultaneous_bmp_composition(self):
-        # Base + manual + timed compose; the executed displacement over the timed
-        # correction's (deterministic virtual) duration must equal (B+M+P)·T.  Omission of
-        # any component would move the displacement by ~1/3, far beyond the tolerance.
+    def test_base_plus_timed_composition(self):
+        # Base + timed compose (manual is mutually exclusive with timed under checkpoint 2):
+        # the executed displacement over the timed correction's duration = (B+P)·T.
         h = self.h
-        B, M, P = 0.5, 0.5, 0.5
+        B, P = 0.5, 0.5
         duration_ms = 1000
-        self._begin(3.0)
+        self._begin()
         self.assertEqual(self._apply(B, 0.0, 0.0, 0.0), MOTOR_OK)   # base
-        self.assertEqual(self._set_manual(M, 0.0), MOTOR_OK)          # +manual
         ra0 = h.lib.host_ra_steps()
         self.assertEqual(self._guide(0, P, duration_ms), MOTOR_OK)    # +timed
         self.assertEqual(h.lib.host_guiding(), 1)
         h.wait_not_guiding(timeout=5.0)
         ra1 = h.lib.host_ra_steps()
 
-        expected = (B + M + P) * (duration_ms / 1000.0) * self._steps_per_deg()
+        expected = (B + P) * (duration_ms / 1000.0) * self._steps_per_deg()
         self.assertGreater(expected, 0.0)
         self.assertAlmostEqual(ra1 - ra0, expected, delta=expected * 0.10)
 
     def test_hot_base_update_while_timed_active(self):
         h = self.h
-        self._begin(3.0)
+        self._begin()
         self.assertEqual(self._apply(0.5, 0.0, 0.0, 0.0), MOTOR_OK)
         self.assertEqual(self._guide(0, 0.1, 1000), MOTOR_OK)
         mres = h.lib.host_microsteps_active()
@@ -264,7 +262,7 @@ class UnifiedTrackingTests(unittest.TestCase):
         h = self.h
         P = 0.5
         duration_ms = 1000
-        self._begin(3.0)
+        self._begin()
         self.assertEqual(self._apply(0.0, 0.0, 0.0, 0.0), MOTOR_OK)
         self.assertEqual(self._guide(0, P, duration_ms), MOTOR_OK)
         ra0 = h.lib.host_ra_steps()
@@ -284,7 +282,7 @@ class UnifiedTrackingTests(unittest.TestCase):
         h = self.h
         ra_P, ra_dur = 0.5, 2000
         dec_P, dec_dur = 0.5, 500
-        self._begin(3.0)
+        self._begin()
         self.assertEqual(self._apply(0.0, 0.0, 0.0, 0.0), MOTOR_OK)
         self.assertEqual(self._guide(0, ra_P, ra_dur), MOTOR_OK)
         self.assertEqual(self._guide(1, dec_P, dec_dur), MOTOR_OK)
@@ -315,7 +313,7 @@ class UnifiedTrackingTests(unittest.TestCase):
 
     def test_hot_update_preserves_mres_and_chopper(self):
         h = self.h
-        self._begin(2.0)
+        self._begin()
         mres = h.lib.host_microsteps_active()
         chop = h.lib.host_chop_mode()
         self.assertEqual(self._apply(0.5, 0.0, 0.0, 0.0), MOTOR_OK)
@@ -331,7 +329,7 @@ class UnifiedTrackingTests(unittest.TestCase):
         # velocity is rejected atomically: RA preserves its previously admitted velocity
         # (not the candidate), and DEC stays unchanged.
         h = self.h
-        self._begin(0.5)
+        self._begin()
         self.assertEqual(self._apply(0.1, 0.0, 0.0, 0.0), MOTOR_OK)  # RA 0.1 admitted
         self._wait_move(0)
 
@@ -357,33 +355,13 @@ class UnifiedTrackingTests(unittest.TestCase):
 
     def test_maintained_session_survives_zero_effective(self):
         h = self.h
-        self._begin(3.0)
+        self._begin()
         self.assertEqual(self._apply(1.0, 0.0, 0.0, 0.0), MOTOR_OK)
         self.assertEqual(self._set_manual(-1.0, 0.0), MOTOR_OK)  # effective 0
         self.assertEqual(h.lib.host_status(), STATUS_TRACKING,
                          "session must stay TRACKING at zero effective velocity")
         self.assertEqual(self._set_manual(0.0, 0.0), MOTOR_OK)   # resume base
         self._wait_move(0)
-
-    def test_nonmaintained_survives_timed_then_reaches_rest(self):
-        # A MoveAxis-initiated (non-maintained) session stays active while a timed
-        # correction survives the manual release, then reaches safe rest once the
-        # correction ends.
-        h = self.h
-        self.assertEqual(self._begin_moveaxis(3.0, 1.0, 0.0), MOTOR_OK)
-        self.assertEqual(h.lib.host_status(), STATUS_TRACKING,
-                         "a MoveAxis-initiated session reports TRACKING")
-        self.assertEqual(self._guide(0, 0.5, 500), MOTOR_OK)
-        self.assertEqual(h.lib.host_guiding(), 1)
-        # Release the manual correction; the timed correction must survive.
-        self.assertEqual(self._set_manual(0.0, 0.0), MOTOR_OK)
-        self.assertEqual(h.lib.host_guiding(), 1,
-                         "timed correction must survive manual release")
-        self.assertEqual(h.lib.host_status(), STATUS_TRACKING,
-                         "session stays active while the timed correction is active")
-        # After the timed correction expires, the session reaches safe rest.
-        h.wait_status(STATUS_READY, timeout=5.0)
-        self.assertEqual(h.lib.host_guiding(), 0)
 
     # ── session preconditions and admission ─────────────────────────────────
 
@@ -397,46 +375,47 @@ class UnifiedTrackingTests(unittest.TestCase):
     def test_rejected_initial_moveaxis_candidate_has_no_side_effects(self):
         # E456: a rejected initial manual candidate must preserve the motor configuration
         # (MRES/chopper), the movement state, the previously admitted components and the
-        # generator state — the rejection happens before any side effect.
+        # generator state — the rejection happens before any side effect.  The continuous
+        # dimensioning is firmware-owned (continuous_mres_dps); the stimulus is a manual
+        # velocity above the continuous ceiling (max_continuous_dps), which is genuinely
+        # invalid under the approved contract (not a caller-owned dimensioning input).
         h = self.h
         self.assertEqual(h.lib.host_status(), STATUS_READY)
         mres_before = h.lib.host_microsteps_active()
         chop_before = h.lib.host_chop_mode()
 
-        dimensioning = 0.5
-        m = h.lib.host_microsteps_select(dimensioning)
-        steps_per_dps = h.lib.host_gear_ratio() / h.lib.host_full_step_deg()
-        cap = h.pulse_budget_hz() / (steps_per_dps * m)
-        exceed = cap * 2.0   # exceeds the pulse budget at the dimensioning-selected MRES
+        exceed = h.lib.host_max_continuous_dps() + 0.5   # above the continuous ceiling
 
-        self.assertEqual(self._begin_moveaxis(dimensioning, exceed, 0.0),
+        self.assertEqual(self._begin_moveaxis(exceed, 0.0),
                          MOTOR_ERR_OUT_OF_RANGE)
         self.assertEqual(h.lib.host_status(), STATUS_READY, "status unchanged")
         self.assertEqual(h.lib.host_microsteps_active(), mres_before, "MRES unchanged")
         self.assertEqual(h.lib.host_chop_mode(), chop_before, "chopper unchanged")
         self.assertEqual(h.lib.host_ra_steps(), 0, "no RA movement")
         self.assertEqual(h.lib.host_dec_steps(), 0, "no DEC movement")
-        # A subsequent valid session admits cleanly.
-        self._begin(3.0)
+        # A subsequent valid session admits cleanly at the fixed continuous resolution.
+        self._begin()
         self.assertEqual(self._apply(1.0, 0.0, 0.0, 0.0), MOTOR_OK)
 
-    def test_invalid_dimensioning_rejected_without_side_effects(self):
+    def test_nonfinite_candidate_rejected_without_side_effects(self):
+        # A non-finite base or manual velocity in the initial candidate is rejected before
+        # any side effect (finite-value validation preserved), still READY with no fault.
         h = self.h
-        for bad in (float("inf"), float("-inf"), float("nan"), -1.0, 1e9):
-            self.assertEqual(h.lib.host_continuous_begin(bad), 0,
-                             f"dimensioning {bad!r} must be rejected")
-        # No movement/configuration side effect and no hardware fault: still READY, and a
-        # valid begin afterwards succeeds.
         self.assertEqual(h.lib.host_status(), STATUS_READY)
+        mres_before = h.lib.host_microsteps_active()
+        self.assertEqual(self._begin_moveaxis(float("nan"), 0.0), MOTOR_ERR_OUT_OF_RANGE)
+        self.assertEqual(self._begin_moveaxis(float("inf"), 0.0), MOTOR_ERR_OUT_OF_RANGE)
+        self.assertEqual(h.lib.host_status(), STATUS_READY, "status unchanged")
+        self.assertEqual(h.lib.host_microsteps_active(), mres_before, "MRES unchanged")
         self.assertEqual(h.lib.host_has_hardware_fault(), 0)
-        self._begin(1.0)
+        self._begin()
 
     # ── global termination / cleanup ────────────────────────────────────────
 
     def test_failed_initial_tracking_publication_resets_session(self):
         # E482: a base-publication failure after the session is established must not leave a
         # partially admitted session.  Latch only the generator ERROR (s_error) so the velocity
-        # load is rejected without putting the motors into ERROR; TRACKING_START then establishes
+        # load is rejected without putting the motors into ERROR; TRACKING then establishes
         # the session, fails on the base publication, and must reset the session.
         h = self.h
         # No pre-existing motors fault: the fault below must be latched during the base
@@ -444,7 +423,7 @@ class UnifiedTrackingTests(unittest.TestCase):
         # is only attempted while s_continuous_active is set), not an earlier rejection.
         self.assertEqual(h.lib.host_has_hardware_fault(), 0, "no pre-existing fault")
         h.lib.host_gen_enter_error()
-        rc = h.lib.host_tracking_start(0.004, 0.0, 1.0, 1)
+        rc = h.lib.host_tracking_start(0.004, 0.0, 1)
         self.assertEqual(rc, MOTOR_ERR_HARDWARE_ERROR)
         self.assertEqual(h.lib.host_status(), STATUS_ERROR, "the rejected load must fault")
         self.assertEqual(h.lib.host_has_hardware_fault(), 1,
@@ -458,7 +437,7 @@ class UnifiedTrackingTests(unittest.TestCase):
         # (Renewable-authorization cleanup is covered separately in
         # test_move_axis_authorization.py.)
         h = self.h
-        self._begin(3.0)
+        self._begin()
         self.assertEqual(self._apply(1.0, 0.0, 0.0, 0.0), MOTOR_OK)
         self.assertEqual(h.lib.host_tracking_maintained(), 1, "session established")
         self.assertEqual(h.lib.host_enter_hardware_fault(), 1)
@@ -467,41 +446,34 @@ class UnifiedTrackingTests(unittest.TestCase):
                          "a fault must clear the continuous session")
 
     def test_global_stop_clears_admitted_components(self):
-        # An explicit STOP while base, manual and timed are admitted must clear every
+        # An explicit STOP while base and manual are admitted must clear every
         # admitted component, so a subsequent operation sees none of the stale state.
         h = self.h
-        self._begin(3.0)
+        self._begin()
         self.assertEqual(self._apply(1.0, 0.0, 0.0, 0.0), MOTOR_OK)
         self.assertEqual(self._set_manual(0.5, 0.0), MOTOR_OK)
-        self.assertEqual(self._guide(0, 0.5, 1000), MOTOR_OK)
-        self.assertEqual(h.lib.host_guiding(), 1)
         self.assertEqual(h.lib.host_mount_stop(), 1)
         self.assertEqual(h.lib.host_status(), STATUS_READY)
         self.assertEqual(h.lib.host_guiding(), 0)
         # A fresh session then admits cleanly (no stale base/manual/timed).
-        self._begin(3.0)
+        self._begin()
         self.assertEqual(self._apply(1.0, 0.0, 0.0, 0.0), MOTOR_OK)
 
     def test_unexpected_limit_terminates_continuous_session(self):
-        # D18: an unexpected limit terminates the whole continuous session (base + manual
-        # + timed), clearing every admitted component (via the coordinator's non-finite
-        # limit branch).  Both axes are moving; RA reaches its limit while its timed
-        # correction is still active.
+        # D18: an unexpected limit terminates the whole continuous session (base + manual),
+        # clearing every admitted component (via the coordinator's non-finite limit branch).
+        # Both axes are moving; RA reaches its limit.
         h = self.h
-        self._begin(3.0)
+        self._begin()
         # Inject a RA max limit just ahead of the origin so RA is truncated before the far
         # default operational limit.
         h.lib.host_gen_set_ra_max_limit(2.0)
-        # Base + manual on both axes, a timed correction on RA.  RA effective 1.5 deg/s
-        # reaches the 2.0 deg limit in ~1.33 s, before the 2.0 s timed correction expires.
+        # Base + manual on both axes; RA effective 1.0 deg/s reaches the 2.0 deg limit.
         self.assertEqual(self._apply(0.5, 0.5, 0.5, 0.5), MOTOR_OK)
-        self.assertEqual(self._guide(0, 0.5, 2000), MOTOR_OK)
-        self.assertEqual(h.lib.host_guiding(), 1)
         self._wait_move(0)
         self._wait_move(1)
 
-        # RA hits the limit; once the timed correction ends the generator reports the limit
-        # finish and the coordinator stops both axes and returns to READY.
+        # RA hits the limit; the coordinator stops both axes and returns to READY.
         h.wait_status(STATUS_READY, timeout=5.0)
         self.assertEqual(h.lib.host_guiding(), 0)
 
@@ -513,26 +485,25 @@ class UnifiedTrackingTests(unittest.TestCase):
         self.assertEqual(h.lib.host_dec_steps(), dec_settled, "DEC stationary after termination")
 
         # The admitted components are cleared: a fresh session then admits cleanly.
-        self._begin(3.0)
+        self._begin()
         self.assertEqual(self._apply(1.0, 0.0, 0.0, 0.0), MOTOR_OK)
 
     def test_power_loss_recovery_clears_admitted_components(self):
-        # A power-loss ERROR → READY recovery must clear the admitted base/manual, so a
-        # subsequent guide is not rejected by a stale component.
+        # A power-loss ERROR → READY recovery must clear the admitted base/manual and the
+        # continuous session, so no stale component survives into the recovered READY state.
         h = self.h
-        self._begin(3.0)
-        # B+M = 2.5 deg/s (the continuous ceiling): a stale base/manual that survives
-        # recovery would make the subsequent guide's B+M+P (2.5 + 0.1 = 2.6) exceed the
-        # ceiling and reject it — preserving the discrimination.
-        self.assertEqual(self._apply(1.25, 0.0, 1.25, 0.0), MOTOR_OK)  # effective 2.5
+        self._begin()
+        self.assertEqual(self._apply(1.25, 0.0, 1.25, 0.0), MOTOR_OK)  # B+M = 2.5 (ceiling)
+        self.assertEqual(h.lib.host_tracking_maintained(), 1)
         h.lib.host_update_power(0)
         self.assertEqual(h.lib.host_status(), STATUS_ERROR)
         h.lib.host_update_power(1)
         self.assertEqual(h.lib.host_status(), STATUS_READY)
-        # A small standalone guide (fits the finest resolution) must be admitted: a stale
-        # base/manual from before the power loss would exceed the budget and reject it.
-        self.assertEqual(self._guide(0, 0.1, 1000), MOTOR_OK,
-                         "stale base/manual must not survive power-loss recovery")
+        self.assertEqual(h.lib.host_tracking_maintained(), 0,
+                         "continuous session (base/manual) cleared by recovery")
+        # A fresh session then admits cleanly at the ceiling (no stale components).
+        self._begin()
+        self.assertEqual(self._apply(1.25, 0.0, 1.25, 0.0), MOTOR_OK)
 
 
 if __name__ == "__main__":

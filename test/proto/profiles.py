@@ -1,7 +1,7 @@
 """Per-mount *expected* values, used ONLY by test_capabilities.py and identity
 resolution.
 
-These are the known-good values the firmware must declare via CAPS (MOUNT v3,
+These are the known-good values the firmware must declare via CAPS (MOUNT v4,
 ASTRO01_AUDIT.md I.6).  A wrong value fails test_capabilities instead of silently
 shifting other tests.  The mechanical scale (gear ratio, full-step angle, canonical
 resolution) is internal and deliberately absent — no test derives a step scale from

@@ -1,4 +1,4 @@
-"""Serial protocol client (CSV, MOUNT v3 — ASTRO01_AUDIT.md I.2–I.7).
+"""Serial protocol client (CSV, MOUNT v4 — ASTRO01_AUDIT.md I.2–I.7).
 
 Three kinds of failure are separated:
   - TransportError: could not talk to the device (serial/timeout/malformed).
@@ -7,7 +7,7 @@ Three kinds of failure are separated:
 
 Messages are single LF-terminated CSV lines; the client performs the mandatory
 handshake on connect and translates the numeric wire enumerations back to the
-readable names the tests assert on.  MOUNT v3 exposes mechanical capabilities and
+readable names the tests assert on.  MOUNT v4 exposes mechanical capabilities and
 executed positions only (D31/D32): no gear reduction, full-step angle, canonical
 steps, MRES or astronomical coordinates on the wire.
 """
@@ -34,8 +34,8 @@ class DeviceError(RuntimeError):
 NRM_VID = 0x303A
 NRM_PID = 0x4001
 
-# Wire protocol version (MOUNT v3).
-PROTO_VERSION = 3
+# Wire protocol version (MOUNT v4).
+PROTO_VERSION = 4
 
 # Maximum numeric field length, shared with the C parser.
 PROTO_CSV_MAX_NUM = 24
@@ -43,15 +43,14 @@ PROTO_CSV_MAX_NUM = 24
 # Recognized mount device ids (the three firmware profiles).
 KNOWN_DEVICE_IDS = {"nrm-ha", "bft", "monturita"}
 
-# Command ids (MOUNT v3, ASTRO01_AUDIT.md I.2).
+# Command ids (MOUNT v4, ASTRO01_AUDIT.md I.2).  id 6 is the unified TRACKING; id 7 is retired.
 CMD_HANDSHAKE = 0
 CMD_CAPS = 1
 CMD_STATE = 2
 CMD_CONFIG_GET = 3
 CMD_CONFIG_LIMITS = 4
 CMD_SLEW_TO = 5
-CMD_TRACKING_START = 6
-CMD_TRACKING_UPDATE = 7
+CMD_TRACKING = 6
 CMD_TRACKING_STOP = 8
 CMD_SLEW_AND_TRACK = 9
 CMD_MOVE_AXIS = 10
@@ -63,7 +62,7 @@ CMD_PARK = 15
 CMD_UNPARK = 16
 CMD_RESET = 17
 
-# Result-code names (MOUNT v3, ASTRO01_AUDIT.md I.5), used for readable DeviceError messages.
+# Result-code names (MOUNT v4, ASTRO01_AUDIT.md I.5), used for readable DeviceError messages.
 RESULT_NAMES = {
     0: "ok", 1: "invalid_request", 2: "handshake_required", 3: "incompatible_protocol",
     4: "internal",
@@ -92,7 +91,7 @@ AXIS_CODES = {"ra": 0, "dec": 1}
 RESPONSE_FIELDS = {
     CMD_HANDSHAKE: 5, CMD_CAPS: 15, CMD_STATE: 18,
     CMD_CONFIG_GET: 5, CMD_CONFIG_LIMITS: 1,
-    CMD_SLEW_TO: 0, CMD_TRACKING_START: 0, CMD_TRACKING_UPDATE: 0,
+    CMD_SLEW_TO: 0, CMD_TRACKING: 0,
     CMD_TRACKING_STOP: 0, CMD_SLEW_AND_TRACK: 0,
     CMD_MOVE_AXIS: 0, CMD_MOVE_AXIS_RENEW: 2, CMD_PULSE_GUIDE: 0,
     CMD_STOP: 0, CMD_SET_HOME: 0, CMD_PARK: 0, CMD_UNPARK: 0, CMD_RESET: 0,
@@ -130,7 +129,7 @@ def detect_flash_port():
 
 
 class ProtoClient:
-    """Client of the MOUNT v3 CSV protocol over the CDC-ACM serial port."""
+    """Client of the MOUNT v4 CSV protocol over the CDC-ACM serial port."""
 
     def __init__(self, port, timeout=2.0, baudrate=115200):
         self.port = port
@@ -317,16 +316,12 @@ class ProtoClient:
     def slew_to(self, ra_deg, dec_deg):
         self._request(CMD_SLEW_TO, ra_deg, dec_deg)
 
-    def slew_and_track(self, ra_deg, dec_deg, tra_dps, tdec_dps, max_expected_dps):
-        self._request(CMD_SLEW_AND_TRACK, ra_deg, dec_deg, tra_dps, tdec_dps,
-                      max_expected_dps)
+    def slew_and_track(self, ra_deg, dec_deg, tra_dps, tdec_dps):
+        self._request(CMD_SLEW_AND_TRACK, ra_deg, dec_deg, tra_dps, tdec_dps)
 
     # ── tracking ─────────────────────────────────────────────────
-    def tracking_start(self, ra_dps, dec_dps, max_expected_dps):
-        self._request(CMD_TRACKING_START, ra_dps, dec_dps, max_expected_dps)
-
-    def tracking_update(self, ra_dps, dec_dps):
-        self._request(CMD_TRACKING_UPDATE, ra_dps, dec_dps)
+    def tracking(self, ra_dps, dec_dps):
+        self._request(CMD_TRACKING, ra_dps, dec_dps)
 
     def tracking_stop(self):
         self._request(CMD_TRACKING_STOP)

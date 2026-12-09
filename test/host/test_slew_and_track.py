@@ -61,9 +61,9 @@ class SlewAndTrackTests(unittest.TestCase):
     def setUp(self):
         self.h.reset()
 
-    def _sat(self, ra_deg, dec_deg, track_ra, track_dec, max_dps, op_id):
+    def _sat(self, ra_deg, dec_deg, track_ra, track_dec, op_id):
         return self.h.lib.host_slew_and_track(ra_deg, dec_deg, track_ra, track_dec,
-                                              max_dps, op_id)
+                                              op_id)
 
     def _wait_move(self, axis):
         getter = self.h.lib.host_ra_steps if axis == 0 else self.h.lib.host_dec_steps
@@ -93,7 +93,7 @@ class SlewAndTrackTests(unittest.TestCase):
 
     def test_successful_positioning_then_tracking(self):
         h = self.h
-        self.assertEqual(self._sat(5.0, 3.0, 0.5, -0.3, 1.0, 42), MOTOR_OK)
+        self.assertEqual(self._sat(5.0, 3.0, 0.5, -0.3, 42), MOTOR_OK)
         h.wait_status(STATUS_TRACKING, timeout=30.0)
         self.assertEqual(h.lib.host_operation_id(), 42)
         self.assertEqual(h.lib.host_positioning_completed(), 1)
@@ -102,7 +102,7 @@ class SlewAndTrackTests(unittest.TestCase):
     def test_independent_signed_base_velocities(self):
         # After positioning, the explicit signed base velocities are active on both axes.
         h = self.h
-        self.assertEqual(self._sat(5.0, 3.0, 0.5, -0.3, 1.0, 7), MOTOR_OK)
+        self.assertEqual(self._sat(5.0, 3.0, 0.5, -0.3, 7), MOTOR_OK)
         h.wait_status(STATUS_TRACKING, timeout=30.0)
         ra0 = h.lib.host_ra_steps()
         dec0 = h.lib.host_dec_steps()
@@ -114,7 +114,7 @@ class SlewAndTrackTests(unittest.TestCase):
     def test_fine_correction_then_tracking(self):
         # A destination off the primary grid still establishes tracking after fine correction.
         h = self.h
-        self.assertEqual(self._sat(4.9, 2.7, 0.5, 0.0, 1.0, 9), MOTOR_OK)
+        self.assertEqual(self._sat(4.9, 2.7, 0.5, 0.0, 9), MOTOR_OK)
         h.wait_status(STATUS_TRACKING, timeout=30.0)
         self.assertEqual(h.lib.host_positioning_completed(), 1)
 
@@ -122,37 +122,42 @@ class SlewAndTrackTests(unittest.TestCase):
 
     def test_invalid_tracking_params_rejected(self):
         h = self.h
-        # Non-finite / negative / infeasible dimensioning, and a velocity that does not fit.
-        self.assertEqual(self._sat(5.0, 0.0, 0.5, 0.0, float("nan"), 1), MOTOR_ERR_OUT_OF_RANGE)
-        self.assertEqual(self._sat(5.0, 0.0, 0.5, 0.0, -1.0, 1), MOTOR_ERR_OUT_OF_RANGE)
-        self.assertEqual(self._sat(5.0, 0.0, 0.5, 0.0, 1e9, 1), MOTOR_ERR_OUT_OF_RANGE)
-        self.assertEqual(self._sat(5.0, 0.0, float("inf"), 0.0, 1.0, 1), MOTOR_ERR_OUT_OF_RANGE)
+        # A non-finite or ceiling-exceeding tracking velocity is rejected before any
+        # side effect (the continuous dimensioning is firmware-owned, so there is no
+        # caller-owned dimensioning input to reject).
+        self.assertEqual(self._sat(5.0, 0.0, float("nan"), 0.0, 1), MOTOR_ERR_OUT_OF_RANGE)
+        self.assertEqual(self._sat(5.0, 0.0, float("inf"), 0.0, 1), MOTOR_ERR_OUT_OF_RANGE)
+        self.assertEqual(self._sat(5.0, 0.0, 5.0, 0.0, 1), MOTOR_ERR_OUT_OF_RANGE)
         # No movement or configuration side effect.
         self.assertEqual(h.lib.host_status(), STATUS_READY)
         self.assertEqual(h.lib.host_ra_steps(), 0)
 
     def test_invalid_destination_rejected(self):
         h = self.h
-        self.assertEqual(self._sat(200.0, 0.0, 0.5, 0.0, 1.0, 1), MOTOR_ERR_OUT_OF_RANGE)
+        self.assertEqual(self._sat(200.0, 0.0, 0.5, 0.0, 1), MOTOR_ERR_OUT_OF_RANGE)
         self.assertEqual(h.lib.host_ra_steps(), 0, "no movement")
 
     def test_rejection_from_parked(self):
         h = self.h
         h.lib.host_mount_park()
-        self.assertEqual(self._sat(5.0, 0.0, 0.5, 0.0, 1.0, 1), MOTOR_ERR_PARKED)
+        self.assertEqual(self._sat(5.0, 0.0, 0.5, 0.0, 1), MOTOR_ERR_PARKED)
 
-    def test_rejection_during_tracking(self):
-        # SLEW_AND_TRACK requires REST (D28), not an active tracking session.
+    def test_admission_from_tracking(self):
+        # SLEW_AND_TRACK admits from an active tracking session (the v4 contract supersedes
+        # D28): it terminates the previous tracking and positions, then establishes the
+        # explicitly requested tracking velocities.
         h = self.h
         self.assertEqual(h.lib.host_mount_tracking(1), 1)   # start sidereal tracking
-        self.assertEqual(self._sat(5.0, 0.0, 0.5, 0.0, 1.0, 1), MOTOR_ERR_BUSY)
+        self.assertEqual(self._sat(5.0, 0.0, 0.5, 0.0, 1), MOTOR_OK)
+        h.wait_status(STATUS_TRACKING, timeout=30.0)
+        self.assertEqual(h.lib.host_positioning_completed(), 1)
 
     # ── E472: finite vs continuous admission ────────────────────────────────
 
     def test_authorized_move_axis_rejected_during_positioning(self):
         # While the finite phase is active, a renewable manual correction is refused.
         h = self.h
-        self.assertEqual(self._sat(5.0, 3.0, 0.5, -0.3, 1.0, 42), MOTOR_OK)
+        self.assertEqual(self._sat(5.0, 3.0, 0.5, -0.3, 42), MOTOR_OK)
         h.wait_status(STATUS_SLEWING)
         self.assertEqual(h.lib.host_move_axis_authorize(0, 0.5, 1), MOTOR_ERR_BUSY)
 
@@ -160,7 +165,7 @@ class SlewAndTrackTests(unittest.TestCase):
 
     def test_stop_during_primary_positioning_no_tracking(self):
         h = self.h
-        self.assertEqual(self._sat(20.0, 20.0, 0.5, 0.0, 1.0, 5), MOTOR_OK)
+        self.assertEqual(self._sat(20.0, 20.0, 0.5, 0.0, 5), MOTOR_OK)
         h.wait_status(STATUS_SLEWING)
         self.assertEqual(h.lib.host_mount_stop(), 1)
         h.wait_status(STATUS_READY, timeout=5.0)
@@ -169,15 +174,20 @@ class SlewAndTrackTests(unittest.TestCase):
 
     def test_unexpected_limit_no_tracking(self):
         h = self.h
-        self.assertEqual(self._sat(20.0, 0.0, 0.5, 0.0, 1.0, 6), MOTOR_OK)
+        self.assertEqual(self._sat(20.0, 0.0, 0.5, 0.0, 6), MOTOR_OK)
         h.lib.host_gen_set_ra_max_limit(0.5)
-        h.wait_status(STATUS_READY, timeout=5.0)
+        # The finite-move limit finish is reported as soon as the axis is clamped and
+        # settled (K.3.138 D18 correction), so the wait covers only the time to reach the
+        # 0.5° limit, not the full 20° slew.  The pending tracking continuation is dropped.
+        h.wait_status(STATUS_READY, timeout=15.0)
         self.assertEqual(h.lib.host_positioning_completed(), 0)
         self.assertEqual(h.lib.host_termination_reason(), TERM_LIMIT)
+        self.assertEqual(h.lib.host_tracking(), 0, "pending tracking continuation dropped")
+        self.assertEqual(h.lib.host_tracking_maintained(), 0, "no tracking established")
 
     def test_later_tracking_fault_preserves_positioning_completed(self):
         h = self.h
-        self.assertEqual(self._sat(5.0, 0.0, 0.5, 0.0, 1.0, 10), MOTOR_OK)
+        self.assertEqual(self._sat(5.0, 0.0, 0.5, 0.0, 10), MOTOR_OK)
         h.wait_status(STATUS_TRACKING, timeout=30.0)
         self.assertEqual(h.lib.host_positioning_completed(), 1)
         # A later fault preserves the completed-positioning outcome.
@@ -190,13 +200,16 @@ class SlewAndTrackTests(unittest.TestCase):
         # MRES switch) leaves positioning_completed false and records FAULT.  The fixture
         # targets the transition itself, not the fine correction: the destination lands
         # directly on the primary grid (so the fine correction is a no-op and no earlier MRES
-        # switch consumes the injected failure), and the dimensioning selects a tracking MRES
-        # coarser than the primary MRES so the tracking establishment performs the first (and
-        # only) MRES switch after the injection is armed.
+        # switch consumes the injected failure), and the firmware-owned continuous MRES
+        # differs from the primary MRES so the tracking establishment performs a real (and
+        # failable) MRES switch after the injection is armed.
         h = self.h
         max_slew = h.lib.host_max_slew_dps()
         accel = h.lib.host_slew_accel_dps2()
         primary_mres = h.lib.host_microsteps_select(max_slew)
+        track_mres = h.continuous_mres()
+        if track_mres == primary_mres:
+            self.skipTest("continuous MRES equals the primary MRES: no transition switch")
         primary_q = h.canonical_microsteps() // primary_mres
 
         # A trapezoid destination (peak velocity == max_slew_dps), snapped onto the primary
@@ -210,20 +223,7 @@ class SlewAndTrackTests(unittest.TestCase):
         self.assertEqual(_reachable(t, primary_q, lo, hi, 0), definitive,
                          "fixture: the primary must land on the definitive grid")
 
-        # A dimensioning value that selects a strictly coarser tracking MRES, so the
-        # transition's MRES switch is a real (and failable) configuration change.
-        max_expected = max_slew
-        track_mres = primary_mres
-        for _ in range(8):
-            max_expected *= 2.0
-            m = h.lib.host_microsteps_select(max_expected)
-            if m != 0 and m < primary_mres:
-                track_mres = m
-                break
-        self.assertLess(track_mres, primary_mres,
-                        "fixture: the tracking MRES must differ from the primary MRES")
-
-        self.assertEqual(self._sat(target_deg, 0.0, 0.5, 0.0, max_expected, 15), MOTOR_OK)
+        self.assertEqual(self._sat(target_deg, 0.0, 0.5, 0.0, 15), MOTOR_OK)
         self.assertEqual(h.lib.host_microsteps_active(), primary_mres,
                          "fixture: the actual primary resolution must match the assumption")
         h.lib.host_tmc_set_microsteps_fail(1)
@@ -242,7 +242,7 @@ class SlewAndTrackTests(unittest.TestCase):
 
     def test_idle_stop_preserves_outcome(self):
         h = self.h
-        self.assertEqual(self._sat(5.0, 0.0, 0.5, 0.0, 1.0, 11), MOTOR_OK)
+        self.assertEqual(self._sat(5.0, 0.0, 0.5, 0.0, 11), MOTOR_OK)
         h.wait_status(STATUS_TRACKING, timeout=30.0)
         # Stop the tracking session → STOPPED.
         self.assertEqual(h.lib.host_mount_stop(), 1)
@@ -255,7 +255,7 @@ class SlewAndTrackTests(unittest.TestCase):
         # E480: a later legacy finite operation must not inherit the SlewAndTrack identity
         # or outcome.
         h = self.h
-        self.assertEqual(self._sat(5.0, 0.0, 0.5, 0.0, 1.0, 42), MOTOR_OK)
+        self.assertEqual(self._sat(5.0, 0.0, 0.5, 0.0, 42), MOTOR_OK)
         h.wait_status(STATUS_TRACKING, timeout=30.0)
         self.assertEqual(h.lib.host_operation_id(), 42)
         self.assertEqual(h.lib.host_mount_stop(), 1)
@@ -268,7 +268,7 @@ class SlewAndTrackTests(unittest.TestCase):
 
     def test_manual_authorization_during_tracking(self):
         h = self.h
-        self.assertEqual(self._sat(5.0, 0.0, 0.5, 0.0, 1.0, 12), MOTOR_OK)
+        self.assertEqual(self._sat(5.0, 0.0, 0.5, 0.0, 12), MOTOR_OK)
         h.wait_status(STATUS_TRACKING, timeout=30.0)
         self.assertEqual(h.lib.host_move_axis_authorize(0, 0.5, 13), MOTOR_OK)
         self.assertEqual(h.lib.host_move_axis_auth_id(0), 13)
@@ -280,13 +280,13 @@ class SlewAndTrackTests(unittest.TestCase):
         h.lib.host_update_power(0)   # power loss sets position_uncertain
         h.lib.host_update_power(1)   # recover to READY (position_uncertain persists)
         self.assertEqual(h.lib.host_status(), STATUS_READY)
-        self.assertEqual(self._sat(5.0, 0.0, 0.5, 0.0, 1.0, 1), MOTOR_ERR_POSITION_UNCERTAIN)
+        self.assertEqual(self._sat(5.0, 0.0, 0.5, 0.0, 1), MOTOR_ERR_POSITION_UNCERTAIN)
 
     def test_motors_stop_during_error(self):
         # D25: the internal STOP still terminates movement while ERROR is latched, without
         # clearing the fault latch.
         h = self.h
-        self.assertEqual(self._sat(5.0, 0.0, 0.5, 0.0, 1.0, 14), MOTOR_OK)
+        self.assertEqual(self._sat(5.0, 0.0, 0.5, 0.0, 14), MOTOR_OK)
         h.wait_status(STATUS_TRACKING, timeout=30.0)
         self.assertEqual(h.lib.host_enter_hardware_fault(), 1)
         self.assertEqual(h.lib.host_status(), STATUS_ERROR)
@@ -299,7 +299,7 @@ class SlewAndTrackTests(unittest.TestCase):
         # E478: an ordinary STOPPED publication must not overwrite a FAULT that already
         # invalidated the operation.
         h = self.h
-        self.assertEqual(self._sat(5.0, 0.0, 0.5, 0.0, 1.0, 20), MOTOR_OK)
+        self.assertEqual(self._sat(5.0, 0.0, 0.5, 0.0, 20), MOTOR_OK)
         h.wait_status(STATUS_TRACKING, timeout=30.0)
         self.assertEqual(h.lib.host_enter_hardware_fault(), 1)
         self.assertEqual(h.lib.host_termination_reason(), TERM_FAULT)
@@ -311,7 +311,7 @@ class SlewAndTrackTests(unittest.TestCase):
         # E480: a MoveAxis-initiated session from REST is a new principal operation and must
         # not inherit a prior SlewAndTrack identity or positioning result.
         h = self.h
-        self.assertEqual(self._sat(5.0, 0.0, 0.5, 0.0, 1.0, 42), MOTOR_OK)
+        self.assertEqual(self._sat(5.0, 0.0, 0.5, 0.0, 42), MOTOR_OK)
         h.wait_status(STATUS_TRACKING, timeout=30.0)
         self.assertEqual(h.lib.host_operation_id(), 42)
         self.assertEqual(h.lib.host_mount_stop(), 1)
