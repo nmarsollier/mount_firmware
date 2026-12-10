@@ -1,9 +1,11 @@
-# PROTO01 — Internal mount wire protocol: technical specification (MOUNT v4)
+# PROTO01 — Internal mount wire protocol: technical specification (MOUNT v5)
 
-**Status:** normative MOUNT v4 contract (`proto = 4`). Consolidated from the approved
+**Status:** normative MOUNT v5 contract (`proto = 5`). Consolidated from the approved
 MOUNT v4 target in `docs/audit/ASTRO01_AUDIT.md` Part I (D27–D37) and the committed firmware
-implementation in `main/proto/`. Historical decisions remain in `docs/audit/ASTRO01_AUDIT.md`;
-this document is the device specification, not the decision trail.
+implementation in `main/proto/`, plus the MOUNT v5 CAPS extension (the sixteenth
+`max_manual_dps` field, CLEAN-CP5.3). Historical decisions remain in
+`docs/audit/ASTRO01_AUDIT.md`; this document is the device specification, not the decision
+trail.
 
 **Repositories:** `~/Dev/mount_firmware` (C) and `~/Dev/mount_panel` (Go gateway). The
 gateway keeps a byte-for-byte snapshot at `mount_panel/docs/reference/proto01/mount/`.
@@ -12,7 +14,7 @@ gateway keeps a byte-for-byte snapshot at `mount_panel/docs/reference/proto01/mo
 line size, parser, precision, session lifecycle and the common result codes `0–4` are
 normative in **[`PROTO01_COMMON.md`](PROTO01_COMMON.md)** and are not repeated here
 (§3, §4, §7, §8, §9, §10, §11, §12 point to it). This document
-defines the mount-specific v4 catalog, enums, domain result codes, domain semantics,
+defines the mount-specific v5 catalog, enums, domain result codes, domain semantics,
 migration and tests.
 
 ## 1. Scope and governance
@@ -32,12 +34,14 @@ limits, velocity ceilings, motion execution and the mechanical reference.
 
 ## 2. Coordinated migration and compatibility
 
-MOUNT v4 (`proto = 4`) replaces MOUNT v3 (`proto = 3`, ids 0–18) with a renumbered,
-17-command catalog: command id 6 is the unified `TRACKING` and id 7 (`TRACKING_UPDATE`) is
-retired and unassigned. No build flag, no dual dispatch, no permanent compatibility layer;
-the handshake rejects incompatible versions with `INCOMPATIBLE_PROTOCOL`. The three
-accessory firmwares (EAF/FAN/AMB) keep their own protocols unchanged (D37). The firmware
-speaks v4 only; the gateway client migrates on the coordinated branch and is not
+MOUNT v5 (`proto = 5`) adds a sixteenth CAPS data field (`max_manual_dps`, the static
+effective manual capability) to MOUNT v4. MOUNT v4 (`proto = 4`) in turn replaced MOUNT v3
+(`proto = 3`, ids 0–18) with a renumbered 17-command catalog: command id 6 is the unified
+`TRACKING` and id 7 (`TRACKING_UPDATE`) is retired and unassigned. No build flag, no dual
+dispatch, no permanent compatibility layer; the handshake rejects incompatible versions with
+`INCOMPATIBLE_PROTOCOL`. The three accessory firmwares (EAF/FAN/AMB) keep their own protocols
+unchanged (D37). The firmware speaks v5 only; the gateway client migrates on the coordinated
+branch and is not
 operationally deployed until the coordinated activation increment (ASTRO01.7.6) — no
 intermediate deployment removes GOTO/HOME/tracking/DestinationSideOfPier functionality,
 and the firmware C astronomy is preserved (AST-000) until its validated Go replacement is
@@ -63,10 +67,10 @@ failed/malformed-handshake authorization revocation (cache preserved) are define
 | `firmware_version` | `0.1.0` |
 | `boot_id` | decimal uint32 |
 
-Example (compatible, id 1, proto 4, H300):
+Example (compatible, id 1, proto 5, H300):
 
 ```
-0,1,4\n            →  0,1,0,4,0,H300,0.1.0,383890973\n
+0,1,5\n            →  0,1,0,5,0,H300,0.1.0,383890973\n
 ```
 
 Example (incompatible):
@@ -111,7 +115,7 @@ adds `proto`).
 
 ### 5.1 `0 HANDSHAKE` — see §4
 
-### 5.2 `1 CAPS` (read) — 15 fields
+### 5.2 `1 CAPS` (read) — 16 fields
 
 Request: `1,<id>`
 
@@ -119,7 +123,7 @@ Response (success): `1,<id>,0,` then, in order:
 
 `<name>,<geometry>,<ra_reference_offset_deg>,<ra_hard_min>,<ra_hard_max>,<dec_hard_min>,
 <dec_hard_max>,<ra_def_min>,<ra_def_max>,<dec_def_min>,<dec_def_max>,<max_slew_dps>,
-<max_continuous_dps>,<accel_dps2>,<decel_dps2>`
+<max_continuous_dps>,<accel_dps2>,<decel_dps2>,<max_manual_dps>`
 
 - `name` — display name (text; `H300` / `BFT` / `Monturita`).
 - `geometry` — §6.2 (`0` german / `1` fork).
@@ -130,6 +134,12 @@ Response (success): `1,<id>,0,` then, in order:
 - `max_slew_dps` — maximum finite slew velocity, float, 9 decimals.
 - `max_continuous_dps` — maximum admitted continuous velocity, float, 9 decimals.
 - `accel_dps2`, `decel_dps2` — slew acceleration/deceleration, float, 6 decimals.
+- `max_manual_dps` — **static effective manual (MoveAxis) capability**, float, 9 decimals.
+  It is the firmware-computed manual-only ceiling `min(max_manual_dps, max_continuous_dps,
+  pulse-budget ceiling at the continuous MRES)`, not the raw nominal manual profile
+  parameter and not a movement-admission guarantee. `0` means manual capability is
+  unavailable. Dynamic admission (state, authorization, limit proximity, fault) remains
+  authoritative in firmware and is not encoded here.
 
 **Excluded (internal, D31):** gear ratio, full-step angle, canonical microsteps, MRES,
 chopper, pulse frequency/budget, quantization rules, slew/move speed tables and
@@ -271,8 +281,8 @@ ERROR (DEF-05) and does not clear a latched fault.
 ### 5.14 Exact examples
 
 ```
-# HANDSHAKE (compatible):     0,1,4\n              →  0,1,0,4,0,H300,0.1.0,383890973\n
-# HANDSHAKE (incompatible):   0,1,3\n              →  0,1,3,4\n
+# HANDSHAKE (compatible):     0,1,5\n              →  0,1,0,5,0,H300,0.1.0,383890973\n
+# HANDSHAKE (incompatible):   0,1,3\n              →  0,1,3,5\n
 # SLEW_TO (axis degrees):     5,2,90.000000,0.000000\n  →  5,2,0\n
 # SLEW_AND_TRACK:             9,3,90.000000,0.000000,0.004178074,0.000000000\n  →  9,3,0\n
 # MOVE_AXIS (RA −0.5 dps):    10,4,0,-0.500000000\n  →  10,4,0\n
@@ -400,10 +410,11 @@ here.
 
 ## 13. Migration strategy (D37/E369)
 
-- MOUNT v2 (ids 0–20) was replaced by MOUNT v3 (ids 0–17), and MOUNT v3 is replaced by
-  MOUNT v4 (ids 0–17, id 7 retired) — a breaking revision requiring coordinated firmware and
-  gateway deployment, with no build flag, no dual dispatch and no compatibility layer.
-- The firmware speaks v4 only; the gateway client migrates on the coordinated branch.
+- MOUNT v2 (ids 0–20) was replaced by MOUNT v3 (ids 0–17), MOUNT v3 by MOUNT v4 (ids 0–17,
+  id 7 retired), and MOUNT v4 by MOUNT v5 (ids 0–17, id 7 retired; a sixteenth CAPS field) —
+  each a breaking revision requiring coordinated firmware and gateway deployment, with no build
+  flag, no dual dispatch and no compatibility layer.
+- The firmware speaks v5 only; the gateway client migrates on the coordinated branch.
   Implementation (code on the branch) is distinct from operational deployment: integrated
   validation is 7.5.5, astronomical activation and the coordinated operational deployment
   are 7.6, and the obsolete C astronomy is removed only in 7.7 after the Go replacement is
@@ -436,7 +447,7 @@ covered by literal-wire tests (expected bytes from this specification, never the
 
 - **Wire contract** — all 17 commands, success and rejection, exact arity and field order, signed
   values and precision (6/9 decimals), nonfinite/malformed input, result codes
-  `0/1/2/3/4/10/11/12/13`, CAPS (15 fields), STATE (18 fields) and CONFIG_GET (5 fields) decoding,
+  `0/1/2/3/4/10/11/12/13`, CAPS (16 fields), STATE (18 fields) and CONFIG_GET (5 fields) decoding,
   `operation_id` identity, the originating MOVE_AXIS authorization id, combined `MOVE_AXIS_RENEW`
   outcomes (command-level `INTERNAL` vs per-axis `13`), and truncated/malformed responses.
 - **Handshake** — success, `INCOMPATIBLE_PROTOCOL` (reported `proto`, genuinely different versions),
@@ -456,14 +467,15 @@ unchanged. No test is weakened, no tolerance relaxed, no timeout extended to obt
 
 ## 15. Approved decisions (resolved)
 
-The MOUNT v4 catalog is approved with the decisions in `docs/audit/ASTRO01_AUDIT.md` Part I and the
-B.0 register (D27–D37), all final. Highlights: 17-command catalog (id 6 unified TRACKING, id 7
-retired) and 4/10–13 result codes (D27/D36); 15-field CAPS with no gear/MRES/canonical/chopper/pulse
-on the wire (D31); 18-field coherent STATE with no astronomical/canonical fields (D32); explicit
-limits setter + SET HOME split (D27/C.6); absolute positioning only, no relative move (D14);
-gateway-owned astronomy (D06/D07/D08/D34); renewable MoveAxis authorization reusing the transaction id
-(D30); precision 6/9/6 + integer ms (D35); protocol version 4 (D37). No open owner decisions
-remain.
+The MOUNT v5 catalog is approved with the decisions in `docs/audit/ASTRO01_AUDIT.md` Part I and the
+B.0 register (D27–D37), all final, plus the CLEAN-CP5.3 mechanical-capability extension. Highlights:
+17-command catalog (id 6 unified TRACKING, id 7 retired) and 4/10–13 result codes (D27/D36); 16-field
+CAPS with no gear/MRES/canonical/chopper/pulse on the wire (D31), including the static effective
+manual capability `max_manual_dps`; 18-field coherent STATE with no astronomical/canonical fields
+(D32); explicit limits setter + SET HOME split (D27/C.6); absolute positioning only, no relative move
+(D14); gateway-owned astronomy (D06/D07/D08/D34); renewable MoveAxis authorization reusing the
+transaction id (D30); precision 6/9/6 + integer ms (D35); protocol version 5 (D37). No open owner
+decisions remain.
 
 ---
 

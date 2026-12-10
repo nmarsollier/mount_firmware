@@ -1,9 +1,10 @@
 # ASTRO01.7.7 — CLEAN-CP0 — Obsolete code inventory and cleanup plan
 
-**Status:** CLEAN-CP0 accepted; **CLEAN-CP1.1**, **CLEAN-CP1.2**, **CLEAN-CP1.3** and
-**CLEAN-CP2** owner-accepted (audit K.3.154–K.3.158); **CLEAN-CP3 implemented** (Wails/frontend,
-audit K.3.159). CLEAN-CP4 (coordinated H300 rename), CLEAN-CP5 (residual audit) and
-ASTRO01.8/ASTRO01.9 remain open.
+**Status:** CLEAN-CP0 through **CLEAN-CP4** owner-accepted (audit K.3.153–K.3.160);
+**CLEAN-CP5 implemented** (residual audit and documentation reconciliation, audit K.3.161);
+**CLEAN-CP5.1 implemented** (repository hygiene + logical Alpaca identity + mechanical/CAPS analysis,
+audit K.3.162); **CLEAN-CP5.3 implemented** (mechanical capability authority + MOUNT v5, audit K.3.163).
+CLEAN-CP5/CP5.1/CP5.3 pending independent review and owner acceptance. ASTRO01.8/ASTRO01.9 remain open.
 
 **Date:** 2026-12-10.
 **Repositories:** `mount_firmware` (firmware C) and `mount_panel` (Go gateway).
@@ -170,8 +171,8 @@ the current gateway tree.
   `main/CMakeLists.txt` `PROTO_CDC_SRCS`). `QUERY_SIDE` / DestinationSideOfPier is
   now computed by the gateway (D07/J.5).
 - **Proposed:** **confirmed removable** — delete the file in CLEAN-CP1 (or fold
-  into the residual documentation cleanup, CLEAN-CP4); it has no build impact.
-- **Checkpoint:** CLEAN-CP1 (removal) / CLEAN-CP4 (any documentation residue).
+  into the residual documentation cleanup, CLEAN-CP5); it has no build impact.
+- **Checkpoint:** CLEAN-CP1 (removal) / CLEAN-CP5 (any documentation residue).
 
 ---
 
@@ -418,7 +419,7 @@ the current gateway tree.
   with the project rule against development-history comments.
 - **Proposed:** **confirmed removable** (comment hygiene only). Fold into the
   residual documentation reconciliation.
-- **Checkpoint:** CLEAN-CP2 (or CLEAN-CP4).
+- **Checkpoint:** CLEAN-CP2 (or CLEAN-CP5).
 
 ## Gateway non-issues (verified, no obsolete code)
 
@@ -509,7 +510,10 @@ end-to-end equivalence is confirmed in ASTRO01.8, not asserted by this analysis.
 # Part 5 — Implementation checkpoints (proposed)
 
 Each checkpoint is independently buildable and reviewable; no production change is
-authorized until the owner accepts CLEAN-CP0.
+authorized until the owner accepts CLEAN-CP0. **Numbering amended during execution:**
+the single proposed "CLEAN-CP1" below was split into CLEAN-CP1.1/CLEAN-CP1.2/CLEAN-CP1.3,
+and the coordinated H300 rename was inserted as CLEAN-CP4, so the residual audit below
+(originally "CLEAN-CP4") is CLEAN-CP5. The definitive sequence is recorded in `docs/ROADMAP.md`.
 
 - **CLEAN-CP1 — firmware C cleanup.** Remove `main/mount/`, `main/geometry/`,
   `motion/slew_ramp`, `proto_query.c` (FW-01…FW-04); remove the legacy motors layer
@@ -527,7 +531,7 @@ authorized until the owner accepts CLEAN-CP0.
   `updateTime()`, `App.SetTime`, `SyncTimeToHost` (UI-01); apply the ignored-`speed`
   API cleanup if accepted (GW-02); regenerate `frontend/dist` and the desktop
   binaries (UI-02). Validation: `node --test`, `go build ./...`, `make build`.
-- **CLEAN-CP4 — residual-code audit and documentation reconciliation.** Verify no
+- **CLEAN-CP5 — residual-code audit and documentation reconciliation.** Verify no
   orphaned includes, headers, build fragments, or obsolete comments remain in either
   repository; confirm the normative docs (`PRODUCT_AND_ARCHITECTURE.md`,
   `PROTO01_*`, ADR register) no longer describe the firmware as astronomical;
@@ -815,6 +819,24 @@ instruction; the `NRM` brand (manufacturer string `NRM-WO`, `NRM_VID`/`NRM_PID`/
 `NRM_TEST_PROFILE`, `nrm-eaf-*` accessory UniqueIDs, the `nrm-test` skill name) is preserved. Historical
 audit records that document the previous identity retain it for traceability only. The owner must restore
 and verify customized operational limits before physical operation of the renamed mount.
+
+**Disposition (CLEAN-CP5.1, K.3.162).** The owner approved resolution of the five deferred CLEAN-CP5
+findings: untrack the two generated desktop executables (keep `rsrc_windows_amd64.syso`), delete the orphaned
+`test/changes.patch`, exclude local Claude configuration from ASTRO01 scope, adopt the logical Alpaca identity
+`NRM - MOUNT` / `nrm-telescope-001` (with the NRM commercial brand applied across all four Alpaca device
+display names), and eliminate the gateway's `moveAxisMaxDps` duplication of the firmware-owned
+`mount_profile.max_manual_dps`. Repository hygiene and the Alpaca identity are implemented; the mechanical
+capability change is analyzed and proposed as MOUNT v5 (a strict-arity CAPS extension), awaiting independent
+architectural review — not implemented. See the CLEAN-CP5.1 delivery reports.
+
+**Disposition (CLEAN-CP5.3, K.3.163).** The corrected CP5.2 analysis (CP5.2-R01) passed independent review and
+MOUNT v5 is implemented: the firmware owns the static effective manual capability (`motors_effective_manual_dps`
+= min of the nominal manual ceiling, the continuous ceiling and the pulse-budget ceiling), CAPS gains a
+sixteenth `max_manual_dps` field, the handshake reports `proto = 5` (rejecting v4 and earlier), and the gateway
+removes its duplicated `moveAxisMaxDps` constant and consumes the reported capability verbatim (AxisRates,
+CanMoveAxis and the MoveAxis speed ladder all reflect it). Physical profile values are unchanged — H300, BFT and
+Monturita each report 2.0 deg/s. The 17 commands, their IDs (id 7 retired), result codes and all mechanical
+admission behavior are preserved.
 
 ---
 

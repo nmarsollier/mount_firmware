@@ -11,10 +11,11 @@
  * The grammar primitives below are pure (no ESP-IDF calls): the dispatcher and
  * handlers compose them, and the unit tests exercise them directly on the host. */
 
-/* Wire protocol version (CSV). MOUNT v4 (checkpoint 5): unified TRACKING (id 6) and retired
- * id 7 (TRACKING_UPDATE).  The v3→v4 change is a breaking revision: the handshake rejects an
- * incompatible version with INCOMPATIBLE_PROTOCOL. */
-#define PROTO_VERSION 4
+/* Wire protocol version (CSV). MOUNT v5 (checkpoint CLEAN-CP5.3): the CAPS response gained a
+ * sixteenth field (the static effective manual capability), which is incompatible with the
+ * v4 strict positional parser.  The v4→v5 change is a breaking revision: the handshake rejects
+ * an incompatible version with INCOMPATIBLE_PROTOCOL. */
+#define PROTO_VERSION 5
 
 /* Stable command ids (MOUNT v4, ASTRO01_AUDIT.md I.2).  id 6 is the unified TRACKING; id 7 is
  * retired (unassigned). */
@@ -102,6 +103,7 @@ void proto_csv_put_u64(proto_csv_writer_t *w, uint64_t v);
 void proto_csv_put_i64(proto_csv_writer_t *w, int64_t v);
 void proto_csv_put_i32(proto_csv_writer_t *w, int32_t v);
 void proto_csv_put_f32(proto_csv_writer_t *w, float v, int decimals);
+void proto_csv_put_f64(proto_csv_writer_t *w, double v, int decimals);
 void proto_csv_put_enum(proto_csv_writer_t *w, int v);
 void proto_csv_put_bool(proto_csv_writer_t *w, bool v);
 /* Append a text field (comma-prefixed).  The value is validated (UTF-8, no
@@ -280,6 +282,10 @@ void proto_handle_handshake(uint32_t id, const proto_csv_field_t *fields, int n)
 /* ── Handlers ───────────────────────────────────────────────────── */
 
 void proto_handle_caps(uint32_t id, const proto_csv_field_t *fields, int n);
+
+/* Conservative 9-decimal wire representation of the static effective manual capability:
+ * never exceeds the mechanical value; 0 for an unrepresentably-small or non-positive value. */
+double proto_manual_dps_wire(float v);
 void proto_handle_state(uint32_t id, const proto_csv_field_t *fields, int n);
 void proto_handle_config_get(uint32_t id, const proto_csv_field_t *fields, int n);
 void proto_handle_config_limits(uint32_t id, const proto_csv_field_t *fields, int n);

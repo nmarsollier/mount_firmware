@@ -170,6 +170,17 @@ float host_max_continuous_dps(void) { return mount_profile.max_continuous_dps; }
 float host_max_manual_dps(void) { return mount_profile.max_manual_dps; }
 float host_continuous_mres_dps(void) { return mount_profile.continuous_mres_dps; }
 
+/* Static effective manual capability — the production query (reads the compiled profile). */
+float host_effective_manual_dps(void) { return motors_effective_manual_dps(); }
+
+/* Parameterized effective-manual capability core (synthetic-profile regression tests). */
+float host_effective_manual_dps_for(float max_manual_dps, float max_continuous_dps,
+                                    float continuous_mres_dps, double gear_ratio,
+                                    double full_step_deg) {
+    return motors_effective_manual_dps_for(max_manual_dps, max_continuous_dps,
+                                           continuous_mres_dps, gear_ratio, full_step_deg);
+}
+
 /* Mechanical scale floats — for tests that must reproduce the selector's STEP
  * rate exactly (float precision matters at the pulse-budget boundary). */
 float host_gear_ratio(void) { return mount_profile.gear_ratio; }

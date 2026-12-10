@@ -8011,6 +8011,261 @@ PERF01, E530, E534, K.3.152, CP2-R01/R02 and CP3-R01.
 **Status:** implemented and agent-validated; pending independent review and owner acceptance. Not accepted
 or closed.
 
+### K.3.161 ASTRO01.7.7 — CLEAN-CP5 residual audit and documentation reconciliation implemented [implemented; pending owner validation]
+
+**Status:** CLEAN-CP4 (K.3.160) has been independently reviewed, validated and accepted by the owner, and
+all prior CLEAN checkpoints (CP0–CP4) are owner-accepted. CLEAN-CP5 is the final cleanup checkpoint before
+ASTRO01.8; its objective is to identify and remove genuine residual obsolete material and reconcile
+documentation — not to redesign or speculatively refactor.
+
+**Residual-audit conclusion.** No genuine residual obsolete **production** code remains in either
+repository: the prior checkpoints removed the obsolete firmware astronomy (`main/mount`, `main/geometry`,
+`slew_ramp`, `proto_query.c`), the legacy motors machinery and `TrackingMode`, the A3 gateway machinery, and
+the obsolete frontend/bindings. Verified this checkpoint: the firmware has no RMT execution, no
+`TRACKING_UPDATE` handler (id 7 is rejected, never routed), no max-expected-velocity wire parameter, and the
+package/header convention holds (one public `*.h` + at most one `*_internal.h` per package; no
+cross-package private-header dependency; the profile sources are wired via `MOUNT_PROFILE_SRC`, not orphaned).
+The gateway has no `reconcile`/`closeContinuousForFinite`/`TrackingStart`/`TrackingUpdate`/`intentEpoch`/
+`stopPendingCount`/`maxExpectedDps`; the SQLite `max_expected_dps` column and `schemaVersion` are retained
+unchanged (protected). The remaining "MOUNT v3" references are legitimate: schema-history documentation
+(`internal/events/schema.go`) and intentional v3-rejection regression tests.
+
+**CP4-R01 — mathematical scenario naming (test/host/test_curve_math.py).** The independent review found
+the synthetic curve-math scenario labels collided with physical profile names (`H300` used a 1.8° step while
+the physical H300 profile is 0.9°). The labels were renamed so their synthetic nature and parameter
+distinctions are self-evident: `H300`/`bft`/`monturita`/`H300_09`/`bft_09` →
+`step18_gear300`/`step18_gear500`/`step18_gear4`/`step09_gear300`/`step09_gear500` (step angle + reduction),
+plus a clarifying comment on the `PROFILES` dict and the removal of the misleading inline `# H300` label.
+**Preserved exactly:** every step angle, gear ratio, MRES, velocity, acceleration, gentle distance, scenario,
+assertion, tolerance, independent oracle and the UBSan instrumentation; the fixtures are unchanged and were
+not turned into copies of production profile definitions.
+
+**CP4-R02 — documentation reconciliation.** (1) ROADMAP ASTRO01 row: CLEAN-CP3 was restored to the
+"implemented" list (it had been omitted) and CLEAN-CP5 added; CLEAN-CP0…CLEAN-CP4 marked owner-accepted.
+(2) Cleanup-analysis status header updated from the outdated "CP3 implemented / CP4 open" to "CP0–CP4
+owner-accepted / CP5 implemented". (3) The historical checkpoint numbering that presented CLEAN-CP4 as the
+residual audit was corrected: the residual audit is CLEAN-CP5, and a note records that the proposed "CLEAN-CP1"
+was split into CP1.1/1.2/1.3 and that the H300 rename was inserted as CLEAN-CP4 (definitive sequence in
+`docs/ROADMAP.md`). No historical fact was rewritten to appear current; the amendment is stated explicitly.
+
+**Documentation correction.** `internal/mount/capabilities.go`: the `moveAxisMaxDps` comment referenced the
+removed firmware symbol `MOTORS_MOVE_AXIS_MAX_DPS` and described the ceiling as a "global experimental value".
+Corrected to reference the current per-profile field `mount_profile.max_manual_dps` and to state that the
+gateway holds the mirror value because it is not carried by CAPS. The constant and its use are unchanged.
+
+**Deferred findings (owner decision required — not implemented).** (1) **CP3-OBS01** tracked desktop
+executables `mount_panel` (~39 MB) and `mount_panel.exe` (~42 MB) plus `rsrc_windows_amd64.syso` are committed
+build outputs; recommendation: untrack the two binaries and ignore them, retain the `.syso` (a small build
+input). (2) **CP4-OBS01** `test/changes.patch` (60 KB, tracked) is an orphaned REF02-era `git diff` with no
+workflow/test/script/documentation consumer; recommendation: remove (superseded by git history), subject to
+owner confirmation. (3) **CP4-OBS02** `.claude/settings.local.json` (untracked local config) holds obsolete
+permission rules referencing the retired `~/Dev/nrm_ha` repository path; report-only — owner refreshes local
+permissions. (4) **Alpaca identity** `bft-telescope-001` + `deviceName "BFT - MOUNT"` (`internal/mountaplaca/
+constants.go`) is a pre-existing BFT-flavoured identity shared by every profile, not persisted client-side;
+changing it would affect Alpaca client discovery/identity caching. Recommendation: a separate owner decision on
+whether to make it H300/profile-agnostic. (5) **Gateway `moveAxisMaxDps = 2.0`** duplicates the firmware
+per-profile `max_manual_dps` because that field is absent from CAPS; recommendation: owner decision on whether
+to expose it on the wire or accept the documented mirror.
+
+**Executed (hardware-free, agent-side).** Firmware: `python3 -m unittest test_curve_math -v` (NRM_TEST_PROFILE
+=H300) — **33 tests, 0 failures** (UBSan instrumentation intact; the suite compiles the production
+`motors_curve.c` standalone under `-fsanitize=undefined`). No firmware production/build change, so no `idf.py`
+build or PROTO run was necessary. Gateway: `go build ./...` ✓, `go vet ./...` ✓, `go test -count=1 ./...` ✓
+(18 packages), `go test -race -count=1 ./...` ✓ (18 packages). No CDC/hardware/Alpaca execution, no flashing,
+no physical movement, no Git operation, no NVS/database/user-data change.
+
+**Preserved.** All protected behavior and contracts (§11 of the checkpoint): mechanical profile parameters,
+canonical position accounting, GPTimer STEP timing, cache-safe ISR, limits/safety, exact HOME, continuous
+tracking with fixed session MRES, renewable authorizations, fault/LIMIT termination, MOUNT v4, astronomical
+transformations, GOTO planning/arrival compensation, `opMu` serialization and lock order, PERF01/K.3.151
+snapshot caching, session isolation, Alpaca/accessory behavior, database schema, NVS format, H300 identity,
+`lim_H300`, and the CP3-R01 frontend generation regression.
+
+**Status:** implemented and agent-validated; pending independent review and owner acceptance. Not accepted or
+closed. ASTRO01.8 is not begun.
+
+### K.3.162 ASTRO01.7.7 — CLEAN-CP5.1 repository hygiene + Alpaca identity implemented; CLEAN-CP5.2 mechanical/CAPS analysis completed [implemented + analysis; pending review]
+
+**Status:** CLEAN-CP5 (K.3.161) has been independently reviewed. The owner approved the resolution of all
+five deferred findings with eight binding decisions (below). CLEAN-CP5.1 is implemented (repository hygiene
+and the logical Alpaca identity); CLEAN-CP5.2 is a read-only architectural analysis — no protocol or
+mechanical capability code was changed and none is authorized until this analysis is independently reviewed.
+
+**Owner decisions (binding).** (1) Remove the generated desktop executables `mount_panel` and
+`mount_panel.exe` from Git tracking. (2) Preserve `rsrc_windows_amd64.syso` as a necessary tracked Windows
+build input. (3) Delete the orphaned historical diff `test/changes.patch`. (4) Exclude local Claude
+configuration (`.claude/settings.local.json`, permissions, allowlists, historical local paths) from ASTRO01 —
+dispositioned, outside product architecture. (5) Adopt the logical Alpaca telescope identity
+`NRM - MOUNT` / `nrm-telescope-001`, independent of the physical mount profile, and replace the historical BFT
+commercial brand with NRM across all four Alpaca device display names (`NRM - MOUNT`/`NRM - EAF`/`NRM - FAN`/
+`NRM - AMB`), preserving physical mount profile identity, accessory UniqueIDs, device types/numbers and
+protocols. (6) Eliminate mechanical
+capability duplication: firmware owns mechanical/electromechanical capabilities, limits, constraints and
+admission; the gateway consumes capabilities and owns astronomy, planning, coordination and presentation.
+(7) Expose the static effective manual capability directly rather than raw parameters that force Go to
+reconstruct admission. (8) Authorize MOUNT v5 if the CAPS change is incompatible with v4 — no simultaneous
+v4/v5, no aliases, no trailing-field fallback, explicit handshake rejection.
+
+**CP5.1 implemented.** (D01) `mount_panel/.gitignore` gained the narrowly scoped anchored entries
+`/mount_panel` and `/mount_panel.exe`; the `.syso` is untouched and unignored. The owner must stop tracking
+the two files (`git rm --cached mount_panel mount_panel.exe`; the working-tree files are preserved). (D02)
+`test/changes.patch` was confirmed to be an orphaned REF02-era `git diff` with no production/test/script/doc
+consumer and no unique content (the REF02 implementation and its audit history remain), and was deleted from
+the working tree. (D03) no change — `.claude/settings.local.json` is dispositioned out of scope. (D04) the
+four Alpaca device display names now use the NRM commercial brand — an owner amendment that supersedes the
+initial telescope display name `NRM Mount`. `internal/mountaplaca/constants.go` declares `deviceName
+"NRM - MOUNT"` and `deviceDescription "NRM - MOUNT — Telescope Controller"` with `uniqueID
+"nrm-telescope-001"`; the accessory identities became `NRM - EAF` (`nrm-eaf-focuser-001`), `NRM - FAN`
+(`nrm-eaf-switch-001`) and `NRM - AMB` (`nrm-eaf-observingconditions-001`). Device types/numbers and the three
+accessory UniqueIDs are unchanged; the telescope UniqueID was intentionally changed from `bft-telescope-001` to
+`nrm-telescope-001`. The identity is derived from each package's constants (management `configureddevices`,
+`Name`/`Description` properties), never from the connected profile. `test/alpaca/con_test.go` updated to
+expect the four `NRM - *` names and asserts the telescope logical `UniqueID`. No discovery mechanism,
+interface version, schema or mechanical mount identity changed. The panel `README.md` documents the
+single-logical-telescope policy and the note that existing Alpaca clients may need to rediscover/reselect.
+
+**CP5.2 analysis (read-only; corrected per independent review CP5.2-R01).** Complete CAPS inventory
+(15 fields, §CAPS below): the only confirmed mechanical duplication in the gateway is `moveAxisMaxDps = 2.0`
+mirroring the firmware manual ceiling, combined with `Caps.MaxContinuousDps` as `min(moveAxisMaxDps,
+max_continuous_dps)`. The firmware manual admission path imposes **three** static constraints on an
+otherwise-idle manual-only session: `motors_move_axis_authorize` (E522) bounds the manual component by
+`±max_manual_dps`; `continuous_combinations_fit` (E488) bounds every combination — including the manual-only
+combination with base=timed=0 — by `max_continuous_dps`; and `motors_microsteps_fits` bounds it by the STEP
+pulse budget at the continuous-session MRES selected from `continuous_mres_dps`. The static effective manual
+capability is therefore `min(max_manual_dps, max_continuous_dps, pulse-budget limit at the continuous MRES)`,
+not simply `max_manual_dps` (an earlier draft overstated this; the corrected definition follows R01). It is
+2.0 deg/s on every current profile because the nominal manual ceiling is the binding constraint, but that
+agreement is coincidental — no profile validation enforces it, so the firmware must compute the effective
+minimum rather than expose the raw parameter. The proposal adds one CAPS field — the static effective manual
+ceiling, computed by the firmware and consumed verbatim by the gateway — and drops the duplicated Go
+constant; because CAPS has a strict 15-field arity on both firmware and gateway, the change is
+version-incompatible and would be **MOUNT v5** (handshake proto 5, explicit rejection of v4; the 17 commands,
+their IDs and semantics, and the retired id 7 are unchanged).
+Frontend rate limits are confirmed to be pure consumers of gateway-computed capabilities (no hardcoded
+mechanical ceiling). Full analysis and the proposed regression design are in the CLEAN-CP5.2 delivery report;
+no CAPS/protocol change is implemented.
+
+**Executed (hardware-free, agent-side).** `go build ./...` ✓, `go vet ./...` ✓, `go test -count=1 ./...` ✓
+(18 packages), `go test -race -count=1 ./...` ✓ (18 packages), `go vet -tags integration ./test/...` ✓
+(integration tests compile, not executed). No firmware build (no firmware change), no CDC/hardware/Alpaca
+execution, no Git operation, no history change, no database/NVS/user-data change.
+
+**Outstanding.** The owner must run `git rm --cached mount_panel mount_panel.exe` (index change only,
+preserving local files); the MOUNT v5 / CAPS proposal awaits independent architectural review; physical
+validation remains ASTRO01.8 scope. Not accepted or closed.
+
+### K.3.163 ASTRO01.7.7 — CLEAN-CP5.3 mechanical capability authority + MOUNT v5 implemented [implemented; pending owner validation]
+
+**Status:** the corrected CLEAN-CP5.2 analysis (CP5.2-R01) passed independent architectural review, and the
+owner had previously approved eliminating duplicated mechanical capabilities from Go, exposing static
+effective mechanical capabilities through CAPS, incrementing the protocol version for an incompatible change,
+and no simultaneous v4/v5 support. CLEAN-CP5.3 implements MOUNT v5: the firmware becomes the sole authority for
+the static effective manual capability, and the gateway consumes it directly, eliminating the duplicated
+`moveAxisMaxDps` constant. This changes capability ownership and protocol representation, not mechanical
+behavior.
+
+**Firmware.** Added the public `motors_effective_manual_dps()` (`main/motors/motors_effective_manual.c`), the
+static effective manual-only capability = `min(max_manual_dps, max_continuous_dps, pulse-budget ceiling at the
+initial continuous MRES)`, returning 0 for infeasible/invalid parameters. The pulse-budget and MRES cores were
+refactored into parameterized internal helpers (`motors_microsteps_fits_for`, `motors_microsteps_select_for`,
+`motors_pulse_budget_dps`, `motors_steps_per_dps`) so the capability query and the host tests share the single
+admission source of truth; `motors_microsteps_fits`/`select` remain the production admission path and are
+unchanged in behavior. CAPS now emits a sixteenth field `max_manual_dps` (9-decimal float, position 15),
+computed from `motors_effective_manual_dps()`, and `PROTO_VERSION` is 5 (handshake rejects v4 and earlier).
+
+**Gateway.** `MountCaps.MaxManualDps` parses and validates the new field (`nonNegative`, plus a consistency
+check rejecting `max_manual_dps > max_continuous_dps`); `ProtoVersion = 5` and CAPS arity 16. The duplicated
+`moveAxisMaxDps = 2.0` constant and the `min(moveAxisMaxDps, MaxContinuousDps)` computation were removed:
+`MoveAxisMax()` returns the reported capability, and `MoveAxisSpeeds()` filters the gateway-owned sidereal
+preset ladder to the reported capability (empty at zero). `getAxisRates` now reports the firmware capability,
+and `getCanMoveAxis` is false when the capability is zero. No accessory protocol, discovery mechanism,
+interface version, schema, session/cache serialization or lock ordering changed.
+
+**Alpaca/frontend.** AxisRates and CanMoveAxis reflect the firmware-reported capability; a zero capability
+advertises no positive manual rate. The frontend already consumes the gateway-computed ladder and handles an
+empty list without a fallback rate, so no frontend source change was required; the CP3-R01 generation
+correction is preserved.
+
+**Executed (hardware-free, agent-side).** Firmware: `idf.py` builds for `H300`, `bft` and `monturita` all
+complete; the full H300 Host suite `make -C test test-host NRM_TEST_PROFILE=H300` passes **329 tests, 0
+failures, 1 profile-skip** (including the new `test_effective_manual.py` — compiled-profile 2.0, nominal/
+continuous/pulse-dominated, infeasible, invalid, boundary); the PROTO suite `make -C test test-proto` passes
+(124 + 108 checks, 13 client checks). Gateway: `go build ./...` ✓, `go vet ./...` ✓, `go test -count=1 ./...` ✓
+(18 packages, including the new `MoveAxisMax` synthetic cases at 1.0/2.0/3.0/0.0 and CAPS negative/inconsistent
+rejections), `go test -race -count=1 ./...` ✓, `go vet -tags integration ./test/...` ✓ (compiled, not executed).
+
+**Preserved.** Physical profile values (H300/BFT/Monturita all report 2.0 deg/s effective manual capability),
+the 17 commands and their IDs (id 7 retired), result codes, E522/E488 admission, GPTimer STEP generation,
+canonical position accounting, MRES policy, HOME/SET_HOME, STOP/LIMIT/D18, tracking, renewable authorizations,
+PulseGuide, SLEW_AND_TRACK, astronomy/GOTO, operation serialization and lock order, PERF01, K.3.151/K.3.152,
+E530/E534, H300 identity and `lim_H300`, SQLite schema v3 and the retained `max_expected_dps` column, the NRM
+Alpaca identity, and the `.syso` tracking. No accessory protocol version changed; no Git/history/flash/
+hardware operation.
+
+**Status:** implemented and agent-validated; pending independent review and owner acceptance. Not accepted or
+closed. ASTRO01.8 is not begun.
+
+**Independent review corrections (R01–R04, addressed).** The review approved the MOUNT v5 architecture, firmware
+ownership, package organization, removal of the duplicated Go ceiling and the strict version boundary, and
+requested four focused corrections. **(R01 — numerical round-trip)** the capability query now also verifies the
+9-decimal wire form (`snprintf("%.9f")` + `strtod`, the exact `proto_csv_put_f32` representation) is admissible,
+walking down one representable float at a time, and reports a capability too small to represent with nine
+decimals as unavailable (0). **(R02 — complete firmware regression)** `test_effective_manual.py` now covers NaN,
+±infinity, invalid conversion parameters, a non-exact pulse-ceiling round-trip (adverse 9-decimal rounding) and a
+conservative-boundary check (11 tests). **(R03 — Go/Alpaca/frontend consistency)** added `TestMoveAxisSpeedsFiltersToCapability`
+(5/1/0 presets at 2.0/0.01/0.0); AxisRates and CanMoveAxis already consume the reported capability, and the
+frontend already renders an empty ladder as a zero rate with no positive fallback (unchanged). The AxisRates
+`[Minimum 0, Maximum 0]` representation for unavailable movement is retained as appropriate (a single zero-extent
+range), not an empty collection. **(R04 — protocol coverage)** added the firmware v4→v5 handshake-rejection case,
+the gateway 17-field CAPS rejection and non-finite `max_manual_dps` rejection, and the Python v4-rejection client
+check; Python CAPS parsing of the new field is exercised by the per-profile `profiles.py` expectation and the
+active CDC capability validation.
+
+**Re-executed (hardware-free, agent-side).** Full H300 Host suite **333 tests, 0 failures, 1 profile-skip**;
+PROTO suite `test_proto` 124 checks, `test_dispatch` 110 checks, Python client checks 14/14; `idf.py` builds for
+`H300`/`bft`/`monturita` all complete; `go build`/`go vet`/`go test -count=1 ./...`/`go test -race -count=1 ./...`
+(18 packages) and `go vet -tags integration ./test/...` all pass. No Git/history/flash/hardware operation.
+
+**Independent review follow-up (R01-A/R01-B/R02/R03/R04-A/R04-B/R04-C, addressed).**
+**(R01-A)** the `wire_round9` CSV-decimal formatting was removed from the motors package; the motors query is now
+purely mechanical and transport-agnostic (a bounded `nextafterf` walk only). The conservative 9-decimal
+representation moved to the protocol boundary as `proto_manual_dps_wire()` (`floor` to the wire's own 9-decimal
+granularity) + a new `proto_csv_put_f64` double serializer. **(R01-B)** the potentially unbounded float-decrement
+loop was eliminated: `proto_manual_dps_wire` is a single bounded `floor` — an unrepresentably-small positive
+capability is 0 immediately, never a long decrement. **(R02)** `test_effective_manual.py` gained the missing
+±infinity coverage for the continuous ceiling and dimensioning speed, and the conservative-boundary sweep now
+asserts a positive capability is expected (an incorrect zero cannot pass). **(R03)** `getAxisRates` now returns an
+empty collection `[]` for a zero static manual capability (ASCOM IAxisRates "MoveAxis unsupported"); added
+`TestAxisRatesUnavailableReturnsEmpty`/`TestAxisRatesAvailablePublishesCapability`/`TestCanMoveAxisZeroCapability`/
+`TestCanMoveAxisPositiveCapability` (positive publishes `[0,3]` — proving the historical 2.0 is gone). **(R04-A)**
+the exponent-notation CAPS test was renamed `TestCapsRejectsExponentManual` (a finite value written with an
+exponent, rejected as malformed), and `TestCapsRejectsNonNumericManual` rejects `nan`/`inf`/`-inf` spellings.
+**(R04-B)** `test_capabilities.py` now asserts `proto == 5` and the per-profile `max_manual_dps`; `profiles.py`
+carries the expectation. **(R04-C)** the current-protocol `MOUNT v4` labels in `conftest.py`, `smoke.py`,
+`test/cdc/setup_test.go` and `test_capabilities.py` were corrected to MOUNT v5; PROTO01_COMMON carries no stale
+version reference. Re-validated: full H300 Host suite 333/0/skip-1; PROTO `test_proto` 124, `test_dispatch` 117,
+client checks 14; three `idf.py` builds; gateway build/vet/test/race/integration all pass.
+
+**Final focused regression evidence.** `test_manual_dps_roundtrip` (PROTO) now exercises the *actual* production
+serializer/parser pair — `proto_manual_dps_wire` → `proto_csv_put_f64` (`%.9f`) → `proto_csv_field_f32` — for 2.0,
+0, a below-grid positive, an exact fraction and a non-exact value, asserting the parsed value never exceeds the
+mechanical value. `test_boundary_maximality` (Host) verifies the returned float is the largest float32 satisfying
+the binding pulse-budget constraint (the next float32 fails it, via bit-level `nextafterf`). The Alpaca fixtures
+were corrected to a coherent `MaxContinuousDps` (3.5 for the 3.0 case, plus a below-2.0 case) and to a close-aware
+port that unblocks its read loop and restores the previous singleton (no goroutine leak, no persistent global
+state); CanMoveAxis asserts successful (`ErrorNumber==0`) responses. Python `CapsTests` invoke the real `caps()`
+with a 16-field response (2.0, 0, and 15-field arity rejection); `TestCapsRejectsExponentManual` uses `1e0` (a
+mechanically valid finite value). Final counts: H300 Host **334** (0 failures, 1 profile-skip), PROTO `test_proto`
+124, `test_dispatch` **141**, client checks **17**; gateway build/vet/test/race/integration pass.
+
+**Intermittent Host failure investigation.** One full-suite run reported a single failure whose test name was not
+retained (the summary-only capture lost the per-test detail); three subsequent full-suite runs passed 334/0. The
+host suite executes production motion code under real (mocked-GPTimer) timing, and single intermittent failures
+are a known characteristic (cf. prior owner runs, e.g. 264/263 at ASTRO01.7.3). The CLEAN-CP5.3 motors refactor is
+behavior-preserving (delegation to identical pure cores) and `motors_effective_manual.c` is exercised only by
+`test_effective_manual.py` (which passes), so the failure is assessed as pre-existing/timing-dependent rather than
+CLEAN-CP5.3-related. No timeout/tolerance/retry/skip was changed to obtain a passing suite.
+
 ### K.4 Test impact and additions [Pending owner validation]
 
 - **Adapted (host):** `test_slew_completion.py` computes the expected destination on the

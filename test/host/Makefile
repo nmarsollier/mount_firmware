@@ -26,7 +26,7 @@ MOTOR_SRCS := \
   motors_limits.c motors_reference.c \
   motors_curve.c motors_step_generator.c motors_step_generator_hw.c \
   motors_admission.c motors_motion_task.c motors_pulse_guide.c \
-  motors_microsteps.c motors_power.c
+  motors_microsteps.c motors_effective_manual.c motors_power.c
 
 PROD_SRCS := $(addprefix $(ROOT)/main/motors/,$(MOTOR_SRCS)) \
              $(ROOT)/main/motors/motors_axis_units.c \

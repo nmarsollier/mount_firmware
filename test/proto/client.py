@@ -34,8 +34,8 @@ class DeviceError(RuntimeError):
 NRM_VID = 0x303A
 NRM_PID = 0x4001
 
-# Wire protocol version (MOUNT v4).
-PROTO_VERSION = 4
+# Wire protocol version (MOUNT v5).
+PROTO_VERSION = 5
 
 # Maximum numeric field length, shared with the C parser.
 PROTO_CSV_MAX_NUM = 24
@@ -89,7 +89,7 @@ AXIS_CODES = {"ra": 0, "dec": 1}
 
 # Success-field count per command (the response is cmd,id,result + this many).
 RESPONSE_FIELDS = {
-    CMD_HANDSHAKE: 5, CMD_CAPS: 15, CMD_STATE: 18,
+    CMD_HANDSHAKE: 5, CMD_CAPS: 16, CMD_STATE: 18,
     CMD_CONFIG_GET: 5, CMD_CONFIG_LIMITS: 1,
     CMD_SLEW_TO: 0, CMD_TRACKING: 0,
     CMD_TRACKING_STOP: 0, CMD_SLEW_AND_TRACK: 0,
@@ -268,6 +268,7 @@ class ProtoClient:
             },
             "max_slew_dps": float(f[11]),
             "max_continuous_dps": float(f[12]),
+            "max_manual_dps": float(f[15]),
             "slew": {
                 "accel_dps2": float(f[13]),
                 "decel_dps2": float(f[14]),

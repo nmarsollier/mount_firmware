@@ -154,6 +154,21 @@ float motors_steps_to_deg(int64_t steps);
 uint16_t motors_microsteps_active(void);
 
 /*
+ * Static effective manual (MoveAxis) capability (deg/s): the largest absolute manual
+ * velocity component admissible for an otherwise-idle manual-only continuous session
+ * under the static mechanical constraints only — the nominal manual ceiling (E522), the
+ * continuous mechanical ceiling (E488 with base and timed components zero), and the STEP
+ * pulse budget at the initial continuous MRES.  Returns 0 when no positive manual
+ * capability can be established (infeasible continuous resolution or invalid mechanical
+ * parameters).  It is independent of the current axis state, tracking composition, session
+ * authorization, fault state, position uncertainty and operational-limit proximity, and it
+ * does not initialize, reconfigure or move hardware.  Dynamic admission remains
+ * authoritative in firmware; this value describes the static mechanical envelope, not a
+ * movement guarantee.
+ */
+float motors_effective_manual_dps(void);
+
+/*
  * Stop both axes and return to READY.
  * Returns MOTOR_ERR_HARDWARE_ERROR if motors are in ERROR state.
  */

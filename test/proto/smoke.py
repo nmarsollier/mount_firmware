@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Smoke-test the mount serial protocol (CSV, MOUNT v4) over USB CDC-ACM.
+"""Smoke-test the mount serial protocol (CSV, MOUNT v5) over USB CDC-ACM.
 
 Usage:
     pip install pyserial

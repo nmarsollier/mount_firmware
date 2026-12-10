@@ -133,6 +133,9 @@ class Harness:
         self._bind("host_max_continuous_dps", C.c_float, [])
         self._bind("host_max_manual_dps", C.c_float, [])
         self._bind("host_continuous_mres_dps", C.c_float, [])
+        self._bind("host_effective_manual_dps", C.c_float, [])
+        self._bind("host_effective_manual_dps_for", C.c_float,
+                   [C.c_float, C.c_float, C.c_float, C.c_double, C.c_double])
         self._bind("host_slew_accel_dps2", C.c_float, [])
         self._bind("host_slew_decel_dps2", C.c_float, [])
         self._bind("host_deg_per_step", C.c_float, [])
@@ -189,6 +192,16 @@ class Harness:
     def continuous_mres_dps(self):
         """Profile-owned continuous-motion dimensioning velocity (deg/s)."""
         return self.lib.host_continuous_mres_dps()
+
+    def effective_manual_dps(self):
+        """Firmware-owned static effective manual (MoveAxis) capability (deg/s)."""
+        return self.lib.host_effective_manual_dps()
+
+    def effective_manual_dps_for(self, max_manual, max_continuous, continuous_mres,
+                                 gear, full_step):
+        """Parameterized effective-manual capability core (synthetic scenarios)."""
+        return self.lib.host_effective_manual_dps_for(
+            max_manual, max_continuous, continuous_mres, gear, full_step)
 
     def continuous_mres(self):
         """Approved continuous-motion MRES for the compiled profile (explicit)."""

@@ -343,6 +343,11 @@ void proto_csv_put_f32(proto_csv_writer_t *w, float v, int decimals) {
     proto_csv_writer_append(w, "%.*f", decimals, (double) v);
 }
 
+void proto_csv_put_f64(proto_csv_writer_t *w, double v, int decimals) {
+    proto_csv_comma(w);
+    proto_csv_writer_append(w, "%.*f", decimals, v);
+}
+
 void proto_csv_put_enum(proto_csv_writer_t *w, int v) {
     proto_csv_comma(w);
     proto_csv_writer_append(w, "%d", v);

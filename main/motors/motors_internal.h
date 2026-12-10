@@ -565,6 +565,36 @@ uint16_t motors_microsteps_select(float max_speed_dps);
  * source of truth for the pulse-budget formula, shared with motors_microsteps_select. */
 bool motors_microsteps_fits(double max_speed_dps, uint16_t microsteps);
 
+/* ── Pure mechanical-capability cores (parameterized by scale) ─────────────
+ *
+ * These share the pulse-budget and MRES computation between the admission check and the
+ * effective-manual-capability query without touching the live `mount_profile`, so the host
+ * tests can exercise synthetic profiles.  The production functions below delegate to them
+ * with the real profile's scale. */
+
+/* Steps per degree-per-second for an explicit mechanical scale. */
+double motors_steps_per_dps(double gear_ratio, double full_step_deg);
+
+/* Pulse-budget admission check for an explicit scale (the single source of truth for the
+ * pulse-budget formula, multiplication form). */
+bool motors_microsteps_fits_for(double max_speed_dps, double steps_per_dps,
+                                uint16_t microsteps);
+
+/* Pulse-budget velocity ceiling (deg/s) at `microsteps` for an explicit scale: the largest
+ * |v| whose STEP rate fits the normal pulse budget, rounded conservatively (verified against
+ * motors_microsteps_fits_for so it is always admissible).  0 for an invalid scale/resolution. */
+double motors_pulse_budget_dps(double steps_per_dps, uint16_t microsteps);
+
+/* Select the largest resolution whose STEP rate fits at `max_speed_dps` for an explicit
+ * scale; 0 when infeasible. */
+uint16_t motors_microsteps_select_for(double steps_per_dps, float max_speed_dps);
+
+/* Effective manual capability for explicit static mechanical parameters (pure; host-testable).
+ * The public query motors_effective_manual_dps() passes the live mount_profile. */
+float motors_effective_manual_dps_for(float max_manual_dps, float max_continuous_dps,
+                                      float continuous_mres_dps,
+                                      double gear_ratio, double full_step_deg);
+
 /* Apply a microstep resolution to both drivers (no-op when already verified). */
 bool motors_microsteps_apply(uint16_t microsteps);
 

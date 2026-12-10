@@ -1,11 +1,11 @@
-"""CAPS — device identity and capabilities for the gateway translation (MOUNT v4).
+"""CAPS — device identity and capabilities for the gateway translation (MOUNT v5).
 
 This is the ONE test that knows the specific mount it is validating: it checks
 every parameter the firmware declares against the independent expected values in
 profiles.py (``expected_profile``).  If the firmware reports a wrong capability or
 parameter this test fails — which is why it is never subject to capability-driven
 deselection, and why a wrongly-declared capability cannot silently hide a
-regression by excluding other tests.  MOUNT v4 exposes mechanical capabilities only
+regression by excluding other tests.  MOUNT v5 exposes mechanical capabilities only
 (D31): no gear reduction, full-step angle, canonical resolution, MRES or speed tables.
 """
 
@@ -21,7 +21,7 @@ def _assert_dict_close(got, want, label):
 
 def test_capabilities_identity(expected_profile, caps):
     """CAPS reports the profile's identity and protocol version."""
-    assert caps["proto"] == 4
+    assert caps["proto"] == 5
     assert caps["device_type"] == "mount"
     assert caps["name"] == expected_profile["name"]
     assert caps["device_id"] == expected_profile["device_id"]
@@ -41,10 +41,12 @@ def test_capabilities_reference_offset(expected_profile, caps):
 
 
 def test_capabilities_speed_ceilings(expected_profile, caps):
-    """CAPS reports the finite and continuous velocity ceilings."""
+    """CAPS reports the finite, continuous and manual velocity ceilings."""
     _assert_close(caps["max_slew_dps"], expected_profile["max_slew_dps"], "max_slew_dps")
     _assert_close(caps["max_continuous_dps"],
                   expected_profile["max_continuous_dps"], "max_continuous_dps")
+    _assert_close(caps["max_manual_dps"],
+                  expected_profile["max_manual_dps"], "max_manual_dps")
 
 
 def test_capabilities_slew_ramp(expected_profile, caps):

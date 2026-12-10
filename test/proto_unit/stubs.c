@@ -81,6 +81,10 @@ uint16_t motors_microsteps_active(void) {
     return 128;
 }
 
+float motors_effective_manual_dps(void) {
+    return 2.0f;
+}
+
 bool motors_has_power(void) {
     return true;
 }
