@@ -8,7 +8,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#include "motors_step_generator.h"
+#include "motors_internal.h"
 
 static gen_axis_t g_ax;
 static curve_trajectory_t g_traj;

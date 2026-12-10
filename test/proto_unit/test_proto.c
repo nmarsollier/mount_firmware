@@ -6,8 +6,7 @@
 #include <stdio.h>
 #include <string.h>
 
-#include "proto_line.h"
-#include "proto_csv.h"
+#include "proto_internal.h"
 
 static int g_checks = 0;
 static int g_failures = 0;
@@ -321,9 +320,9 @@ static void test_writer(void) {
     proto_csv_put_i64(&w, -9876543210LL);
     proto_csv_put_f32(&w, -12.5f, 6);
     proto_csv_put_bool(&w, true);
-    proto_csv_put_text(&w, "nrm-ha", 16);
+    proto_csv_put_text(&w, "H300", 16);
     CHECK(!w.overflow);
-    CHECK(strcmp(buf, "2,1,0,0,1,1234567890,-9876543210,-12.500000,1,nrm-ha") == 0);
+    CHECK(strcmp(buf, "2,1,0,0,1,1234567890,-9876543210,-12.500000,1,H300") == 0);
 }
 
 static void test_writer_fixed_precision(void) {
@@ -383,58 +382,12 @@ static void test_put_text_encoding(void) {
     CHECK(w.overflow);
 }
 
-/* ── result-code mapping (E174) ─────────────────────────────────── */
-
-static void test_result_codes(void) {
-    CHECK(proto_mount_result_code("Time not synchronized — set the UTC date first")
-          == PROTO_RESULT_TIME_NOT_SYNCED);
-    CHECK(proto_mount_result_code("Target unreachable — no valid axis solution")
-          == PROTO_RESULT_TARGET_UNREACHABLE);
-    CHECK(proto_mount_result_code("Meridian flip not supported on this mount")
-          == PROTO_RESULT_MERIDIAN_FLIP_UNSUPPORTED);
-    CHECK(proto_mount_result_code("Pier side not applicable to this mount")
-          == PROTO_RESULT_MERIDIAN_FLIP_UNSUPPORTED);
-    CHECK(proto_mount_result_code("Mount in error state — reboot required")
-          == PROTO_RESULT_ERROR_STATE);
-    CHECK(proto_mount_result_code("Mount not ready for PulseGuide")
-          == PROTO_RESULT_NOT_READY);
-    CHECK(proto_mount_result_code("Motors not ready")
-          == PROTO_RESULT_NOT_READY);
-    CHECK(proto_mount_result_code("RA guide rate is zero — guiding disabled")
-          == PROTO_RESULT_GUIDE_RATE_ZERO);
-    CHECK(proto_mount_result_code("DEC guide rate is zero — guiding disabled")
-          == PROTO_RESULT_GUIDE_RATE_ZERO);
-    CHECK(proto_mount_result_code("Duration out of range (1-30000 ms)")
-          == PROTO_RESULT_DURATION_OUT_OF_RANGE);
-    CHECK(proto_mount_result_code("Degrees cannot be zero")
-          == PROTO_RESULT_DEGREES_ZERO);
-    CHECK(proto_mount_result_code("Latitude is outside valid range -90 <= lat <= 90")
-          == PROTO_RESULT_OUT_OF_RANGE);
-    CHECK(proto_mount_result_code("Longitude is outside valid range -180 <= lon <= 180")
-          == PROTO_RESULT_OUT_OF_RANGE);
-    CHECK(proto_mount_result_code("Guide would cross the pole")
-          == PROTO_RESULT_OUT_OF_RANGE);
-    CHECK(proto_mount_result_code("Guide would exceed the DEC limit")
-          == PROTO_RESULT_OUT_OF_RANGE);
-    CHECK(proto_mount_result_code("Invalid guide direction")
-          == PROTO_RESULT_OUT_OF_RANGE);
-    CHECK(proto_mount_result_code("Missing time") == PROTO_RESULT_OUT_OF_RANGE);
-    CHECK(proto_mount_result_code("Invalid time format") == PROTO_RESULT_OUT_OF_RANGE);
-    CHECK(proto_mount_result_code("Invalid limit") == PROTO_RESULT_OUT_OF_RANGE);
-    CHECK(proto_mount_result_code("Missing action") == PROTO_RESULT_OUT_OF_RANGE);
-    CHECK(proto_mount_result_code("Unknown action") == PROTO_RESULT_OUT_OF_RANGE);
-    CHECK(proto_mount_result_code("Target out of range")
-          == PROTO_RESULT_OUT_OF_RANGE);
-    CHECK(proto_mount_result_code("Mount is parked") == PROTO_RESULT_PARKED);
-    CHECK(proto_mount_result_code("Mount busy — try again") == PROTO_RESULT_BUSY);
-    CHECK(proto_mount_result_code("Invalid axis") == PROTO_RESULT_INVALID_AXIS);
-    /* Internal/hardware failures are NOT value-range errors. */
-    CHECK(proto_mount_result_code("Failed to set system time")
-          == PROTO_RESULT_ERROR_STATE);
-    CHECK(proto_mount_result_code("Stop failed") == PROTO_RESULT_ERROR_STATE);
-    CHECK(proto_mount_result_code(NULL) == PROTO_RESULT_ERROR_STATE);
-    CHECK(proto_mount_result_code("some unknown message") == PROTO_RESULT_ERROR_STATE);
-}
+/* ── result-code mapping ──────────────────────────────────────────
+ *
+ * The MotorResultCode → wire result mapping is `proto_motor_result_code` in
+ * proto_internal.h (requires the motors type), so it is covered by test_dispatch.c.
+ * The pure CSV grammar here carries no mount-specific result mapping (MOUNT v3).
+ */
 
 int main(void) {
     test_line_basic();
@@ -457,7 +410,6 @@ int main(void) {
     test_writer_fixed_precision();
     test_writer_truncation();
     test_put_text_encoding();
-    test_result_codes();
 
     printf("%d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;

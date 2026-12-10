@@ -8,9 +8,8 @@
 #include <string.h>
 #include <time.h>
 
-#include "mount.h"
 #include "motors.h"
-#include "proto_line.h"
+#include "proto_internal.h"
 #include "usb_cdc.h"
 #include "esp_timer.h"
 #include "esp_system.h"
@@ -20,14 +19,15 @@
 /* ── canned mount profile ───────────────────────────────────────── */
 
 const MountProfile mount_profile = {
-    .id = "nrm-ha",
-    .name = "NRM-HA",
+    .id = "H300",
+    .name = "H300",
     .profile_revision = 2,
     .geometry = GEOMETRY_GERMAN,
     .ra_reference_offset_deg = 90.0f,
     .full_step_deg = 0.9f,
     .gear_ratio = 300.0f,
     .max_slew_dps = 6.0f,
+    .max_continuous_dps = 2.5f,
     .axes = {
         [AXIS_RA] = {
             .dir_positive_level = true,
@@ -57,27 +57,12 @@ int g_reset_calls = 0;
 
 /* ── motors stubs ───────────────────────────────────────────────── */
 
-float motors_get_slewing_speed(int speed_rate) {
-    return 1.0f * (float) speed_rate;
-}
-
-float motors_get_move_axis_speed(int speed_rate) {
-    static const float mult[] = { 2.0f, 8.0f, 32.0f, 128.0f, 256.0f };
-    if (speed_rate < 1) {
-        speed_rate = 1;
-    } else if (speed_rate > 5) {
-        speed_rate = 5;
-    }
-    return 0.004178074f * mult[speed_rate - 1];
-}
-
 MotorsState motors_current_state(void) {
     MotorsState s = {
         .ra_steps = 0,
         .dec_steps = 0,
         .position_uncertain = false,
         .status = MOTORS_STATUS_READY,
-        .tracking = TRACKING_NONE,
         .ra_speed = 0.0f,
         .dec_speed = 0.0f,
         .guiding = false,
@@ -96,142 +81,122 @@ uint16_t motors_microsteps_active(void) {
     return 128;
 }
 
+float motors_effective_manual_dps(void) {
+    return 2.0f;
+}
+
 bool motors_has_power(void) {
     return true;
 }
 
-/* ── geometry stub ──────────────────────────────────────────────── */
+/* ── MOUNT v3 motors entry-point stubs (fixed results + call counters) ── */
 
-EquatorialCoordinates axis_to_equatorial(AxisCoordinates axis) {
-    (void) axis;
-    EquatorialCoordinates eq = { .ra_hours = 1.5f, .dec_deg = -33.0f };
-    return eq;
+int g_slew_to_calls = 0;
+int g_slew_and_track_calls = 0;
+int g_tracking_start_calls = 0;
+int g_tracking_stop_calls = 0;
+int g_move_axis_calls = 0;
+int g_renew_calls = 0;
+int g_set_home_calls = 0;
+
+/* Controllable per-axis renewal results (E492: independent RA/DEC outcomes). */
+static MotorResultCode s_renew_ra_result = MOTOR_OK;
+static MotorResultCode s_renew_dec_result = MOTOR_OK;
+static MotorResultCode s_slew_to_result = MOTOR_OK;
+static uint32_t s_renew_last_ra_id = 0;
+static uint32_t s_renew_last_dec_id = 0;
+
+void stub_set_renew_results(MotorResultCode ra, MotorResultCode dec) {
+    s_renew_ra_result = ra;
+    s_renew_dec_result = dec;
 }
 
-/* ── mount stubs ────────────────────────────────────────────────── */
-
-float mount_get_lst(void) {
-    return 3.0f;
+void stub_set_slew_to_result(MotorResultCode rc) {
+    s_slew_to_result = rc;
 }
 
-bool mount_time_is_valid(void) {
-    return true;
+MotorResultCode motors_slew_to(float ra, float dec, uint32_t op_id) {
+    (void) ra; (void) dec; (void) op_id;
+    g_slew_to_calls++;
+    return s_slew_to_result;
 }
 
-VisibleStatusData mount_get_visible_status(void) {
-    VisibleStatusData v;
-    v.settings.lat = -32.5f;
-    v.settings.lon = -68.5f;
-    v.settings.elevation = 750;
-    return v;
+MotorResultCode motors_slew_and_track(float ra, float dec, float tra, float tdec,
+                                      uint32_t op_id) {
+    (void) ra; (void) dec; (void) tra; (void) tdec; (void) op_id;
+    g_slew_and_track_calls++;
+    return MOTOR_OK;
 }
 
-MotorsGuideRates mount_get_guide_rates(void) {
-    MotorsGuideRates r = { .ra = 0.25f, .dec = 0.25f };
-    return r;
+MotorResultCode motors_tracking_start(float ra, float dec, uint32_t op_id) {
+    (void) ra; (void) dec; (void) op_id;
+    g_tracking_start_calls++;
+    return MOTOR_OK;
 }
 
-MountResult mount_settings_update(MountSettings settings) {
-    (void) settings;
-    return (MountResult){ .ok = true, .message = "OK" };
+MotorResultCode motors_tracking_stop(void) {
+    g_tracking_stop_calls++;
+    return MOTOR_OK;
 }
 
-bool mount_guide_rate_is_valid(float rate_dps) {
-    return rate_dps >= 0.0f && rate_dps <= 1.0f;
+MotorResultCode motors_move_axis_authorize(int axis, float vel, uint32_t auth_id) {
+    (void) axis; (void) vel; (void) auth_id;
+    g_move_axis_calls++;
+    return MOTOR_OK;
 }
 
-bool mount_set_guide_rates(float ra_rate, float dec_rate) {
-    (void) ra_rate;
-    (void) dec_rate;
-    return true;
-}
-
-MountResult mount_set_system_time(const char *iso_time) {
-    (void) iso_time;
-    return (MountResult){ .ok = true, .message = "OK" };
-}
-
-MountResult mount_set_tracking(TrackingMode tracking) {
-    (void) tracking;
-    return (MountResult){ .ok = true, .message = "OK" };
-}
-
-MountResult mount_set_move_axis_rate(int axis, float rate) {
-    (void) axis;
-    (void) rate;
-    return (MountResult){ .ok = true, .message = "OK" };
-}
-
-MountResult mount_set_move_axis_speed(float ra_speed, float dec_speed) {
-    (void) ra_speed;
-    (void) dec_speed;
-    return (MountResult){ .ok = true, .message = "OK" };
-}
-
-MountResult mount_stop(void) {
-    g_stop_calls++;
-    return (MountResult){ .ok = true, .message = "OK" };
-}
-
-MountResult mount_slew_to_coordinates(float ra, float dec, int speed_rate,
-                                      PierSideRequirement required) {
-    (void) ra;
-    (void) dec;
-    (void) speed_rate;
-    (void) required;
-    g_slew_calls++;
-    return (MountResult){ .ok = true, .message = "OK" };
-}
-
-MountResult mount_pulse_guide(GuideDirection direction, uint32_t duration_ms) {
-    (void) direction;
-    (void) duration_ms;
-    g_guide_calls++;
-    return (MountResult){ .ok = true, .message = "OK" };
-}
-
-MountResult mount_home(void) {
-    g_home_calls++;
-    return (MountResult){ .ok = true, .message = "OK" };
-}
-
-MountResult mount_park(void) {
-    g_park_calls++;
-    return (MountResult){ .ok = true, .message = "OK" };
-}
-
-MountResult mount_unpark(void) {
-    g_unpark_calls++;
-    return (MountResult){ .ok = true, .message = "OK" };
-}
-
-MountResult mount_move_axis_ra(float degrees, int speed_rate) {
-    (void) degrees;
-    (void) speed_rate;
-    g_move_calls++;
-    return (MountResult){ .ok = true, .message = "OK" };
-}
-
-MountResult mount_move_axis_dec(float degrees, int speed_rate) {
-    (void) degrees;
-    (void) speed_rate;
-    g_move_calls++;
-    return (MountResult){ .ok = true, .message = "OK" };
-}
-
-MountResult mount_limits_set(const char *action) {
-    (void) action;
-    g_limits_calls++;
-    return (MountResult){ .ok = true, .message = "OK" };
-}
-
-MountResult mount_destination_side_of_pier(float ra, float dec, int *side) {
-    (void) ra;
-    (void) dec;
-    if (side != NULL) {
-        *side = 0;
+MotorResultCode motors_move_axis_renew(int axis, uint32_t auth_id) {
+    g_renew_calls++;
+    if (axis == AXIS_RA) {
+        s_renew_last_ra_id = auth_id;
+    } else {
+        s_renew_last_dec_id = auth_id;
     }
-    return (MountResult){ .ok = true, .message = "OK" };
+    return (axis == AXIS_RA) ? s_renew_ra_result : s_renew_dec_result;
+}
+
+uint32_t stub_last_ra_renew_id(void) { return s_renew_last_ra_id; }
+uint32_t stub_last_dec_renew_id(void) { return s_renew_last_dec_id; }
+
+MotorResultCode motors_pulse_guide_start(int axis, float offset, uint32_t duration) {
+    (void) axis; (void) offset; (void) duration;
+    return MOTOR_OK;
+}
+
+MotorResultCode motors_stop(void) {
+    g_stop_calls++;
+    return MOTOR_OK;
+}
+
+MotorResultCode motors_set_current_as_home(void) {
+    g_set_home_calls++;
+    return MOTOR_OK;
+}
+
+MotorResultCode motors_park(void) {
+    g_park_calls++;
+    return MOTOR_OK;
+}
+
+MotorResultCode motors_unpark(void) {
+    g_unpark_calls++;
+    return MOTOR_OK;
+}
+
+MotorResultCode motors_set_limits(float ra_min, float ra_max, float dec_min, float dec_max) {
+    (void) ra_min; (void) ra_max; (void) dec_min; (void) dec_max;
+    return MOTOR_OK;
+}
+
+bool motors_state_snapshot(motors_state_snapshot_t *out) {
+    if (out == NULL) {
+        return false;
+    }
+    memset(out, 0, sizeof(*out));
+    out->status = MOTORS_STATUS_READY;
+    out->power = true;
+    out->at_home = true;   /* ra_steps == 0 && dec_steps == 0 && !position_uncertain */
+    return true;
 }
 
 /* ── ESP / CDC stubs ────────────────────────────────────────────── */

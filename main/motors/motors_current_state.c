@@ -41,19 +41,5 @@ MotorsState motors_current_state(void) {
 
 /* Convert an absolute canonical step counter to degrees. */
 float motors_steps_to_deg(int64_t steps) {
-    return (float) axis_steps_to_deg(steps);
-}
-
-/* Current RA axis position in degrees. */
-float motors_get_ra_deg(void) {
-    gen_axis_snapshot_t ra;
-    gen_hw_axis_snapshot(AXIS_RA, &ra);
-    return motors_steps_to_deg(ra.executed);
-}
-
-/* Current DEC axis position in degrees. */
-float motors_get_dec_deg(void) {
-    gen_axis_snapshot_t dec;
-    gen_hw_axis_snapshot(AXIS_DEC, &dec);
-    return motors_steps_to_deg(dec.executed);
+    return (float) motors_axis_steps_to_deg(steps);
 }

@@ -118,26 +118,22 @@ void proto_dispatch_line(const char *line) {
     }
 
     switch (cmd) {
-    case PROTO_CMD_CAPABILITIES:    proto_handle_capabilities(id, fields, n); break;
+    case PROTO_CMD_CAPS:            proto_handle_caps(id, fields, n); break;
     case PROTO_CMD_STATE:           proto_handle_state(id, fields, n); break;
     case PROTO_CMD_CONFIG_GET:      proto_handle_config_get(id, fields, n); break;
-    case PROTO_CMD_CONFIG_SITE:     proto_handle_config_site(id, fields, n); break;
-    case PROTO_CMD_CONFIG_GUIDE:    proto_handle_config_guide(id, fields, n); break;
-    case PROTO_CMD_CONFIG_UTC:      proto_handle_config_utc(id, fields, n); break;
+    case PROTO_CMD_CONFIG_LIMITS:   proto_handle_config_limits(id, fields, n); break;
+    case PROTO_CMD_SLEW_TO:         proto_handle_slew_to(id, fields, n); break;
     case PROTO_CMD_TRACKING:        proto_handle_tracking(id, fields, n); break;
+    case PROTO_CMD_TRACKING_STOP:   proto_handle_tracking_stop(id, fields, n); break;
+    case PROTO_CMD_SLEW_AND_TRACK:  proto_handle_slew_and_track(id, fields, n); break;
     case PROTO_CMD_MOVE_AXIS:       proto_handle_move_axis(id, fields, n); break;
-    case PROTO_CMD_MOVE_AXIS_BOTH:  proto_handle_move_axis_both(id, fields, n); break;
+    case PROTO_CMD_MOVE_AXIS_RENEW: proto_handle_move_axis_renew(id, fields, n); break;
+    case PROTO_CMD_PULSE_GUIDE:     proto_handle_pulse_guide(id, fields, n); break;
     case PROTO_CMD_STOP:            proto_handle_stop(id, fields, n); break;
-    case PROTO_CMD_GOTO:            proto_handle_goto(id, fields, n); break;
-    case PROTO_CMD_GUIDE:           proto_handle_guide(id, fields, n); break;
-    case PROTO_CMD_HOME:            proto_handle_home(id, fields, n); break;
+    case PROTO_CMD_SET_HOME:        proto_handle_set_home(id, fields, n); break;
     case PROTO_CMD_PARK:            proto_handle_park(id, fields, n); break;
     case PROTO_CMD_UNPARK:          proto_handle_unpark(id, fields, n); break;
-    case PROTO_CMD_SYNC:            proto_handle_sync(id, fields, n); break;
     case PROTO_CMD_RESET:           proto_handle_reset(id, fields, n); break;
-    case PROTO_CMD_MOVE:            proto_handle_move(id, fields, n); break;
-    case PROTO_CMD_LIMITS:          proto_handle_limits(id, fields, n); break;
-    case PROTO_CMD_QUERY_SIDE:      proto_handle_query_side(id, fields, n); break;
     default:
         proto_send_result(cmd, id, PROTO_RESULT_INVALID_REQUEST);
         break;

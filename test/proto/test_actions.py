@@ -1,42 +1,38 @@
-"""ACTIONS adicionales — move relativo y límites (agregados al protocolo)."""
+"""ACT — Absolute finite positioning and the SlewAndTrack composite (MOUNT v4).
+
+Relative movement was removed (D14): the gateway computes absolute destinations, so these
+tests exercise SLEW_TO signed absolute positioning on both axes and the SLEW_AND_TRACK
+composite (positioning followed by maintained tracking).
+"""
 import pytest
 
-from conftest import axis_position, wait_not_moving
+from conftest import wait_not_moving
 
 
-def test_move_relative_ra(proto):
-    """ACTION move mueve un eje una cantidad relativa de grados."""
-    proto.action("home")
+@pytest.fixture(autouse=True)
+def _quiet(proto):
+    yield
+    proto.stop()   # a failed STOP must not be silently ignored
+
+
+@pytest.mark.parametrize("ra,dec", [(5.0, 0.0), (0.0, 5.0), (-5.0, -3.0)])
+def test_slew_to_signed_absolute(proto, ra, dec):
+    """SLEW_TO reaches a signed absolute destination on both axes."""
+    proto.slew_to(ra, dec)
     wait_not_moving(proto)
-    before = axis_position(proto)["ra_deg"]
-    proto.action("move", axis="ra", degrees=5.0, speed=4)
-    wait_not_moving(proto)
-    after = axis_position(proto)["ra_deg"]
-    assert abs(after - before) > 4.0, f"RA moved {after - before:.2f}°, expected ~5°"
-
-
-def test_move_relative_dec(proto):
-    """ACTION move funciona en DEC (eje relativo)."""
-    proto.action("home")
-    wait_not_moving(proto)
-    before = axis_position(proto)["dec_deg"]
-    proto.action("move", axis="dec", degrees=-5.0, speed=4)
-    wait_not_moving(proto)
-    after = axis_position(proto)["dec_deg"]
-    assert abs(after - before) > 4.0, f"DEC moved {after - before:.2f}°, expected ~5°"
-
-
-def test_move_rejects_bad_axis(proto):
-    """ACTION move con un eje inválido es rechazado."""
-    from client import DeviceError
-    with pytest.raises(DeviceError):
-        proto.action("move", axis="x", degrees=5.0, speed=4)
-
-
-@pytest.mark.modify_limits
-def test_limits_clear(proto):
-    """ACTION limits clear_limits restaura los límites de fábrica."""
-    proto.action("limits", param="clear_limits")
     st = proto.state()
-    assert st["limits"]["ra_min"] < st["limits"]["ra_max"]
-    assert st["limits"]["dec_min"] < st["limits"]["dec_max"]
+    assert abs(st["ra_deg"] - ra) < 0.05, f"RA {st['ra_deg']} != {ra}"
+    assert abs(st["dec_deg"] - dec) < 0.05, f"DEC {st['dec_deg']} != {dec}"
+
+
+def test_slew_and_track_composite(proto):
+    """SLEW_AND_TRACK positions then establishes maintained tracking."""
+    proto.slew_and_track(5.0, 3.0, 0.004, 0.0)
+    wait_not_moving(proto)
+    st = proto.state()
+    assert st["state"] == "tracking"
+    assert st["tracking_maintained"] is True
+    assert st["positioning_completed"] is True
+    assert abs(st["ra_deg"] - 5.0) < 0.05
+    assert abs(st["dec_deg"] - 3.0) < 0.05
+    proto.tracking_stop()

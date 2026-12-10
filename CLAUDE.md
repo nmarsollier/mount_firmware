@@ -13,15 +13,29 @@ Alpaca/UI. Su código vive en **otro repo local**:
 Cuando se necesite buscar referencias de código del gateway, leer su protocolo de
 consumo o consultar cómo se implementa el lado Alpaca/UI, mirar ahí.
 
+**Ubicación de la documentación (por propiedad, no por directorio de trabajo).** Los análisis,
+diseños y registros específicos del gateway viven en su propio repo (`~/Dev/mount_panel/docs/`); la
+documentación cross-componente — el audit ASTRO01, el roadmap, el producto/arquitectura, los ADRs y las
+especificaciones de protocolo — vive en `mount_firmware/docs/`. Al crear o mover documentación, ubicarla
+según el componente que la posee, independientemente del directorio de trabajo actual.
+
 ## Documentación definitiva
 
 - `README.md` — Informacion general del proyecto, Configuración del entorno, compilación y ejecución.
-- `docs/PRODUCT_AND_ARCHITECTURE.md` — documento maestro de producto, dominio y arquitectura (normativo y obligatorio; consultar antes de modificar funcionalidades).
-- `docs/TMC.md` — Documentacion de hardware TMC2209.
-- `docs/MOTOR_17HM19-1684S.md` - Detalles tecnicos motor paso a paso de 0.9 grados por pase.
-- `main/proto/README.md` — protocolo serial CDC-ACM (familias de mensajes, framing).
+- `docs/README.md` — navegación y responsabilidades de directorios.
+- `docs/WORKFLOW.md` — metodología de desarrollo compartida (canónica).
+- `docs/DEVELOPMENT.md` — procedimientos de build/flash/test del firmware.
+- `docs/VALIDATION.md` — resumen de validación.
+- Producto, dominio y arquitectura (documento maestro, normativo y obligatorio) — authoritative in `mount_panel/docs/PRODUCT_AND_ARCHITECTURE.md` (relocated from this repository as part of ASTRO01.9).
+- Roadmap global (REF01/REF02, MA04–MA08, PROTO01, PERF01, ASTRO01/AST01/AST02/AST04/AST05) — authoritative in `mount_panel/docs/ROADMAP.md` (relocated from this repository as part of ASTRO01.9).
+- Architecture Decision Records D01–D37 — authoritative in `mount_panel/docs/adr/` (relocated from this repository as part of ASTRO01.9).
+- `docs/specifications/` — especificaciones normativas (protocolo PROTO01, contrato PERF01).
+- `docs/audit/` — auditoría histórica ASTRO01 y análisis consolidados.
+- `docs/analysis/` — investigaciones activas (ASTRO01.7.5.4).
+- `docs/reference/TMC.md` — Documentacion de hardware TMC2209.
+- `docs/reference/MOTOR_17HM19-1684S.md` - Detalles tecnicos motor paso a paso de 0.9 grados por pase.
+- `docs/specifications/PROTO01_SPECIFICATION.md` + `docs/specifications/PROTO01_COMMON.md` — protocolo serial CDC-ACM (framing, catálogo de comandos, handshake).
 - `test/README.md` — suites de pruebas (host y CDC) y perfiles.
-- `docs/satelital_tracking/Plan_Global_Mount_Firmware.md` — roadmap (MA05–MA08, AST01–AST05, PROTO01).
 
 El código actual es la fuente de verdad sobre el comportamiento implementado; los
 informes históricos (REF01/REF02 intermedios) no prevalecen sobre él.
@@ -68,7 +82,7 @@ project rules and development guidelines.
 ## Definicion del proyecto
 
 - Logica para manejar montura ecuatorial con harmonic drives para astrofotografia
-- Monturas NRM-HA con harmonic drives de reduccion 100:1 y poleas GT2 9mm 3:1 (20T→60T) reduccion 300:1 en ambos ejes
+- Monturas H300 con harmonic drives de reduccion 100:1 y poleas GT2 9mm 3:1 (20T→60T) reduccion 300:1 en ambos ejes
 - Montura BFT con harmonic de reduccion 100:1 y poleas GT2 9mm 5:1 (20T-100T), reduccion 500:1 en ambos ejes
 - Montura Monturita con poleas GT2 reduccion total 4:1
 - Utiliza una placa ESP32-S3 44 pines
@@ -86,7 +100,7 @@ En las monturas que lo poseen :
 - Los drivers se configuran por UART single-wire (TX por resistor 1kΩ, RX directo a PDN_UART)
 - Microsteps dinámicos via CHOPCONF.MRES (la resolución se selecciona por la velocidad máxima prevista)
 - Reduccion total 300:1, 500:1 y 4:1
-- Documentacion de referencia del TMC2209: ver `TMC.md` (datasheet rev 1.09)
+- Documentacion de referencia del TMC2209: ver `docs/reference/TMC.md` (datasheet rev 1.09)
 - Corrientes IRUN/IHOLD en el perfil de las monturas 
 
 ### Drivers TMC2209
@@ -120,7 +134,7 @@ En las monturas que lo poseen :
 - **PWM**: 8 canales LEDC independientes
 - **USB**: USB OTG 1.1 (nativo, sin chip externo)
 
-### Pinout definitivo NRM-HA
+### Pinout definitivo H300
 
 Se definen en los perfiles, como base se toma:
 
@@ -194,6 +208,10 @@ App de escritorio Go (Alpaca/UI) → USB CDC-ACM → Proto → Mount (orquestaci
 
 ## Reglas generales
 
+- **Consistencia arquitectónica:** la consistencia arquitectónica prevalece sobre la
+  conveniencia de implementación local. Las inconsistencias existentes no deben tratarse
+  como precedentes arquitectónicos válidos. Seguir la arquitectura canónica e informar las
+  desviaciones en lugar de perpetuarlas.
 - Nunca hacer commit o push a github sin autorizacion explicita
 - Siempre basarse en codigo desde el disco como unica fuente de verdad. 
 - El codigo fuente es la unica referencia valida para entender detalles de implementacion
@@ -202,9 +220,14 @@ App de escritorio Go (Alpaca/UI) → USB CDC-ACM → Proto → Mount (orquestaci
 - Antes de cualquier cambio leer el estado actual del archivo a modificar
 - Proyecto programado en C funcional
 - Modulos separados por dominio, cada dominio en una carpeta dentro de `main/`
-- Cada dominio expone:
+- Cada dominio expone exactamente un header público y a lo sumo un header interno compartido:
     - `dominio.h` — API publica (funciones que otros modulos pueden llamar)
     - `dominio_internal.h` — API interna (funciones compartidas solo entre archivos del mismo modulo)
+  Sin headers específicos de feature, sin headers internos vacíos y sin dependencias entre
+  headers privados de paquetes distintos. Los helpers locales de una unidad de traducción
+  permanecen `static`.
+- La funcionalidad matemática de un dominio pertenece al paquete dueño del dominio, no a
+  `utils` por defecto.
 - Un archivo `.c` por caso de uso dentro de cada modulo
 - Las funciones publicas comienzan con el nombre del modulo, seguido de `_`
 - Las variables de estado de un modulo nunca se acceden directamente desde afuera. Solo a traves de funciones publicas del modulo
@@ -293,7 +316,7 @@ diagnosticados que todos los tests aprobados con requisitos de producto alterado
 - Al consolidar y eliminar informes temporales, preservar previamente las decisiones permanentes.
 - No modificar contratos para justificar cambios de código.
 - No cambiar decisiones normativas sin autorización explícita.
-- No moficar /docs/TMC.md ni MOTOR*.md ya que son especificaciones tecnicas de hardware.
+- No moficar /docs/reference/TMC.md ni MOTOR*.md ya que son especificaciones tecnicas de hardware.
  
 ## Reglas de testing — preservacion de HOME (seguridad mecanica)
 
@@ -317,6 +340,25 @@ CDC (test/proto) debe preservarla obligatoriamente:
 - Ninguna fixture de cleanup puede modificar el sistema de referencia.
 
 Cualquier violacion de estas reglas se trata como defecto critico de seguridad.
+
+## Regla de testing — validacion incremental (ejecucion del agente)
+
+Esta restriccion incremental aplica **solo al firmware C**. Para el **gateway Go**
+(`~/Dev/mount_panel`) la validacion completa sin hardware esta autorizada durante la
+implementacion: `go build ./...`, `go vet ./...`, `go test ./...`, `go test -race ./...`
+(y `node --test` cuando haya cambios de frontend), ejecutados cuando corresponda tras la
+implementacion y antes de la entrega del checkpoint, sin repetir suites cuyas fuentes no
+cambiaron. Ver `docs/VALIDATION.md`.
+
+Durante la implementacion y las correcciones de revision del firmware, el agente compila solo los
+componentes afectados y ejecuta unicamente las pruebas directamente relevantes al cambio y sus
+dependencias, usando **H300** como perfil por defecto; los perfiles adicionales solo se
+ejecutan cuando el cambio afecta su configuracion mecanica o su comportamiento dependiente del
+perfil. El agente **no** ejecuta `make -C test/host test-all`, la suite completa de regresion
+ni la validacion multi-perfil, ni repite pruebas de protocolo no afectadas, y reporta los
+comandos exactos y sus resultados, distinguiendo validacion enfocada de validacion completa de
+regresion. El **propietario** ejecuta las suites completas de regresion en la aceptacion de cada
+checkpoint y en la integracion final. Ver `docs/VALIDATION.md`.
 
 ## Convenciones de Codigo
 

@@ -11,7 +11,7 @@
 
 #include "tmc.h"
 
-#include "mount_profile.h"
+#include "profiles.h"
 
 /* ── Transport constants ───────────────────────────────────── */
 

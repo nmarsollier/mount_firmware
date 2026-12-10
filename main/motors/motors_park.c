@@ -13,11 +13,24 @@ MotorResultCode motors_park(void) {
         return MOTOR_ERR_HARDWARE_ERROR;
     }
 
+    /* PARK is admitted from REST, TRACKING and SLEWING.  ERROR is rejected and the fault
+     * preserved (PARK never hides an ERROR); an already-parked mount is an idempotent no-op. */
+    if (motors_status_is_error(motors_state.status)) {
+        motors_control_unlock();
+        return MOTOR_ERR_HARDWARE_ERROR;
+    }
+    if (motors_status_is_parked(motors_state.status)) {
+        motors_control_unlock();
+        return MOTOR_OK;
+    }
+
     MotorResultCode rc = motors_stop_and_wait();
     if (rc != MOTOR_OK) {
         motors_control_unlock();
         return rc;
     }
+
+    motors_continuous_reset();
 
     /* Publish PARKED and read the final status together, so a fault that lands
      * after the drain result is reported as an error, never as a successful
@@ -26,7 +39,6 @@ MotorResultCode motors_park(void) {
     if (motors_state.status != MOTORS_STATUS_ERROR) {
         motors_state.status = MOTORS_STATUS_PARKED;
     }
-    motors_state.tracking = TRACKING_NONE;
     rc = motors_status_is_error(motors_state.status)
          ? MOTOR_ERR_HARDWARE_ERROR : MOTOR_OK;
     portEXIT_CRITICAL(&motors_state_lock);

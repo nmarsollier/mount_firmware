@@ -9,7 +9,7 @@
 
 #include "tmc.h"
 #include "tmc_internal.h"
-#include "mount_profile.h"
+#include "profiles.h"
 
 #include "esp_err.h"
 #include "esp_log.h"

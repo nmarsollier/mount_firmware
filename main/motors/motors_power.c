@@ -10,12 +10,15 @@
 #include "motors_internal.h"
 #include "tmc.h"
 
+#include <stdatomic.h>
+
 #include "esp_log.h"
 
 static const char *TAG = "MOTORS_POWER";
 
-/* Cached power state, from the last TMC probe. */
-static bool s_power_ok = true;
+/* Cached power state, from the last TMC probe.  Written by the runtime probe task and read by
+ * other tasks (e.g. the STATE snapshot), so it is atomic for a defined memory order. */
+static atomic_bool s_power_ok = true;
 
 /* True when the current ERROR was caused by a power loss (recoverable),
  * as opposed to a hardware fault (unrecoverable). */
@@ -28,14 +31,14 @@ void motors_mark_power_fault(void) {
 
 /* True when both drivers answered the last probe. */
 bool motors_has_power(void) {
-    return s_power_ok;
+    return atomic_load_explicit(&s_power_ok, memory_order_relaxed);
 }
 
 /* Update the cached power state from a probe: enter ERROR on loss, and recover
  * to READY when power returns.
  */
 void motors_update_power(bool power_ok) {
-    s_power_ok = power_ok;
+    atomic_store_explicit(&s_power_ok, power_ok, memory_order_relaxed);
 
     if (!power_ok) {
         if (!s_power_fault) {

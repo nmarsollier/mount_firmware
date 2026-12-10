@@ -9,7 +9,7 @@
  * a limit and no pulse is pending.
  */
 
-#include "motors_step_generator.h"
+#include "motors_internal.h"
 
 #include <math.h>
 #include <stddef.h>
@@ -104,6 +104,14 @@ bool gen_axis_load_velocity(gen_axis_t *ax, double velocity, double h, uint32_t 
     if (quantum == 0 || quantum >= (1u << 27) || !isfinite(velocity)
         || !isfinite(h) || h <= 0.0) {
         return false;
+    }
+    /* A pending limit termination is never erased by a subsequent velocity update: the
+     * coordinator's non-finite limit branch consumes the finish (via gen_hw_stop).  This runs
+     * under the same generator critical section as motion_reset below, so the ISR cannot record
+     * a limit between the check and the reset.  The load is a no-op success, not a refusal, so the
+     * caller neither faults nor publishes motion over the stopped axis. */
+    if (ax->finish == GEN_FINISH_LIMIT) {
+        return true;
     }
     int64_t vel_d1;
     if (!curve_q_from_double(velocity * h, &vel_d1)) {
@@ -289,11 +297,13 @@ IRAM_ATTR bool gen_axis_step(gen_axis_t *ax, int axis, int64_t elapsed, int64_t 
         }
     }
 
-    /* A finite trajectory finishes once it has expired, no pulse is pending and
-     * the residual displacement is below the quantum.  `finish` distinguishes
-     * destination reached from real limit truncation (never mixes absolute
-     * executed with the relative destination). */
-    if (ax->finite && ax->seg >= ax->traj.count && !ax->pulse_high) {
+    /* A finite trajectory truncated by a limit finishes as soon as it is clamped and settled,
+     * symmetrically with the non-finite path below — the other axis must not keep moving until
+     * the originally planned trajectory expires (D18 global termination). */
+    if (ax->finite && ax->limited && !ax->pulse_high && mag < quantum_q) {
+        ax->running = false;
+        ax->finish = GEN_FINISH_LIMIT;
+    } else if (ax->finite && ax->seg >= ax->traj.count && !ax->pulse_high) {
         int64_t executed_q_after;
         if (!curve_q_from_int64(ax->executed, &executed_q_after)) {
             return gen_axis_fault(ax, GEN_FAULT_POSITION_RANGE);

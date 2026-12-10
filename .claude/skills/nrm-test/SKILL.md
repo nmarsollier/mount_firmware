@@ -1,11 +1,11 @@
 ---
 name: nrm-test
-description: Run the NRM-HA mount test suite and fix any failure. Use when the user asks to run the tests, diagnose a failure, or fix a bug the suite surfaces.
+description: Run the H300 mount test suite and fix any failure. Use when the user asks to run the tests, diagnose a failure, or fix a bug the suite surfaces.
 ---
 
-# Run and fix the NRM-HA tests
+# Run and fix the H300 tests
 
-The NRM-HA mount has a functional acceptance suite against real hardware, driven
+The H300 mount has a functional acceptance suite against real hardware, driven
 through the **CDC-ACM serial protocol**.
 
 - `test/proto/` → the serial protocol suite. Run with pytest.

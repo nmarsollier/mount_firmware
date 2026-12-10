@@ -66,9 +66,9 @@ class PeakSelectionTests(unittest.TestCase):
     def setUp(self):
         self.h.reset()
 
-    def _slew_resolution(self, degrees, speed):
+    def _slew_resolution(self, degrees):
         h = self.h
-        self.assertEqual(h.lib.host_enqueue_slew(degrees, 0.0, speed), 1)
+        self.assertEqual(h.lib.host_slew_to(degrees, 0.0, 1), 0)
         h.wait_status(STATUS_SLEWING)
         h.wait_status(STATUS_READY, timeout=30.0)
         h.lib.host_wait_idle()
@@ -77,8 +77,8 @@ class PeakSelectionTests(unittest.TestCase):
     def test_short_triangular_slew_selects_finer_resolution(self):
         # A 20° move is trapezoidal (reaches the cruise); a 0.5° move is triangular
         # and peaks below it, so it must select a finer-or-equal resolution.
-        m_long = self._slew_resolution(20.0, 4.0)
-        m_short = self._slew_resolution(0.5, 4.0)
+        m_long = self._slew_resolution(20.0)
+        m_short = self._slew_resolution(0.5)
         self.assertGreaterEqual(
             m_short, m_long,
             f"short triangular slew ({m_short}) must use a finer-or-equal resolution "

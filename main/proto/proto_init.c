@@ -13,8 +13,12 @@ static void proto_on_conn(bool connected, void *arg) {
     (void) arg;
     if (!connected) {
         /* The client closed the serial port: drop idempotency state so a
-         * restarted client's id numbering cannot collide with ours. */
+         * restarted client's id numbering cannot collide with ours, and
+         * selectively invalidate renewable MoveAxis authorizations (a genuine
+         * logical session replacement, E467/E487 — base tracking and unrelated
+         * timed corrections are preserved). */
         proto_session_reset();
+        motors_invalidate_move_axis_authorizations();
     } else {
         /* Host reconnected: drop any half-received frame so it cannot be
          * completed by bytes belonging to the new session. */

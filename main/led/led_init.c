@@ -11,7 +11,7 @@
  * and no output inversion is required.
  */
 #include "led_internal.h"
-#include "mount_profile.h"
+#include "profiles.h"
 
 #include "esp_err.h"
 

@@ -27,7 +27,6 @@ static atomic_bool s_hardware_fault = false;
 /* Publish ERROR and close admission. */
 static void enter_error_locked(void) {
     motors_state.status = MOTORS_STATUS_ERROR;
-    motors_state.tracking = TRACKING_NONE;
     motors_admission_close();
 }
 
@@ -52,6 +51,13 @@ void motors_enter_hardware_fault(const char *reason) {
     atomic_store_explicit(&s_hardware_fault, true, memory_order_relaxed);
     enter_error_locked();
     gen_hw_enter_error();
+    /* Clear the continuous session atomically with the ERROR latch (E483): a stale session
+     * and its renewable authorizations must not survive the fault, and a snapshot read under
+     * state_lock must observe consistent components. */
+    motors_continuous_reset_locked();
+    /* Publish the FAULT termination in the same critical section so a concurrent STATE
+     * snapshot can never observe ERROR with a still-NONE termination reason (E478). */
+    motors_mark_termination_reason_locked(MOTORS_TERM_FAULT);
     portEXIT_CRITICAL(&motors_state_lock);
 
     /* Log outside the spinlock and only on the first latch, so a caller that
@@ -79,10 +85,13 @@ void motors_recover_to_ready(void) {
     if (!atomic_load_explicit(&s_hardware_fault, memory_order_relaxed)) {
         gen_hw_clear_error();   /* release the inhibit first */
         motors_state.status = MOTORS_STATUS_READY;
-        motors_state.tracking = TRACKING_NONE;
         motors_admission_open_locked();
     }
     portEXIT_CRITICAL(&motors_state_lock);
+    /* The power loss aborted any continuous session; a stale admitted base/manual must not
+     * leak into a later guide admission or velocity update.  The caller holds the control
+     * mutex, which is the lock contract of the continuous components. */
+    motors_continuous_reset();
 }
 
 /*

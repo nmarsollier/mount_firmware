@@ -1,5 +1,5 @@
 /* Proto — proto_csv.c — pure CSV parsing and serialization (no ESP-IDF). */
-#include "proto_csv.h"
+#include "proto_internal.h"
 
 #include <errno.h>
 #include <limits.h>
@@ -343,6 +343,11 @@ void proto_csv_put_f32(proto_csv_writer_t *w, float v, int decimals) {
     proto_csv_writer_append(w, "%.*f", decimals, (double) v);
 }
 
+void proto_csv_put_f64(proto_csv_writer_t *w, double v, int decimals) {
+    proto_csv_comma(w);
+    proto_csv_writer_append(w, "%.*f", decimals, v);
+}
+
 void proto_csv_put_enum(proto_csv_writer_t *w, int v) {
     proto_csv_comma(w);
     proto_csv_writer_append(w, "%d", v);
@@ -392,76 +397,5 @@ void proto_csv_put_text(proto_csv_writer_t *w, const char *s, size_t max_decoded
 
 /* ── result-code mapping ─────────────────────────────────────────── */
 
-/*
- * Map an internal MountResult error message to a stable wire result code (§8).
- *
- * The mount/motors layer reports failures as human-readable messages; this is
- * the single point that classifies them into the numeric wire catalog, so the
- * message itself is never transmitted.  The strings are stable (defined in the
- * same repository) and are matched by prefix.
- */
-uint8_t proto_mount_result_code(const char *message) {
-    if (message == NULL) {
-        return PROTO_RESULT_ERROR_STATE;
-    }
-
-    if (strncmp(message, "Time not synchronized", 21) == 0) {
-        return PROTO_RESULT_TIME_NOT_SYNCED;
-    }
-    if (strncmp(message, "Meridian flip not supported", 27) == 0) {
-        return PROTO_RESULT_MERIDIAN_FLIP_UNSUPPORTED;
-    }
-    if (strncmp(message, "Pier side not applicable", 24) == 0) {
-        return PROTO_RESULT_MERIDIAN_FLIP_UNSUPPORTED;
-    }
-    if (strncmp(message, "Target unreachable", 18) == 0) {
-        return PROTO_RESULT_TARGET_UNREACHABLE;
-    }
-    if (strncmp(message, "Mount not ready for PulseGuide", 30) == 0) {
-        return PROTO_RESULT_NOT_READY;
-    }
-    if (strncmp(message, "Motors not ready", 16) == 0) {
-        return PROTO_RESULT_NOT_READY;
-    }
-    if (strncmp(message, "Duration out of range", 21) == 0) {
-        return PROTO_RESULT_DURATION_OUT_OF_RANGE;
-    }
-    if (strstr(message, "guide rate is zero") != NULL) {
-        return PROTO_RESULT_GUIDE_RATE_ZERO;
-    }
-    if (strncmp(message, "Degrees cannot be zero", 22) == 0) {
-        return PROTO_RESULT_DEGREES_ZERO;
-    }
-    if (strncmp(message, "Invalid axis", 12) == 0) {
-        return PROTO_RESULT_INVALID_AXIS;
-    }
-    if (strncmp(message, "Mount in error state", 20) == 0) {
-        return PROTO_RESULT_ERROR_STATE;
-    }
-    if (strncmp(message, "Mount is parked", 15) == 0) {
-        return PROTO_RESULT_PARKED;
-    }
-    if (strncmp(message, "Mount busy", 10) == 0) {
-        return PROTO_RESULT_BUSY;
-    }
-    /* Internal/hardware failures are not value-range errors. */
-    if (strncmp(message, "Failed to set system time", 25) == 0
-        || strncmp(message, "Stop failed", 11) == 0) {
-        return PROTO_RESULT_ERROR_STATE;
-    }
-    /* Everything below is a value/motion/limit rejection. */
-    if (strstr(message, "outside valid range") != NULL
-        || strncmp(message, "Target out of range", 19) == 0
-        || strncmp(message, "Guide would cross the pole", 26) == 0
-        || strncmp(message, "Guide would exceed the DEC limit", 32) == 0
-        || strncmp(message, "Invalid guide direction", 23) == 0
-        || strncmp(message, "Missing time", 12) == 0
-        || strncmp(message, "Invalid time format", 19) == 0
-        || strncmp(message, "Invalid limit", 13) == 0
-        || strncmp(message, "Missing action", 14) == 0
-        || strncmp(message, "Unknown action", 14) == 0) {
-        return PROTO_RESULT_OUT_OF_RANGE;
-    }
-
-    return PROTO_RESULT_ERROR_STATE;
-}
+/* The MotorResultCode → wire result mapping lives in proto_internal.h
+ * (proto_motor_result_code), where the motors type is visible. */

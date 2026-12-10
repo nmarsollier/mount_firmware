@@ -1,13 +1,15 @@
-/* Proto — proto_action.c — STOP, GOTO, GUIDE, HOME, PARK, UNPARK, SYNC, RESET,
- * MOVE and LIMITS.
+/* Proto — proto_action.c — SLEW_TO, SLEW_AND_TRACK, PULSE_GUIDE, STOP, SET_HOME,
+ * PARK, UNPARK and RESET (MOUNT v4, ASTRO01_AUDIT.md I.2).
  *
- * All ten action commands share the bounded idempotency ring: a retried
- * (id, cmd, args) replays the original result instead of re-executing, and a
- * reused id with a different command or arguments is rejected.  SYNC is
- * deferred (always rejected) and RESET reboots, but both still record so a
- * retry does not double-reject or double-reboot.
+ * Every cached write command shares the bounded idempotency ring: a retried
+ * (id, cmd, args) replays the recorded complete response instead of re-executing, and a
+ * reused id with a different command or argument tuple is rejected.  Handlers stay thin:
+ * parse + validate wire arguments, admit through the cache, invoke the production motors
+ * operation, map the result and serialize the complete response.
  */
 #include "proto_internal.h"
+
+#include <stdio.h>
 
 #include "esp_system.h"
 #include "esp_timer.h"
@@ -15,14 +17,13 @@
 /* ── idempotency helpers ─────────────────────────────────────────── */
 
 /* Returns true when the caller should execute; on replay/collision it emits the
- * response and returns false. */
-static bool proto_action_admit(uint32_t cmd, uint32_t id,
-                               const double *args, uint8_t nargs) {
-    uint8_t recorded = 0;
-    proto_idem_result_t r = proto_action_lookup(id, (uint8_t) cmd, args, nargs,
-                                                &recorded);
+ * recorded complete response (or INVALID_REQUEST) and returns false. */
+bool proto_action_admit(uint32_t cmd, uint32_t id,
+                        const double *args, uint8_t nargs) {
+    const char *recorded = NULL;
+    proto_idem_result_t r = proto_action_lookup(id, (uint8_t) cmd, args, nargs, &recorded);
     if (r == PROTO_IDEM_REPLAY) {
-        proto_send_result(cmd, id, recorded);
+        proto_send_line(recorded);
         return false;
     }
     if (r == PROTO_IDEM_COLLISION) {
@@ -32,11 +33,25 @@ static bool proto_action_admit(uint32_t cmd, uint32_t id,
     return true;
 }
 
-static void proto_action_finish(uint32_t cmd, uint32_t id,
+/* Record the complete response line and emit it. */
+void proto_action_finish(uint32_t cmd, uint32_t id,
+                         const double *args, uint8_t nargs,
+                         const char *response_line) {
+    (void) cmd;
+    proto_action_record(id, (uint8_t) cmd, args, nargs, response_line);
+    proto_send_line(response_line);
+}
+
+/* Serialize a result-only success/failure line into `buf` and finish the cached write. */
+void proto_action_finish_result(uint32_t cmd, uint32_t id,
                                 const double *args, uint8_t nargs,
-                                uint8_t result) {
-    proto_action_record(id, (uint8_t) cmd, args, nargs, result);
-    proto_send_result(cmd, id, result);
+                                MotorResultCode rc) {
+    char buf[PROTO_RESPONSE_BUF_SIZE];
+    proto_csv_writer_t w;
+    proto_csv_writer_init(&w, buf, sizeof(buf));
+    proto_csv_writer_append(&w, "%u,%lu,%u", cmd, (unsigned long) id,
+                            proto_motor_result_code(rc));
+    proto_action_finish(cmd, id, args, nargs, buf);
 }
 
 /* Delayed reboot: the handler returns and the response is flushed before this
@@ -56,131 +71,115 @@ static uint8_t proto_reset_now(void) {
         esp_timer_start_once(timer, 200 * 1000);
         return PROTO_RESULT_OK;
     }
-    return PROTO_RESULT_ERROR_STATE;
+    return PROTO_RESULT_INTERNAL;
+}
+
+/* ── SLEW_TO ─────────────────────────────────────────────────────── */
+
+void proto_handle_slew_to(uint32_t id, const proto_csv_field_t *fields, int n) {
+    if (n != 4) {
+        proto_send_result(PROTO_CMD_SLEW_TO, id, PROTO_RESULT_INVALID_REQUEST);
+        return;
+    }
+    float ra = 0.0f, dec = 0.0f;
+    if (!proto_csv_field_f32(&fields[2], &ra)
+        || !proto_csv_field_f32(&fields[3], &dec)) {
+        proto_send_result(PROTO_CMD_SLEW_TO, id, PROTO_RESULT_INVALID_REQUEST);
+        return;
+    }
+    double args[2] = { (double) ra, (double) dec };
+    if (!proto_action_admit(PROTO_CMD_SLEW_TO, id, args, 2)) {
+        return;
+    }
+    MotorResultCode rc = motors_slew_to(ra, dec, id);
+    proto_action_finish_result(PROTO_CMD_SLEW_TO, id, args, 2, rc);
+}
+
+/* ── SLEW_AND_TRACK ───────────────────────────────────────────────── */
+
+void proto_handle_slew_and_track(uint32_t id, const proto_csv_field_t *fields, int n) {
+    if (n != 6) {
+        proto_send_result(PROTO_CMD_SLEW_AND_TRACK, id, PROTO_RESULT_INVALID_REQUEST);
+        return;
+    }
+    float ra = 0.0f, dec = 0.0f, tra = 0.0f, tdec = 0.0f;
+    if (!proto_csv_field_f32(&fields[2], &ra)
+        || !proto_csv_field_f32(&fields[3], &dec)
+        || !proto_csv_field_f32(&fields[4], &tra)
+        || !proto_csv_field_f32(&fields[5], &tdec)) {
+        proto_send_result(PROTO_CMD_SLEW_AND_TRACK, id, PROTO_RESULT_INVALID_REQUEST);
+        return;
+    }
+    double args[4] = { (double) ra, (double) dec, (double) tra, (double) tdec };
+    if (!proto_action_admit(PROTO_CMD_SLEW_AND_TRACK, id, args, 4)) {
+        return;
+    }
+    MotorResultCode rc = motors_slew_and_track(ra, dec, tra, tdec, id);
+    proto_action_finish_result(PROTO_CMD_SLEW_AND_TRACK, id, args, 4, rc);
+}
+
+/* ── PULSE_GUIDE ─────────────────────────────────────────────────── */
+
+void proto_handle_pulse_guide(uint32_t id, const proto_csv_field_t *fields, int n) {
+    if (n != 5) {
+        proto_send_result(PROTO_CMD_PULSE_GUIDE, id, PROTO_RESULT_INVALID_REQUEST);
+        return;
+    }
+    uint32_t axis = 0, duration_ms = 0;
+    float velocity = 0.0f;
+    if (!proto_csv_field_u32(&fields[2], &axis)
+        || !proto_csv_field_f32(&fields[3], &velocity)
+        || !proto_csv_field_u32(&fields[4], &duration_ms)) {
+        proto_send_result(PROTO_CMD_PULSE_GUIDE, id, PROTO_RESULT_INVALID_REQUEST);
+        return;
+    }
+    if (axis > 1) {
+        proto_send_result(PROTO_CMD_PULSE_GUIDE, id, PROTO_RESULT_INVALID_REQUEST);
+        return;
+    }
+    if (duration_ms < 1 || duration_ms > 30000) {
+        proto_send_result(PROTO_CMD_PULSE_GUIDE, id, PROTO_RESULT_OUT_OF_RANGE);
+        return;
+    }
+    double args[3] = { (double) axis, (double) velocity, (double) duration_ms };
+    if (!proto_action_admit(PROTO_CMD_PULSE_GUIDE, id, args, 3)) {
+        return;
+    }
+    MotorResultCode rc = motors_pulse_guide_start((int) axis, velocity, duration_ms);
+    proto_action_finish_result(PROTO_CMD_PULSE_GUIDE, id, args, 3, rc);
 }
 
 /* ── STOP ────────────────────────────────────────────────────────── */
 
 void proto_handle_stop(uint32_t id, const proto_csv_field_t *fields, int n) {
-    if (n != 3) {
-        proto_send_result(PROTO_CMD_STOP, id, PROTO_RESULT_INVALID_REQUEST);
-        return;
-    }
-
-    uint32_t scope = 0;
-    if (!proto_csv_field_u32(&fields[2], &scope) || scope > 1) {
-        proto_send_result(PROTO_CMD_STOP, id, PROTO_RESULT_INVALID_REQUEST);
-        return;
-    }
-
-    double args[4] = { (double) scope };
-    if (!proto_action_admit(PROTO_CMD_STOP, id, args, 1)) {
-        return;
-    }
-
-    MountResult r = (scope == 1)
-        ? mount_set_move_axis_speed(0.0f, 0.0f) /* manual: restore tracking */
-        : mount_stop();                         /* all: stop everything */
-    uint8_t result = r.ok ? PROTO_RESULT_OK : proto_mount_result_code(r.message);
-    proto_action_finish(PROTO_CMD_STOP, id, args, 1, result);
-}
-
-/* ── GOTO ────────────────────────────────────────────────────────── */
-
-void proto_handle_goto(uint32_t id, const proto_csv_field_t *fields, int n) {
-    if (n != 6) {
-        proto_send_result(PROTO_CMD_GOTO, id, PROTO_RESULT_INVALID_REQUEST);
-        return;
-    }
-
-    float ra = 0.0f;
-    float dec = 0.0f;
-    uint32_t speed = 0;
-    uint32_t side = 0;
-    if (!proto_csv_field_f32(&fields[2], &ra)
-        || !proto_csv_field_f32(&fields[3], &dec)
-        || !proto_csv_field_u32(&fields[4], &speed)
-        || !proto_csv_field_u32(&fields[5], &side)) {
-        proto_send_result(PROTO_CMD_GOTO, id, PROTO_RESULT_INVALID_REQUEST);
-        return;
-    }
-    if (ra < 0.0f || ra >= 24.0f || dec < -90.0f || dec > 90.0f
-        || speed < 1 || speed > 4) {
-        proto_send_result(PROTO_CMD_GOTO, id, PROTO_RESULT_OUT_OF_RANGE);
-        return;
-    }
-    if (side > 2) {
-        proto_send_result(PROTO_CMD_GOTO, id, PROTO_RESULT_INVALID_REQUEST);
-        return;
-    }
-
-    double args[4] = { (double) ra, (double) dec, (double) speed, (double) side };
-    if (!proto_action_admit(PROTO_CMD_GOTO, id, args, 4)) {
-        return;
-    }
-
-    PierSideRequirement required;
-    switch (side) {
-    case 1:  required = PIER_SIDE_EAST; break;
-    case 2:  required = PIER_SIDE_WEST; break;
-    default: required = PIER_SIDE_AUTO; break;
-    }
-
-    MountResult r = mount_slew_to_coordinates(ra, dec, (int) speed, required);
-    uint8_t result = r.ok ? PROTO_RESULT_OK : proto_mount_result_code(r.message);
-    proto_action_finish(PROTO_CMD_GOTO, id, args, 4, result);
-}
-
-/* ── GUIDE ───────────────────────────────────────────────────────── */
-
-void proto_handle_guide(uint32_t id, const proto_csv_field_t *fields, int n) {
-    if (n != 4) {
-        proto_send_result(PROTO_CMD_GUIDE, id, PROTO_RESULT_INVALID_REQUEST);
-        return;
-    }
-
-    uint32_t direction = 0;
-    uint32_t duration_ms = 0;
-    if (!proto_csv_field_u32(&fields[2], &direction)
-        || !proto_csv_field_u32(&fields[3], &duration_ms)) {
-        proto_send_result(PROTO_CMD_GUIDE, id, PROTO_RESULT_INVALID_REQUEST);
-        return;
-    }
-    if (direction > 3) {
-        proto_send_result(PROTO_CMD_GUIDE, id, PROTO_RESULT_INVALID_REQUEST);
-        return;
-    }
-    if (duration_ms < 1 || duration_ms > 30000) {
-        proto_send_result(PROTO_CMD_GUIDE, id, PROTO_RESULT_DURATION_OUT_OF_RANGE);
-        return;
-    }
-
-    double args[4] = { (double) direction, (double) duration_ms };
-    if (!proto_action_admit(PROTO_CMD_GUIDE, id, args, 2)) {
-        return;
-    }
-
-    MountResult r = mount_pulse_guide(proto_guide_dir_from_wire(direction), duration_ms);
-    uint8_t result = r.ok ? PROTO_RESULT_OK : proto_mount_result_code(r.message);
-    proto_action_finish(PROTO_CMD_GUIDE, id, args, 2, result);
-}
-
-/* ── HOME / PARK / UNPARK ────────────────────────────────────────── */
-
-void proto_handle_home(uint32_t id, const proto_csv_field_t *fields, int n) {
     (void) fields;
     if (n != 2) {
-        proto_send_result(PROTO_CMD_HOME, id, PROTO_RESULT_INVALID_REQUEST);
+        proto_send_result(PROTO_CMD_STOP, id, PROTO_RESULT_INVALID_REQUEST);
         return;
     }
-    double args[4] = {0};
-    if (!proto_action_admit(PROTO_CMD_HOME, id, args, 0)) {
+    if (!proto_action_admit(PROTO_CMD_STOP, id, NULL, 0)) {
         return;
     }
-    MountResult r = mount_home();
-    uint8_t result = r.ok ? PROTO_RESULT_OK : proto_mount_result_code(r.message);
-    proto_action_finish(PROTO_CMD_HOME, id, args, 0, result);
+    MotorResultCode rc = motors_stop();
+    proto_action_finish_result(PROTO_CMD_STOP, id, NULL, 0, rc);
 }
+
+/* ── SET_HOME ────────────────────────────────────────────────────── */
+
+void proto_handle_set_home(uint32_t id, const proto_csv_field_t *fields, int n) {
+    (void) fields;
+    if (n != 2) {
+        proto_send_result(PROTO_CMD_SET_HOME, id, PROTO_RESULT_INVALID_REQUEST);
+        return;
+    }
+    if (!proto_action_admit(PROTO_CMD_SET_HOME, id, NULL, 0)) {
+        return;
+    }
+    MotorResultCode rc = motors_set_current_as_home();
+    proto_action_finish_result(PROTO_CMD_SET_HOME, id, NULL, 0, rc);
+}
+
+/* ── PARK / UNPARK ───────────────────────────────────────────────── */
 
 void proto_handle_park(uint32_t id, const proto_csv_field_t *fields, int n) {
     (void) fields;
@@ -188,13 +187,11 @@ void proto_handle_park(uint32_t id, const proto_csv_field_t *fields, int n) {
         proto_send_result(PROTO_CMD_PARK, id, PROTO_RESULT_INVALID_REQUEST);
         return;
     }
-    double args[4] = {0};
-    if (!proto_action_admit(PROTO_CMD_PARK, id, args, 0)) {
+    if (!proto_action_admit(PROTO_CMD_PARK, id, NULL, 0)) {
         return;
     }
-    MountResult r = mount_park();
-    uint8_t result = r.ok ? PROTO_RESULT_OK : proto_mount_result_code(r.message);
-    proto_action_finish(PROTO_CMD_PARK, id, args, 0, result);
+    MotorResultCode rc = motors_park();
+    proto_action_finish_result(PROTO_CMD_PARK, id, NULL, 0, rc);
 }
 
 void proto_handle_unpark(uint32_t id, const proto_csv_field_t *fields, int n) {
@@ -203,34 +200,11 @@ void proto_handle_unpark(uint32_t id, const proto_csv_field_t *fields, int n) {
         proto_send_result(PROTO_CMD_UNPARK, id, PROTO_RESULT_INVALID_REQUEST);
         return;
     }
-    double args[4] = {0};
-    if (!proto_action_admit(PROTO_CMD_UNPARK, id, args, 0)) {
+    if (!proto_action_admit(PROTO_CMD_UNPARK, id, NULL, 0)) {
         return;
     }
-    MountResult r = mount_unpark();
-    uint8_t result = r.ok ? PROTO_RESULT_OK : proto_mount_result_code(r.message);
-    proto_action_finish(PROTO_CMD_UNPARK, id, args, 0, result);
-}
-
-/* ── SYNC (deferred) ─────────────────────────────────────────────── */
-
-void proto_handle_sync(uint32_t id, const proto_csv_field_t *fields, int n) {
-    if (n != 4) {
-        proto_send_result(PROTO_CMD_SYNC, id, PROTO_RESULT_INVALID_REQUEST);
-        return;
-    }
-    float ra = 0.0f;
-    float dec = 0.0f;
-    if (!proto_csv_field_f32(&fields[2], &ra)
-        || !proto_csv_field_f32(&fields[3], &dec)) {
-        proto_send_result(PROTO_CMD_SYNC, id, PROTO_RESULT_INVALID_REQUEST);
-        return;
-    }
-    double args[4] = { (double) ra, (double) dec };
-    if (!proto_action_admit(PROTO_CMD_SYNC, id, args, 2)) {
-        return;
-    }
-    proto_action_finish(PROTO_CMD_SYNC, id, args, 2, PROTO_RESULT_SYNC_UNSUPPORTED);
+    MotorResultCode rc = motors_unpark();
+    proto_action_finish_result(PROTO_CMD_UNPARK, id, NULL, 0, rc);
 }
 
 /* ── RESET ───────────────────────────────────────────────────────── */
@@ -241,80 +215,13 @@ void proto_handle_reset(uint32_t id, const proto_csv_field_t *fields, int n) {
         proto_send_result(PROTO_CMD_RESET, id, PROTO_RESULT_INVALID_REQUEST);
         return;
     }
-    double args[4] = {0};
-    if (!proto_action_admit(PROTO_CMD_RESET, id, args, 0)) {
+    if (!proto_action_admit(PROTO_CMD_RESET, id, NULL, 0)) {
         return;
     }
-    proto_action_finish(PROTO_CMD_RESET, id, args, 0, proto_reset_now());
-}
-
-/* ── MOVE ────────────────────────────────────────────────────────── */
-
-void proto_handle_move(uint32_t id, const proto_csv_field_t *fields, int n) {
-    if (n != 5) {
-        proto_send_result(PROTO_CMD_MOVE, id, PROTO_RESULT_INVALID_REQUEST);
-        return;
-    }
-
-    uint32_t axis = 0;
-    uint32_t speed = 0;
-    float degrees = 0.0f;
-    if (!proto_csv_field_u32(&fields[2], &axis)
-        || !proto_csv_field_f32(&fields[3], &degrees)
-        || !proto_csv_field_u32(&fields[4], &speed)) {
-        proto_send_result(PROTO_CMD_MOVE, id, PROTO_RESULT_INVALID_REQUEST);
-        return;
-    }
-    if (axis > 1) {
-        proto_send_result(PROTO_CMD_MOVE, id, PROTO_RESULT_INVALID_AXIS);
-        return;
-    }
-    if (speed < 1 || speed > 4) {
-        proto_send_result(PROTO_CMD_MOVE, id, PROTO_RESULT_OUT_OF_RANGE);
-        return;
-    }
-
-    double args[4] = { (double) axis, (double) degrees, (double) speed };
-    if (!proto_action_admit(PROTO_CMD_MOVE, id, args, 3)) {
-        return;
-    }
-
-    MountResult r = (axis == 0)
-        ? mount_move_axis_ra(degrees, (int) speed)
-        : mount_move_axis_dec(degrees, (int) speed);
-    uint8_t result = r.ok ? PROTO_RESULT_OK : proto_mount_result_code(r.message);
-    proto_action_finish(PROTO_CMD_MOVE, id, args, 3, result);
-}
-
-/* ── LIMITS ──────────────────────────────────────────────────────── */
-
-void proto_handle_limits(uint32_t id, const proto_csv_field_t *fields, int n) {
-    if (n != 3) {
-        proto_send_result(PROTO_CMD_LIMITS, id, PROTO_RESULT_INVALID_REQUEST);
-        return;
-    }
-
-    uint32_t param = 0;
-    if (!proto_csv_field_u32(&fields[2], &param)) {
-        proto_send_result(PROTO_CMD_LIMITS, id, PROTO_RESULT_INVALID_REQUEST);
-        return;
-    }
-
-    static const char *const params[] = {
-        "set_home", "set_ra_left", "set_ra_right",
-        "set_dec_left", "set_dec_right", "clear_limits",
-    };
-    if (param >= sizeof(params) / sizeof(params[0])) {
-        proto_send_result(PROTO_CMD_LIMITS, id, PROTO_RESULT_INVALID_REQUEST);
-        return;
-    }
-
-    double args[4] = { (double) param };
-    if (!proto_action_admit(PROTO_CMD_LIMITS, id, args, 1)) {
-        return;
-    }
-
-    MountResult r = mount_limits_set(params[param]);
-    uint8_t result = r.ok ? PROTO_RESULT_OK : proto_mount_result_code(r.message);
-    proto_action_finish(PROTO_CMD_LIMITS, id, args, 1, result);
+    uint8_t result = proto_reset_now();
+    char buf[PROTO_RESPONSE_BUF_SIZE];
+    proto_csv_writer_t w;
+    proto_csv_writer_init(&w, buf, sizeof(buf));
+    proto_csv_writer_append(&w, "%u,%lu,%u", PROTO_CMD_RESET, (unsigned long) id, result);
+    proto_action_finish(PROTO_CMD_RESET, id, NULL, 0, buf);
 }

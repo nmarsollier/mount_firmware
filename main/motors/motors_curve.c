@@ -1,6 +1,6 @@
 /* Motors - motors_curve.c
  *
- * Pure motion-math core for the step generator (see motors_curve.h).  Hardware
+ * Pure motion-math core for the step generator (see motors_internal.h).  Hardware
  * independent.
  *
  * One segment is a constant-acceleration arc advanced at integer tick boundaries
@@ -14,7 +14,7 @@
  * not D1, stays continuous across a segment boundary.
  */
 
-#include "motors_curve.h"
+#include "motors_internal.h"
 
 #include <math.h>
 #include <stddef.h>

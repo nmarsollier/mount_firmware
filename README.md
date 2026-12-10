@@ -8,7 +8,7 @@ translates that protocol into Alpaca/ASCOM (N.I.N.A., PHD2) and a desktop UI.
 ## Overview
 
 One codebase builds three mount profiles, selected by the mandatory
-`MOUNT_PROFILE` variable: **NRM-HA** (German equatorial), **BFT** (fork) and
+`MOUNT_PROFILE` variable: **H300** (German equatorial), **BFT** (fork) and
 **Monturita** (German equatorial, bench development). The firmware is the
 authority over the mount: it owns capabilities, mechanical parameters, limits and
 motion execution; the gateway only translates and presents.
@@ -46,7 +46,7 @@ brew install cmake ninja
 
 ```sh
 source ~/.espressif/v6.0.1/esp-idf/export.sh
-idf.py -B build/nrm_ha -D MOUNT_PROFILE=nrm_ha build
+idf.py -B build/H300 -D MOUNT_PROFILE=H300 build
 idf.py -B build/bft    -D MOUNT_PROFILE=bft    build
 idf.py -B build/monturita -D MOUNT_PROFILE=monturita build
 ```
@@ -58,9 +58,9 @@ idf.py -B build/monturita -D MOUNT_PROFILE=monturita build
 Connect exactly one ESP32. Flashing does not validate device or firmware
 identity — the operator selects the board and the profile.
 
-### NRM-HA
+### H300
 ```sh
-idf.py -B build/nrm_ha -D MOUNT_PROFILE=nrm_ha flash
+idf.py -B build/H300 -D MOUNT_PROFILE=H300 flash
 ```
 
 ### BFT
@@ -89,8 +89,15 @@ structure and how to run individual cases.
 ## Documentation
 
 - [CLAUDE.md](CLAUDE.md) — project rules and development guidelines.
+- [docs/README.md](docs/README.md) — navigation and directory responsibilities.
+- [docs/WORKFLOW.md](docs/WORKFLOW.md) — canonical development workflow.
+- [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) — build/flash/test procedures.
+- [docs/VALIDATION.md](docs/VALIDATION.md) — validation summary.
 - [docs/PRODUCT_AND_ARCHITECTURE.md](docs/PRODUCT_AND_ARCHITECTURE.md) — product, domain and architecture.
-- [docs/PROTO01_SPECIFICATION.md](docs/PROTO01_SPECIFICATION.md) and [docs/PROTO01_COMMON.md](docs/PROTO01_COMMON.md) — the mount wire protocol.
+- [Global roadmap](https://github.com/nmarsollier/mount_panel/blob/main/docs/ROADMAP.md) — authoritative in `mount_panel` (relocated from this repository).
+- [docs/adr/](docs/adr/) — architecture decision records (D01–D37).
+- [docs/specifications/PROTO01_SPECIFICATION.md](docs/specifications/PROTO01_SPECIFICATION.md) and [docs/specifications/PROTO01_COMMON.md](docs/specifications/PROTO01_COMMON.md) — the mount wire protocol.
+- [docs/audit/ASTRO01_AUDIT.md](docs/audit/ASTRO01_AUDIT.md) — historical audit.
 - [test/README.md](test/README.md) — test suites and profiles.
-- [docs/TMC.md](docs/TMC.md) — TMC2209 driver.
-- [docs/MOTOR_17HM19-1684S.md](docs/MOTOR_17HM19-1684S.md) — stepper motor.
+- [docs/reference/TMC.md](docs/reference/TMC.md) — TMC2209 driver.
+- [docs/reference/MOTOR_17HM19-1684S.md](docs/reference/MOTOR_17HM19-1684S.md) — stepper motor.

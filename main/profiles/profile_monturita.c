@@ -2,7 +2,7 @@
  *
  * Monturita: link-time data for a German equatorial mount.
  */
-#include "mount_profile.h"
+#include "profiles.h"
 
 const MountProfile mount_profile = {
     .id = "monturita",
@@ -14,6 +14,9 @@ const MountProfile mount_profile = {
     .full_step_deg = 1.8f,
     .gear_ratio = 4.0f,
     .max_slew_dps = 10.0f,
+    .max_continuous_dps = 2.5f,
+    .max_manual_dps = 2.0f,
+    .continuous_mres_dps = 3.0f,
 
     .axes = {
         [AXIS_RA] = {

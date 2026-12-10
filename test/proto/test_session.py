@@ -1,68 +1,56 @@
-"""SESSION — a long mixed session stays coherent (tracking + guide + goto + park)."""
+"""SESSION — a long mixed mechanical session stays coherent (MOUNT v4).
+
+The session exercises the mechanical operations available over the wire — a maintained
+tracking session, a signed timed correction, finite positioning, park/unpark and a return to
+the existing origin — without astronomical site/time, celestial guide directions or tracking
+modes (those live in the gateway, D06/D08/D34).  Tracking toward a narrowed operational limit
+is covered by test_trk.py (E508) and test_limits.py (E511), so it is not repeated here.
+"""
 import pytest
 
-from conftest import (move_dec_off_pole, setup_site_time, wait_not_moving,
-                     wait_tracking, _home_timeout)
+from conftest import home_to_origin, wait_not_moving
 
-SIDEREAL_DPS = 0.004178074   # sidereal tracking rate (deg/s)
+# Representative mechanical velocities (deg/s).  The exact sidereal/guide rate is chosen by
+# the gateway; the firmware executes whatever signed base/correction velocity is admitted.
+TRACK_DPS = 0.004
+GUIDE_DPS = 0.5
+
+
+@pytest.fixture(autouse=True)
+def _unpark(proto):
+    yield
+    st = proto.state()
+    if st["state"] == "parked":
+        proto.unpark()   # UNPARK is admitted only from PARKED (D28)
 
 
 def test_prolonged_mixed_session(proto):
-    """Tracking + guide + small goto + cancel + park, staying coherent."""
-    setup_site_time(proto)
-
-    move_dec_off_pole(proto)          # DEC guide is invalid at the pole on a fork
-    proto.control(tracking="sidereal")
-    wait_tracking(proto, "sidereal")
-
-    # A realistic guide rate (0.5 x sidereal) stays within the tracking
-    # resolution's pulse budget; a rate that would need a coarser resolution is
-    # rejected by the microstepping contract, so it must be set before tracking.
-    proto.config_set(guide_rate_dec=SIDEREAL_DPS * 0.5)
-    proto.action("guide", direction="north", duration_ms=300)
-
-    proto.action("goto", ra=6.0, dec=-60.0, speed=4)
-    wait_not_moving(proto)
-    assert proto.state()["tracking"] == "sidereal", "tracking lost after goto"
-
-    proto.action("stop")
-    proto.action("park")
-    assert proto.state()["at_park"] is True
-    proto.action("unpark")
-    assert proto.state()["at_park"] is False
-
+    """Tracking + signed correction + finite positioning + park + return to origin."""
+    proto.tracking(TRACK_DPS, 0.0)
     st = proto.state()
-    proto.action("home")
-    wait_not_moving(proto, timeout=_home_timeout(proto, st))
+    assert st["state"] == "tracking"
+    assert st["tracking_maintained"] is True
 
+    # A signed timed correction composes with the base without ending the session (E512).
+    proto.pulse_guide("dec", GUIDE_DPS, 300)
+    st = proto.state()
+    assert st["state"] == "tracking", "tracking lost during a timed correction"
+    assert st["tracking_maintained"] is True
 
-@pytest.mark.modify_limits
-def test_tracking_stops_at_test_limit(proto):
-    """Tracking toward an interior test limit stops there, without passing it."""
-    import time
-    from conftest import axis_position
-
-    setup_site_time(proto)
-    proto.action("home")
+    # End tracking, then finite positioning to a signed destination.
+    proto.tracking_stop()
+    proto.slew_to(6.0, -30.0)
     wait_not_moving(proto)
-    proto.control(manual_ra_dps=2.0)
-    time.sleep(3.0)
-    proto.control(manual_ra_dps=0.0)
-    wait_not_moving(proto)
-    proto.action("limits", param="set_ra_right")
-    limit = axis_position(proto)["ra_deg"]
+    st = proto.state()
+    assert abs(st["ra_deg"] - 6.0) < 0.05, f"RA {st['ra_deg']} != 6.0"
+    assert abs(st["dec_deg"] - (-30.0)) < 0.05, f"DEC {st['dec_deg']} != -30.0"
 
-    proto.control(manual_ra_dps=-2.0)
-    time.sleep(3.0)
-    proto.control(manual_ra_dps=0.0)
-    wait_not_moving(proto)
+    proto.stop()
+    proto.park()
+    assert proto.state()["state"] == "parked"
+    proto.unpark()
+    assert proto.state()["state"] != "parked"
 
-    proto.control(tracking="sidereal")
-    time.sleep(3.0)
-    pos = axis_position(proto)
-    assert pos["ra_deg"] <= limit + 0.1, \
-        f"tracking passed the test limit {limit:.2f}° (now {pos['ra_deg']:.2f}°)"
-    proto.control(tracking="none")
-    # Restaura el límite de prueba (vuelve a fábrica — limitación documentada en
-    # ma04_position_drift.txt; el protocolo no permite restaurar límites arbitrarios).
-    proto.action("limits", param="clear_limits")
+    # Return to the existing origin (never redefines HOME).
+    home_to_origin(proto)
+    assert proto.state()["at_home"] is True

@@ -21,6 +21,7 @@ class ProfileSnapshot(C.Structure):
         ("full_step_deg", C.c_float),
         ("gear_ratio", C.c_float),
         ("max_slew_dps", C.c_float),
+        ("max_continuous_dps", C.c_float),
         ("slew_accel_dps2", C.c_float),
         ("slew_decel_dps2", C.c_float),
         ("slew_gentle_distance_deg", C.c_float),

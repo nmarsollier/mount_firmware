@@ -13,16 +13,31 @@
 
 #include <math.h>
 #include <stdio.h>
+#include <string.h>
 
 #include "nvs.h"
-#include "utils/utils.h"
 
 #include "esp_log.h"
 
 static const char *TAG = "MOTORS_LIMITS";
 
+/* Reinterpret a float's bits as a uint32 for NVS storage without invoking
+ * undefined behavior (memcpy, not a pointer-cast). */
+static uint32_t float_to_uint32(float value) {
+    uint32_t result;
+    memcpy(&result, &value, sizeof(float));
+    return result;
+}
+
+/* Reinterpret a stored uint32 back into a float. */
+static float uint32_to_float(uint32_t value) {
+    float result;
+    memcpy(&result, &value, sizeof(float));
+    return result;
+}
+
 /* Per-profile NVS namespace (NVS namespaces are ≤ 15 chars).  "lim_" + profile
- * id: "lim_nrm-ha" (10), "lim_bft" (7), "lim_monturita" (13). */
+ * id: "lim_H300" (8), "lim_bft" (7), "lim_monturita" (13). */
 static const char *limits_namespace(void) {
     static char ns[16];
     snprintf(ns, sizeof(ns), "lim_%s", mount_profile.id);
@@ -168,140 +183,33 @@ void motors_limits_save(void) {
     nvs_close(h);
 }
 
-/* ── Runtime setters ─────────────────────────────────────── */
-
-/*
- * Each setter stops the mount and keeps command admission CLOSED while it reads
- * the position and writes the new limit, so a concurrent command cannot start
- * against a half-updated limit set.  Admission is reopened only after the write
- * (and, where applicable, the persistence) has completed.
- */
-
-/* Re-establish HOME at the current position and clear position uncertainty. */
-bool motors_set_current_as_home(void) {
+/* Set explicit operational limits from a complete four-limit candidate (CONFIG_LIMITS,
+ * C.6).  Admitted from REST and PARKED (configuration, not motion — a success from PARKED
+ * preserves PARKED); rejected from SLEWING, TRACKING and ERROR (the fault is preserved).
+ * Validates finite, ordered and within the per-axis mechanical envelope before applying or
+ * persisting anything (atomic rejection).  Returns MOTOR_ERR_NOT_READY when not at rest or
+ * parked and MOTOR_ERR_OUT_OF_RANGE on an invalid candidate.  The generator limits are
+ * re-applied at the next motion (no motion runs at REST or PARKED). */
+MotorResultCode motors_set_limits(float ra_min, float ra_max, float dec_min, float dec_max) {
     if (!motors_control_lock()) {
-        return false;
+        return MOTOR_ERR_HARDWARE_ERROR;
     }
-    if (motors_stop_and_wait() != MOTOR_OK) {
-        /* Never re-zero the counters if the stop did not confirm rest — the
-         * motion task may still be running and would clobber the reference. */
+    if (motors_status_is_error(motors_state.status)) {
         motors_control_unlock();
-        return false;
+        return MOTOR_ERR_HARDWARE_ERROR;
     }
-    portENTER_CRITICAL(&motors_state_lock);
-    if (motors_state.status != MOTORS_STATUS_ERROR) {
-        motors_state.ra_steps  = 0;
-        motors_state.dec_steps = 0;
-        motors_state.status = MOTORS_STATUS_READY;
-        /* The operator just re-established the physical origin, so the counters
-         * are trustworthy again — but only clear uncertainty when no concurrent
-         * ERROR invalidated the reference. */
-        motors_state.position_uncertain = false;
-    }
-    portEXIT_CRITICAL(&motors_state_lock);
-    /* The generator is the authority over position: re-reference it too. */
-    gen_hw_set_executed(AXIS_RA, 0);
-    gen_hw_set_executed(AXIS_DEC, 0);
-    motors_limits_save();
-    bool ok = motors_admission_open();
-    motors_control_unlock();
-    return ok;
-}
-
-/* Set the RA left limit at the current position. */
-bool motors_set_current_as_ra_left_limit(void) {
-    if (!motors_control_lock()) {
-        return false;
-    }
-    if (motors_stop_and_wait() != MOTOR_OK) {
+    if (motors_state.status != MOTORS_STATUS_READY
+        && motors_state.status != MOTORS_STATUS_PARKED) {
         motors_control_unlock();
-        return false;
+        return MOTOR_ERR_NOT_READY;
     }
-    float pos = motors_get_ra_deg();
-    bool ok = apply_limits_if_valid(pos, motors_state.limits.ra_max,
-                                    motors_state.limits.dec_min, motors_state.limits.dec_max);
-    if (!motors_admission_open()) {
-        ok = false;
+    bool ok = apply_limits_if_valid(ra_min, ra_max, dec_min, dec_max);
+    /* A concurrent fault (terminal) is distinguished from an ordinary invalid candidate:
+     * the limits were never modified, but the failure is a hardware fault, not a rejection. */
+    if (!ok && motors_status_is_error(motors_state.status)) {
+        motors_control_unlock();
+        return MOTOR_ERR_HARDWARE_ERROR;
     }
     motors_control_unlock();
-    return ok;
-}
-
-/* Set the RA right limit at the current position. */
-bool motors_set_current_as_ra_right_limit(void) {
-    if (!motors_control_lock()) {
-        return false;
-    }
-    if (motors_stop_and_wait() != MOTOR_OK) {
-        motors_control_unlock();
-        return false;
-    }
-    float pos = motors_get_ra_deg();
-    bool ok = apply_limits_if_valid(motors_state.limits.ra_min, pos,
-                                    motors_state.limits.dec_min, motors_state.limits.dec_max);
-    if (!motors_admission_open()) {
-        ok = false;
-    }
-    motors_control_unlock();
-    return ok;
-}
-
-/* Set the DEC left limit at the current position. */
-bool motors_set_current_as_dec_left_limit(void) {
-    if (!motors_control_lock()) {
-        return false;
-    }
-    if (motors_stop_and_wait() != MOTOR_OK) {
-        motors_control_unlock();
-        return false;
-    }
-    float pos = motors_get_dec_deg();
-    bool ok = apply_limits_if_valid(motors_state.limits.ra_min, motors_state.limits.ra_max,
-                                    pos, motors_state.limits.dec_max);
-    if (!motors_admission_open()) {
-        ok = false;
-    }
-    motors_control_unlock();
-    return ok;
-}
-
-/* Set the DEC right limit at the current position. */
-bool motors_set_current_as_dec_right_limit(void) {
-    if (!motors_control_lock()) {
-        return false;
-    }
-    if (motors_stop_and_wait() != MOTOR_OK) {
-        motors_control_unlock();
-        return false;
-    }
-    float pos = motors_get_dec_deg();
-    bool ok = apply_limits_if_valid(motors_state.limits.ra_min, motors_state.limits.ra_max,
-                                    motors_state.limits.dec_min, pos);
-    if (!motors_admission_open()) {
-        ok = false;
-    }
-    motors_control_unlock();
-    return ok;
-}
-
-/* Reset limits to factory defaults and persist. */
-bool motors_limits_reset(void) {
-    if (!motors_control_lock()) {
-        return false;
-    }
-    if (motors_stop_and_wait() != MOTOR_OK) {
-        /* Never reset the limits if the stop did not confirm rest — the motion
-         * task may still be running and would race the write. */
-        motors_control_unlock();
-        return false;
-    }
-    portENTER_CRITICAL(&motors_state_lock);
-    if (motors_state.status != MOTORS_STATUS_ERROR) {
-        limits_load_defaults();
-    }
-    portEXIT_CRITICAL(&motors_state_lock);
-    motors_limits_save();
-    bool ok = motors_admission_open();
-    motors_control_unlock();
-    return ok;
+    return ok ? MOTOR_OK : MOTOR_ERR_OUT_OF_RANGE;
 }

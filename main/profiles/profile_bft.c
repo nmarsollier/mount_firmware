@@ -2,7 +2,7 @@
  *
  * BFT: link-time data for a fork equatorial mount.
  */
-#include "mount_profile.h"
+#include "profiles.h"
 
 const MountProfile mount_profile = {
     .id = "bft",
@@ -11,9 +11,12 @@ const MountProfile mount_profile = {
     .geometry = GEOMETRY_FORK,
     .ra_reference_offset_deg = 0.0f,
 
-    .full_step_deg = 1.8f,
+    .full_step_deg = 0.9f,
     .gear_ratio = 500.0f,
     .max_slew_dps = 4.0f,
+    .max_continuous_dps = 2.5f,
+    .max_manual_dps = 2.0f,
+    .continuous_mres_dps = 3.0f,
 
     .axes = {
         [AXIS_RA] = {

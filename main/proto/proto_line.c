@@ -1,5 +1,5 @@
 /* Proto — proto_line.c — CSV line framing (pure, no ESP-IDF). */
-#include "proto_line.h"
+#include "proto_internal.h"
 
 #include <string.h>
 
