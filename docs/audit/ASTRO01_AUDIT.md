@@ -7095,11 +7095,12 @@ remains a later stage.
 ### K.3.142 ASTRO01.7.5.5 — GO-CP1 (MOUNT v4 gateway protocol migration) implemented [gateway Go proto + tests]
 
 **Status:** GO-CP1 — **MOUNT v4 protocol migration** — implemented in the Go gateway
-(`~/Dev/mount_panel`), pending owner validation. The corrected GO-CP0 architecture is owner-approved
+(`~/Dev/mount_panel`) and **owner-validated** (build, vet, focused and full race-enabled regression all
+pass). The corrected GO-CP0 architecture is owner-approved
 (the detailed analysis lives in the gateway's own documentation at
 `mount_panel/docs/analysis/ASTRO01_GOCP0_GATEWAY_MIGRATION_ANALYSIS.md`); the MOUNT v4 firmware remains
 frozen. No A3 removal, no `opMu`, no consumer redesign, no astronomical or accessory change;
-GO-CP2…GO-CP5 are not begun.
+GO-CP2 is implemented (K.3.143); GO-CP3…GO-CP5 are not begun.
 
 **Protocol migration (`internal/mountproto/`).** `ProtoVersion` 3→4 (handshake + validation);
 `CmdTrackingStart` (id 6) renamed `CmdTracking`, `CmdTrackingUpdate` (id 7) removed, every other id
@@ -7130,6 +7131,338 @@ GO-CP2 replacement); CAPS/STATE/CONFIG_GET layouts, result codes, precision, tra
 replay semantics and authorization renewal. GO-CP1 is not closed before owner validation; operational
 deployment remains deferred to the coordinated activation stage (ASTRO01.7.6); ASTRO01.7.7 remains a
 later stage.
+
+### K.3.143 ASTRO01.7.5.5 — GO-CP2 (`opMu` replaces A3) implemented [gateway Go coordination]
+
+**Status:** GO-CP2 — **centralized device operation serialization** — implemented in the Go gateway
+(`~/Dev/mount_panel`) and **owner-validated**. The `opMu` architecture is owner-approved (GO-CP0 §3–§4);
+the MOUNT v4 firmware remains frozen. No consumer redesign (GO-CP3), no astronomical/accessory/firmware
+change; GO-CP3 is implemented (K.3.144); GO-CP4…GO-CP5 are not begun.
+
+**`opMu` replaces A3.** One `opMu sync.Mutex` per mount serializes every firmware round-trip (public
+commands, authorization renewal, fresh STATE/CONFIG_GET, connect/disconnect). Lock order `opMu → reqMu →
+mu` (operations) / `opMu → mu` (disconnect); `configMu → mu` and `limitsMu` retained, nested under `opMu`
+on the mutation paths that also issue commands. A valid cache hit never acquires `opMu`; `reqMu`
+(`internal/proto/csv.go`) is demoted to transport data-integrity.
+
+**Removed A3 mechanisms.** `intentEpoch`, `stopPendingCount`, `beginInvalidation`, `beginStop`,
+`finishStop`, `stopPending`, `admissionHook`, `motionHooks`, `errIntentInvalidated`, the
+`captureMotionIntent` epoch/stop gate, and the `reconcileTrackingEnable`/`reconcileTrackingDisable`
+INVALID_STATE re-reads. The transport `Admit`/`OnResponse` hooks are removed; the authorization
+publication is a direct, session-bound write under `opMu` (the `m.conn == c` guard remains the
+obsolete-outcome check). The hook infrastructure is removed **completely**: the `mountproto.RequestHooks`
+type and the `hooks ...RequestHooks` parameters on every command builder are gone, the transport's
+`RoundTripRequest` (with its `admit`/`onResponse` plumbing) is removed (`proto.CSVClient` now exposes
+only `RoundTrip`/`RoundTripAudited`), and `Mount.stateConfig` (dead code) is removed.
+
+**Lifecycle invariants.** Session/auth identities are captured after `opMu`; an obsolete worker cannot
+issue or publish against a replacement session. Session-error teardown does not re-acquire `opMu`
+(`onSessionError` → `disconnectLocked`); `watch`/`Disconnect` acquire `opMu` without holding `mu`. No
+path waits under `opMu` for a cache refresh, worker or physical movement. Compound operations hold `opMu`
+across their whole sequence and read fresh via `loadStateLocked`/`loadConfigLocked`; the public read path
+keeps the snapshot cache with an `opMu`-acquiring loader; `statecache` is unchanged.
+`closeContinuousForFinite` and the AbortSlew safety conditions are retained (GO-CP3).
+
+**Regression.** Authorization publication re-expressed against the direct-write API; A3-specific tests
+removed; `TestStopSerializesBehindHeldOperation` asserts a global STOP queues behind a held operation;
+`TestAbortSlewSerializesBeforeGlobalStop` asserts the full AbortSlew tracking-restoration sequence is
+serialized under `opMu` (no STOP between the verified post-stop STATE and the restoration TRACKING, no
+obsolete restoration — the E530 guarantee); `TestHandshakeRejectsV3Proto` asserts a MOUNT v3 firmware
+answering the v4 handshake with result OK but proto 3 is refused.
+
+**Executed (hardware-free).** `go build ./...`, `go vet ./...`, `go test ./...` and `go test -race
+./...` all pass (no data races). No firmware host tests, no hardware/CDC, no real-device Alpaca
+integration. GO-CP2 is owner-validated.
+
+### K.3.144 ASTRO01.7.5.5 — GO-CP3 (consumer simplification) implemented [gateway Go]
+
+**Status:** GO-CP3 — **consumer simplification** — implemented in the Go gateway (`~/Dev/mount_panel`)
+and **owner-validated**. No firmware change, no `opMu` redesign, no new mechanical business-rule layer,
+no astronomical change; GO-CP4 is implemented (K.3.145); GO-CP5 is not begun.
+
+**Removed mechanical orchestration.** `closeContinuousForFinite` (the v3 "TRACKING_STOP → re-observe →
+re-plan" close-first compound) is deleted; `SlewTo` is one plan + one command. The plan runs once; an
+unreachable destination returns `ResultOutOfRange` "target unreachable" with no command issued, so a
+rejected GOTO leaves the maintained session intact. The command is selected from the maintained intent
+`trackingState(s)`: `SlewAndTrack` when maintained, else `SlewTo`.
+
+**E532 / E533.** Resolved: `MoveAxisBy` and `FindHome` are single `SLEW_TO` (no close-first, no implicit
+tracking restoration), admitted by the firmware from REST or TRACKING; behaviour unchanged.
+
+**E534.** The public `Slewing` derivation `slewingState` now returns true for finite positioning or an
+active manual MoveAxis component; maintained base tracking alone and PulseGuide alone do not imply
+slewing. `trackingState` remains derived from `tracking_maintained`. One predicate serves `Slewing()`,
+`DeviceState().Slewing` and the movement-history `Moving` flag.
+
+**Arrival-time prediction — remaining integration consideration.** Go predicts the mechanical
+destination from its earlier STATE observation while the firmware plans from the executed post-stop
+position; the single-plan (no close-first) does **not** guarantee unchanged-or-better arrival
+prediction. This is a remaining integration-accuracy consideration (GO-CP5), not a claim; no speculative
+compensation.
+
+**`SetTracking` / `SetTrackingRate`.** Already simplified in GO-CP2; no further change (the fresh-STATE
+short-circuits are public idempotence, preserved).
+
+**Regression.** New `internal/mount/slew_test.go` (GOTO command selection from REST/maintained/manual/
+PulseGuide with no close-first; unreachable GOTO from maintained tracking issues no motion; HOME exact
+SLEW_TO(0,0) wire; relative positioning during tracking; PARK without redundant STOP; E534 predicate)
+plus two tracking-rate tests; existing regressions preserved.
+
+**Executed (hardware-free).** `go build ./...`, `go vet ./...`, `go test -count=1 ./...` and `go test
+-race -count=1 ./...` all pass; `go test -c -tags integration` compiles `./test/alpaca/` and `./test/cdc/`
+(no real-device execution). No firmware host suites. GO-CP3 is owner-validated.
+
+### K.3.145 ASTRO01.7.5.5 — GO-CP4 (functional and integration regression consolidation) implemented [gateway Go]
+
+**Status:** GO-CP4 — **regression consolidation** — implemented in the Go gateway (`~/Dev/mount_panel`)
+and **owner-validated**. Test and documentation work plus one owner-directed production correction; no
+firmware change, no `opMu` redesign, no unrelated refactor; GO-CP5 is implemented (K.3.146).
+
+**§7 — local authorization invalidation after finite positioning.** All three finite-positioning
+consumers — `SlewTo` (SLEW_TO/SLEW_AND_TRACK), `MoveAxisBy` (SLEW_TO) and `FindHome` (SLEW_TO(0,0)) —
+now call `clearAuth` after a successful admission (the firmware invalidates the manual authorization on
+admission; the v3 close-first had cleared it and GO-CP3 dropped it), preserving authorizations on
+rejection. Regressions seed `authID` and assert cleared-on-success / preserved-on-rejection.
+
+**Historical regression traceability.** Firmware host/proto/proto_unit scenarios are classified against
+their Go equivalents: Retained (firmware-owned mechanical proofs), Migrated (C/Python functional → Go
+Alpaca/unit), Covered-by-equivalent, Split, Superseded (v3 close-first / TrackingStart / E534), and Pending
+(hardware/bench, GO-CP5). No historical test is deleted before its equivalent is validated.
+
+**Alpaca gap-fill.** Added `TestGotoDuringManualMovement` and `TestGotoDuringGuiding` (GOTO during an
+active manual correction / timed correction, SLEW_AND_TRACK preserves the maintained base). Compiled
+under `-tags integration`; execution is owner-side (GO-CP5). CDC stays transport/lifecycle-focused; the
+frontend pure-logic suite covers site/status/joystick/focuser/sensor/E535 (no new framework).
+
+**Executed (hardware-free).** `go build ./...`, `go vet ./...`, `go test -count=1 ./...` and `go test
+-race -count=1 ./...` all pass (17 test-bearing packages, no data races); `node --test` (frontend) 27/27;
+`go test -c -tags integration` compiles `./test/alpaca/` and `./test/cdc/` (compiled-only). Firmware host
+suites and real-device integration are owner-side. GO-CP4 is owner-validated.
+
+### K.3.146 ASTRO01.7.5.5 — GO-CP5 (final gateway audit and integration readiness) implemented [gateway Go audit + tests + docs]
+
+**Status:** GO-CP5 — **final audit and integration readiness** — implemented, pending owner validation.
+Audit, regression-strengthening and integration-campaign documentation only; no production change, no
+firmware change. ASTRO01.7.5.5 is not fully validated while integrated execution remains pending.
+
+**Final architecture audit (source-verified).** Mechanical business rules firmware-owned; astronomical
+planning and operation intent Go-owned; MOUNT v4 protocol matches the spec; A3 fully removed; every
+round-trip under `opMu` with `opMu`-independent cache hits; no recursive locking/worker deadlock; renewal
+captures identities under `opMu`; obsolete sessions isolated; PERF01 preserved; no redundant orchestration;
+E530/E532/E533/E534 match recorded evidence; finite-positioning admission invalidates local manual
+authorizations consistently. No substantive defect found.
+
+**Regression strengthening.** `TestAbortSlewSerializesBeforeGlobalStop` is deterministic (the arbitrary
+`time.After` removed); the exact wire `2,1 → 13,2 → 2,3 → 6,4 → 13,5` proves the concurrent global STOP
+cannot interleave between the verified post-stop STATE and the restoration TRACKING and no obsolete
+restoration follows. `TestGotoDuringManualMovement` records its known liveness limitation explicitly.
+
+**Traceability + campaign.** Historical scenarios are classified (executed/owner-validated, agent-executed
+hardware-free, compiled-only, pending real-device, superseded, known limitations). An ordered owner-executed
+integration campaign is documented (Monturita → NRM-HA → BFT): flash → firmware CDC comm → supervised CDC
+motion → Go CDC → Go Alpaca → Wails UI, with per-stage commands, prerequisites, HOME/`position_uncertain`
+preservation, motion/non-motion separation, abort criteria and acceptance evidence.
+
+**Executed (hardware-free).** `go build ./...`, `go vet ./...`, `go test -count=1 ./...` and `go test
+-race -count=1 ./...` all pass (17 packages, no data races); `node --test` (frontend) 27/27; integration
+packages compile (`-tags integration`, compiled-only). No hardware/serial/CDC/Alpaca execution by the
+agent. GO-CP5 is not closed before owner acceptance.
+
+### K.3.147 ASTRO01.7.5.5 — firmware CDC v3→v4 test-contract corrections (owner CDC campaign) [CDC tests + docs; firmware/Go frozen]
+
+**Status:** CDC test corrections only, driven by the owner's real-device CDC validation campaign. The
+production firmware (CP1–CP6) and the gateway (GO-CP1–GO-CP5) remain frozen; no flashing, serial/CDC
+execution, hardware, Git, SQL or user-data change by the agent. The owner executes the corrected CDC
+suites across all three profiles.
+
+**Campaign evidence.** Monturita and BFT produced identical results — **122 passed, 4 failed, 7 skipped
+(out of 133 collected)**; all four failures are superseded v3 test expectations, not firmware defects.
+
+**Corrections (superseded v3 business rule → approved v4 rule):**
+
+1. `test_capabilities.py::test_capabilities_identity` — `caps["proto"] == 3` → **`== 4`** (MOUNT v4
+   handshake); all profile identity assertions preserved.
+2. `test_move_axis_continuous.py::test_slew_to_rejected_during_move_axis` →
+   **`test_slew_to_admitted_during_move_axis`** — a valid SLEW_TO during active manual movement is now
+   **admitted** (D28/v4): it terminates the manual session, invalidates its renewable authorization (a
+   renewal with the originating id returns `13`), reaches the requested destination and does not restore
+   previous tracking. The obsolete `INVALID_STATE` rejection and the now-unused import were removed.
+3. `test_prk.py::test_parked_rejects_tracking_stop` → **`test_tracking_stop_from_parked_is_noop`** —
+   TRACKING_STOP from PARKED is a **successful no-op** (CP4): PARKED, the mechanical position, the
+   reference validity (`position_uncertain`) and the previous operation outcome (`termination_reason`)
+   are all preserved.
+4. `test_trk_preserve.py::test_manual_cancellation_preserves_timed_correction` (historical E512) →
+   replaced by two tests. **`test_nonzero_move_axis_cancels_timed_guiding`** — a valid nonzero MoveAxis
+   cancels the active timed correction on both axes while preserving the maintained base tracking, and a
+   subsequent zero MoveAxis cancels only the selected manual component without restoring the cancelled
+   guide (CP2/D22). **`test_zero_move_axis_preserves_active_guide`** — a zero MoveAxis with no active
+   manual component does not cancel an active timed correction (the E512 remnant preserved in its correct
+   form). The module docstring now states the manual/timed mutual exclusion.
+
+**Additional review.** The remaining collected CDC fixtures (`test_limits`, `test_gui`, `test_actions`,
+`test_ref`, `test_stp`, `test_session`, `test_man`, `test_guide_effect`, `test_state`, `test_val`) were
+inspected for obsolete v3 admission expectations (SLEW_TO/SLEW_AND_TRACK from TRACKING, TRACKING_STOP
+REST/PARKED no-op, UNPARK rejection, CONFIG_LIMITS from PARKED, MoveAxis-cancels-guide) against the
+approved v4 matrix and the host regressions; no further superseded expectations were found. The deferred
+astronomical files (`test_got*`, `test_mer`, `test_cfg`) remain excluded from collection.
+
+**Executed.** Python syntax check of the four corrected files only; no CDC/serial/hardware execution, no
+host regression, no gateway build.
+
+**Preserved.** D01–D37, REF02, AST-000, SAFE-002, PROTO01 (v4), PERF01; the v4 admission matrix and the
+corresponding host regressions (K.3.133–K.3.141) are the authoritative mechanical contract the CDC suite
+now reflects. ASTRO01.7.5.5 remains open pending the owner's three-profile CDC execution.
+
+### K.3.148 ASTRO01.7.5.5 — Go integration fixture correction (owner firmware CDC validation) [gateway Go test fixtures + docs]
+
+**Status:** gateway test-fixture correction only. Production firmware and gateway code remain frozen; no
+firmware change, no hardware/serial/CDC/Alpaca execution, no flashing, Git, SQL or user-data change by the
+agent. The owner executes the corrected integration suites.
+
+**Firmware CDC validation (owner-executed).** The firmware Python CDC validation passed across all three
+profiles (NRM-HA, BFT, Monturita): **129 passed, 7 intentional skips, zero failures per profile**.
+
+**Go CDC fixture correction.** The first Go CDC communication run exposed one stale v3 assertion —
+`test/cdc/client_test.go` `TestHandshakeCaps` asserted `proto = 3`; corrected to `proto = 4` (the MOUNT v4
+handshake). A review of the remaining `test/cdc/` and `test/alpaca/` fixtures against the v4 contract and
+public operation semantics found no further obsolete command/wire expectations; stale "A3"/"MOUNT v3"
+comment references were corrected (`test/cdc/setup_test.go`, `test/cdc/renewal_test.go`,
+`test/alpaca/limits_test.go`, `test/alpaca/session_test.go`). Production code unchanged; no assertion
+weakened.
+
+**Executed (hardware-free).** `go build ./...`, `go vet ./...`, `go test -count=1 ./...` and `go test
+-race -count=1 ./...` all pass (17 packages, no data races); `node --test` (frontend) 27/27;
+`go test -c -tags integration` compiles `./test/cdc/` and `./test/alpaca/` (compiled-only). No
+hardware/serial/CDC/Alpaca execution by the agent.
+
+### K.3.149 ASTRO01.7.5.5 — Alpaca UTC fixture correction (owner Alpaca integration) [gateway Go test fixtures + docs]
+
+**Status:** gateway test-fixture correction only. Production firmware and gateway code remain frozen; no
+production change, no firmware change, no hardware/serial/CDC/Alpaca execution, no flashing, Git, SQL or
+user-data change by the agent. The owner repeats the full Alpaca integration suite on Monturita.
+
+**Observed.** The first full Alpaca integration execution on Monturita failed setup on a common UTC
+rejection: `PUT utcdate → ErrorNumber=1025, "invalid UTC 2026-09-28T02:00:00"`. `TestUTCDateReadsBackMount`,
+`TestUTCDateAdvances`, `TestTrackingKeepsRAStable` and `TestTrackingProlongedWithQueries` passed.
+
+**Root cause (fixture defect, not production).** The shared fixture sent a bare ISO 8601 timestamp without
+the required `Z` UTC designator; the gateway's `utcLayout` (`"2006-01-02T15:04:05Z"`) and the already-passing
+`testUTC` (`"2020-01-01T00:00:00Z"`) both require `Z`, and the ASCOM Alpaca UTCDate contract requires it.
+The gateway's strict parse (rejecting a non-UTC timestamp as invalid value 1025) is correct.
+
+**Correction.** `setupUTC` / `setupUTCPlus4h` constants (with `Z`) replace the ~11 duplicated no-`Z` literals
+across `setup_test.go`, `cfg_test.go`, `got_sites_test.go`, `mer_test.go`, `ref_test.go`, `stp_test.go`.
+The deterministic astronomical epoch is preserved; the invalid-date rejection test (`not-a-date`) is
+unchanged; no assertion weakened.
+
+**Executed (hardware-free).** `go build ./...`, `go vet ./...`, `go test -count=1 ./...` and `go test
+-race -count=1 ./...` all pass (17 packages, no data races); `node --test` (frontend) 27/27;
+`go test -c -tags integration` compiles `./test/alpaca/` and `./test/cdc/` (compiled-only). No
+hardware/serial/CDC/Alpaca execution by the agent.
+
+### K.3.150 ASTRO01.7.5.5 — Monturita Alpaca final corrections (owner Alpaca integration) [gateway Go test fixtures + docs]
+
+**Status:** test-fixture correction and classification only. Production firmware and gateway code remain
+frozen; no production change, no hardware/serial/CDC/Alpaca execution by the agent. The owner repeats the
+affected Alpaca scenarios.
+
+**Evidence.** The full Monturita Alpaca suite completed in 527.095 s with two failures; all other executed
+scenarios passed (GOTO, meridian, maintained tracking, manual movement, guiding, HOME, PARK, AbortSlew,
+prolonged mixed sessions).
+
+**Finding 1 — FindHome admission.** `TestFindHomeMidGoto` was corrected to the v4 contract: FindHome
+(`SLEW_TO(0,0)`) is rejected during an active finite positioning operation (1035), the original GOTO is
+undisturbed, AbortSlew terminates it, a subsequent FindHome succeeds, and HOME does not restore tracking.
+Production `FindHome` is unchanged (no implicit STOP/AbortSlew).
+
+**Finding 2 — snapshot invalidation.** The cleanup's `atpark` read returned `ErrSnapshotInvalidated` (E288,
+1025). Source evidence: `readState` returns it when `statecache.Get` observes a generation change during a
+read while the session stays valid; `readErrorNumber` maps it to 1025 (the approved E288 mutation-
+invalidation distinction, not a false 1027). The renewal worker (still running after MoveAxis) is the
+trigger. Classification: **expected session invalidation (E288), not a production concurrency defect** —
+opMu serialization, snapshot publication and invalidation are correct. Recorded as a remaining semantic
+consideration (a normal single-read query surfaces a transient cache invalidation as "invalid value";
+whether to add a bounded internal retry is an owner decision). `TestMutationInvalidationNotDisconnected`
+was strengthened to document the E288 retriable contract.
+
+**Executed (hardware-free).** `go build ./...`, `go vet ./...`, `go test -count=1 ./...` and `go test
+-race -count=1 ./...` all pass (17 packages, no data races); `node --test` (frontend) 27/27;
+`go test -c -tags integration` compiles `./test/alpaca/` and `./test/cdc/` (compiled-only). No
+hardware/serial/CDC/Alpaca execution by the agent.
+
+### K.3.151 ASTRO01.7.5.5 — PERF01 acquisition/publication correction (owner-approved increment) [gateway Go production + tests + docs]
+
+**Status:** implemented, pending owner validation. The owner-approved minimal correction to the confirmed
+read-path race; no firmware change, no unrelated refactor, no hardware execution by the agent.
+
+**Evidence.** The latest Monturita run (527.113 s) had one failure — `TestMoveTwoAxesDuringMaintainedTracking`
+cleanup `atpark` read returned `ErrSnapshotInvalidated` (1025); the prior two scenarios now pass. Recurrent
+cross-scenario failure.
+
+**Confirmed root cause.** `opMu` serialized only the firmware round-trip, not the complete cache
+acquisition/publication lifecycle: `statecache.Get` captured `l.gen` (under the cache mutex) before `loadState`
+acquired `opMu`, and a command's `invalidateState` (under `opMu`) could land in that gap (or between
+`opMu.Unlock` and the commit), so the read observed `l.gen != generation` at publication and returned
+`ErrSnapshotInvalidated`. The `statecache` was correct; the gap was in the mount read-path design.
+
+**Implemented correction.** Adopted GO-CP0 §4.2 `getFresh`: `statecache.Cache` gained a minimal `Peek` method;
+`readState`/`readConfig` take a valid-cache-hit fast path (no `opMu`) and, on a miss, acquire `opMu` for the
+whole lifecycle — revalidate the session, re-check freshness under `opMu` (double-checked locking), run
+`loadStateLocked`/`loadConfigLocked`, and publish — before releasing `opMu`. The redundant public
+`loadState`/`loadConfig` wrappers were removed. No new mutex/scheduler/epoch/retry; `statecache` generation
+protection unchanged; accessory behaviour unchanged.
+
+**Regression.** `TestReadSucceedsDespiteCommandInvalidation` (a gated command holds `opMu`; a concurrent read
+succeeds with a fresh snapshot) and `TestCacheHitIndependentOfOpMu` (a valid cache hit completes while a
+command holds `opMu`). `statecache`'s standalone `TestInvalidationDuringAcquisition` is preserved. The earlier
+transient `-race` failure in `TestMoveAxisSpeedPartialSuccessFirstAxis` was traced to the scheduling-yield loop
+in the (now-removed) reproduction test, not the renewal worker; the full `-race` suite is stable across repeated
+runs.
+
+**Additional observations.** (1) The run was initially rejected on `position_uncertain` — a separate
+pre-existing precondition. (2) The stale `TestSlewingDuringMoveAxis` comment (Slewing False during MoveAxis) was
+corrected (E534 fixed in GO-CP3). (3) Recorded future requirement (not implemented): ASTRO01.7.7 removes the
+manual date/time update button and its obsolete UI/Wails/Go consumers while preserving the Alpaca UTCDate
+contract.
+
+**Executed (hardware-free).** `go build ./...`, `go vet ./...`, `go test -count=1 ./...` and `go test
+-race -count=1 ./...` all pass (17 packages, no data races); `node --test` (frontend) 27/27;
+`go test -c -tags integration` compiles `./test/alpaca/` and `./test/cdc/` (compiled-only). No
+hardware/serial/CDC/Alpaca execution by the agent.
+
+### K.3.152 ASTRO01.7.5.5 — relative slew ("Manual Slew") tracking preservation (owner-approved) [gateway Go production + tests + docs]
+
+**Status:** implemented, pending owner validation. Owner-approved bounded correction only; no firmware
+change, no unrelated refactor, no hardware execution by the agent. The pending ASTRO01.7.7 date/time button
+removal is preserved.
+
+**Evidence.** Firmware Host + standard CDC, Go CDC, and Alpaca integration passed across all three profiles;
+K.3.151 is owner-validated. Manual Wails validation: all functionality passed except one observed behavior —
+a "GOTO" (owner-clarified as the **"Manual Slew"** relative ◀▶ nudge) while sidereal tracking is active did
+not preserve tracking. `TestGotoPreservesTracking` / `TestGotoPreservesTrackingRate` /
+`TestGotoWithoutTrackingStaysOff` (all Alpaca) pass.
+
+**Root cause (confirmed).** The astronomical GOTO (`mount.SlewTo`) and the "Manual Slew" relative positioning
+(`mount.MoveAxisBy`) are distinct. `mount.SlewTo` selects `SlewAndTrack` when `trackingState(s)` (preserves
+tracking); `mount.MoveAxisBy` issued `c.SlewTo(ra, dec)` (plain `SLEW_TO`) with no `trackingState(s)` check, so
+it terminated maintained tracking. This was the E532 design — GO-CP0 §6 point 8 deferred "relative SLEW preserves
+maintained tracking" pending an owner decision. `FindHome` (`SLEW_TO(0,0)`) correctly does not restore tracking.
+
+**Implemented correction.** `MoveAxisBy` now reuses the same tracking-preservation decision as `SlewTo`: when
+`trackingState(s)` it issues `SlewAndTrack(dest, currentTrackingRaRateDps(), 0)`; otherwise `SlewTo(dest)`. The
+relative destination calculation, authorization clearing (success) / preservation (rejection), session handling
+and snapshot invalidation are unchanged; no preliminary STOP/TRACKING_STOP. This supersedes the GO-CP0 §6 point 8
+deferral. The astronomical `SlewTo` and `FindHome` are unchanged; no firmware/protocol/frontend change.
+
+**Regression.** `TestMoveAxisByPreservesMaintainedTracking` (+ DEC variant), `TestMoveAxisByWithoutTrackingStaysOff`,
+`TestMoveAxisByManualOnlyUsesSlewTo`, `TestMoveAxisByPreservesTrackingRate` (sidereal/lunar/solar),
+`TestMoveAxisByRejectionPreservesAuth`; `TestFindHomeSingleSlewTo`/`TestFindHomeRejectionPreservesAuth` unchanged
+(FindHome still terminates tracking without restoration).
+
+**Executed (hardware-free).** `go build ./...`, `go vet ./...`, `go test -count=1 ./...` and `go test
+-race -count=1 ./...` all pass (17 packages, no data races); `node --test` (frontend) 27/27;
+`go test -c -tags integration` compiles `./test/alpaca/` and `./test/cdc/` (compiled-only). No
+hardware/serial/CDC/Alpaca execution by the agent.
 
 ### K.4 Test impact and additions [Pending owner validation]
 

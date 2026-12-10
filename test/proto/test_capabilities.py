@@ -21,7 +21,7 @@ def _assert_dict_close(got, want, label):
 
 def test_capabilities_identity(expected_profile, caps):
     """CAPS reports the profile's identity and protocol version."""
-    assert caps["proto"] == 3
+    assert caps["proto"] == 4
     assert caps["device_type"] == "mount"
     assert caps["name"] == expected_profile["name"]
     assert caps["device_id"] == expected_profile["device_id"]

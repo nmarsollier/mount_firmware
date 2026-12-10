@@ -53,9 +53,20 @@ def test_parked_rejects_tracking(proto):
     _parked_rejects(lambda: proto.tracking(0.004, 0.0))
 
 
-def test_parked_rejects_tracking_stop(proto):
+def test_tracking_stop_from_parked_is_noop(proto):
+    """TRACKING_STOP from PARKED is a successful no-op: PARKED, the mechanical position, the
+    reference validity and the previous operation outcome are all preserved."""
     proto.park()
-    _parked_rejects(lambda: proto.tracking_stop())
+    before = proto.state()
+    proto.tracking_stop()   # admitted; no error, no side effect
+    after = proto.state()
+    assert after["state"] == "parked", "PARKED preserved"
+    assert after["ra_deg"] == before["ra_deg"], "RA position preserved"
+    assert after["dec_deg"] == before["dec_deg"], "DEC position preserved"
+    assert after["position_uncertain"] == before["position_uncertain"], \
+        "reference validity preserved"
+    assert after["termination_reason"] == before["termination_reason"], \
+        "previous operation outcome preserved"
 
 
 def test_parked_rejects_move_axis(proto):

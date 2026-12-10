@@ -81,10 +81,12 @@ ASTRO01.7.7 (obsolete C astronomy cleanup) remain pending.
 The **MOUNT v4 gateway migration** proceeds in the GO-CP sequence (the analysis `GO-CP0` and the
 GO-CP1…GO-CP5 records live in the gateway's own documentation at
 `mount_panel/docs/analysis/ASTRO01_GOCP0_GATEWAY_MIGRATION_ANALYSIS.md`): **GO-CP1 — MOUNT v4 protocol
-migration — implemented, pending owner validation** (audit K.3.142); GO-CP2 (opMu replaces A3), GO-CP3
-(consumer simplification + E532/E533/E534), GO-CP4 (integration consolidation) and GO-CP5 (acceptance)
-are not begun. Operational deployment remains deferred to the coordinated activation stage
-(ASTRO01.7.6).
+migration — implemented and owner-validated** (audit K.3.142); **GO-CP2 — `opMu` replaces A3 —
+implemented and owner-validated** (audit K.3.143); **GO-CP3 — consumer simplification + E532/E533/E534 —
+implemented and owner-validated** (audit K.3.144); **GO-CP4 — functional and integration regression
+consolidation — implemented and owner-validated** (audit K.3.145); **GO-CP5 — final gateway audit and
+integration readiness — implemented, pending owner validation** (audit K.3.146). Operational deployment
+remains deferred to the coordinated activation stage (ASTRO01.7.6).
 
 **Checkpoint-5 note (protocol v4).** The firmware now speaks MOUNT protocol v4 (`proto = 4`):
 command id 6 is the unified `TRACKING` (two velocity parameters) and id 7 (`TRACKING_UPDATE`) is

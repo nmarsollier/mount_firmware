@@ -334,7 +334,14 @@ Cualquier violacion de estas reglas se trata como defecto critico de seguridad.
 
 ## Regla de testing — validacion incremental (ejecucion del agente)
 
-Durante la implementacion y las correcciones de revision, el agente compila solo los
+Esta restriccion incremental aplica **solo al firmware C**. Para el **gateway Go**
+(`~/Dev/mount_panel`) la validacion completa sin hardware esta autorizada durante la
+implementacion: `go build ./...`, `go vet ./...`, `go test ./...`, `go test -race ./...`
+(y `node --test` cuando haya cambios de frontend), ejecutados cuando corresponda tras la
+implementacion y antes de la entrega del checkpoint, sin repetir suites cuyas fuentes no
+cambiaron. Ver `docs/VALIDATION.md`.
+
+Durante la implementacion y las correcciones de revision del firmware, el agente compila solo los
 componentes afectados y ejecuta unicamente las pruebas directamente relevantes al cambio y sus
 dependencias, usando **NRM-HA** como perfil por defecto; los perfiles adicionales solo se
 ejecutan cuando el cambio afecta su configuracion mecanica o su comportamiento dependiente del

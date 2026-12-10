@@ -22,7 +22,11 @@ Physical/bench validation is a distinct, higher tier and is tracked separately.
 
 ## Incremental validation policy (agent execution)
 
-During implementation and review corrections, the agent:
+The incremental restriction applies to **firmware C only**. For the **Go gateway**
+(`mount_panel`), complete hardware-free build and regression validation is authorized during
+implementation (see below).
+
+During firmware implementation and review corrections, the agent:
 
 - Compiles the affected components.
 - Executes only the tests directly relevant to the implemented change and its affected
@@ -36,9 +40,17 @@ During implementation and review corrections, the agent:
 - Reports the exact commands executed and their focused results, and clearly distinguishes
   focused validation from complete regression validation.
 
+For the **Go gateway** (`mount_panel`), the agent is authorized to run complete hardware-free
+validation during implementation — `go build ./...`, `go vet ./...`, `go test ./...`, and
+`go test -race ./...` (plus frontend `node --test` when frontend changes are involved) — when
+appropriate after implementation and before checkpoint delivery, without repeating suites whose
+sources have not changed. Hardware, serial, CDC, real-device Alpaca integration, flashing,
+Git, SQL and user-data restrictions remain unchanged.
+
 The **owner** executes the complete regression suites at checkpoint acceptance and final
-integration milestones. This policy reduces execution time without reducing regression
-coverage, safety requirements or final acceptance criteria.
+integration milestones, and owner acceptance remains mandatory for checkpoint closure. This
+policy reduces execution time without reducing regression coverage, safety requirements or
+final acceptance criteria.
 
 ## Testing strategy (owner-approved)
 

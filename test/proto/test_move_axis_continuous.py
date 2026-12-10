@@ -9,7 +9,7 @@ over the CDC-ACM protocol:
   - variable-speed sequences (increase, reduce, reverse);
   - axis independence;
   - maximum-speed performance (one and both axes);
-  - lifecycle (STOP keeps the position exact, SLEW_TO rejected, PARK preempts).
+  - lifecycle (STOP keeps the position exact, SLEW_TO admitted, PARK preempts).
 
 The maximum manual velocity is the **normative MoveAxis functional ceiling** (2.0 deg/s,
 ``MOTORS_MOVE_AXIS_MAX_DPS``), which is distinct from the profile's mechanical continuous
@@ -34,7 +34,6 @@ import time
 
 import pytest
 
-from client import DeviceError, RESULT_INVALID_STATE
 from conftest import axis_position, home_to_origin, wait_manual_active, wait_not_moving
 
 # ── tolerance model ─────────────────────────────────────────────────────────
@@ -450,23 +449,34 @@ def test_stop_during_motion_keeps_position_exact(proto, caps):
         "a global STOP keeps the position exact"
 
 
-def test_slew_to_rejected_during_move_axis(proto, caps):
-    """A finite SLEW_TO during MoveAxis is rejected (INVALID_STATE) and is not deferred."""
+def test_slew_to_admitted_during_move_axis(proto, caps):
+    """A valid SLEW_TO during active manual movement is admitted (D28/v4): it terminates the
+    manual session, invalidates its authorization, reaches the requested destination and does
+    not restore previous tracking."""
     proto.slew_to(6.0, 20.0)
     wait_not_moving(proto)
 
-    _set_axis(proto, _RA, 0.5 * _max_dps(caps))
+    auth = _set_axis(proto, _RA, 0.5 * _max_dps(caps))
     wait_manual_active(proto, _RA)
+    assert proto.state()["move_axis_ra_active"] is True, "manual session must be active"
 
-    with pytest.raises(DeviceError) as exc:
-        proto.slew_to(6.0, 30.0)
-    assert exc.value.code == RESULT_INVALID_STATE
-
-    # The manual session stays active and the rejected slew is not deferred.
-    assert proto.state()["move_axis_ra_active"] is True
-
-    proto.move_axis(_RA, 0.0)
+    # The finite positioning is admitted during the manual session (no rejection, no deferral).
+    proto.slew_to(6.0, 30.0)
     wait_not_moving(proto)
+
+    st = proto.state()
+    assert st["state"] == "ready", f"unexpected state: {st['state']}"
+    assert st["move_axis_ra_active"] is False, "the manual session was terminated by the slew"
+    assert st["tracking_maintained"] is False, "no implicit tracking restoration"
+
+    pos = axis_position(proto)
+    assert abs(pos["ra_deg"] - 6.0) < 0.1, f"RA not at destination: {pos['ra_deg']}"
+    assert abs(pos["dec_deg"] - 30.0) < 0.1, f"DEC not at destination: {pos['dec_deg']}"
+
+    # The manual authorization was invalidated by the finite positioning: a renewal with the
+    # originating id is refused.
+    assert proto.move_axis_renew(auth, 0)["ra_outcome"] == 13, \
+        "the manual authorization was not invalidated"
 
 
 def test_park_preempts_move_axis(proto, caps):

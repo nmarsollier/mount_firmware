@@ -1,7 +1,10 @@
 """TRK_PRESERVE — auxiliary corrections never lose the maintained tracking session.
 
-During a maintained session, MOVE_AXIS (manual) and PULSE_GUIDE (timed) compose with the
-base velocity without ending the session (E512).
+During a maintained session, MOVE_AXIS (manual) and PULSE_GUIDE (timed) are mutually exclusive
+(D22/CP2): a valid nonzero MoveAxis cancels the active timed correction on both axes while
+preserving the maintained base tracking; a zero MoveAxis cancels only the selected manual
+component and never cancels an active timed correction it did not replace. This supersedes the
+historical E512 manual+timed coexistence.
 """
 import pytest
 
@@ -83,15 +86,43 @@ def test_pulse_guide_expiry_preserves_tracking(proto, axis, key):
     proto.tracking_stop()
 
 
-def test_manual_cancellation_preserves_timed_correction(proto):
-    """Cancelling a manual correction does not cancel an unrelated timed correction (E512)."""
+@pytest.mark.parametrize("manual_axis,guide_axis", [("ra", "dec"), ("dec", "ra")])
+def test_nonzero_move_axis_cancels_timed_guiding(proto, manual_axis, guide_axis):
+    """A valid nonzero MoveAxis cancels the active timed correction on the other axis while
+    preserving the maintained base tracking (CP2/D22)."""
+    guide_key = "pulse_guide_ra_active" if guide_axis == "ra" else "pulse_guide_dec_active"
+    manual_key = "move_axis_ra_active" if manual_axis == "ra" else "move_axis_dec_active"
     proto.tracking(0.004, 0.0)
-    proto.pulse_guide("dec", 0.5, 1000)   # timed correction on DEC
-    proto.move_axis("ra", 0.5)            # manual correction on RA
-    proto.move_axis("ra", 0.0)            # cancel the manual correction (RA only)
+    proto.pulse_guide(guide_axis, 0.5, 1000)
+    assert proto.state()[guide_key] is True, "timed correction must be active first"
+
+    proto.move_axis(manual_axis, 0.5)   # valid nonzero MoveAxis cancels the timed correction
     st = proto.state()
     assert st["state"] == "tracking"
+    assert st["tracking_maintained"] is True, "maintained base tracking preserved"
+    assert st[guide_key] is False, "nonzero MoveAxis must cancel the active timed correction"
+
+    # A subsequent zero MoveAxis cancels only the selected manual component; it does not restore
+    # the cancelled timed correction.
+    proto.move_axis(manual_axis, 0.0)
+    st = proto.state()
     assert st["tracking_maintained"] is True
-    assert st["pulse_guide_dec_active"] is True, \
-        "cancelling the RA manual correction must not cancel the DEC timed correction"
+    assert st[manual_key] is False, "manual component cancelled"
+    assert st[guide_key] is False, "the cancelled timed correction is not restored"
+    proto.tracking_stop()
+
+
+@pytest.mark.parametrize("axis,guide_key", [("ra", "pulse_guide_ra_active"),
+                                            ("dec", "pulse_guide_dec_active")])
+def test_zero_move_axis_preserves_active_guide(proto, axis, guide_key):
+    """A zero MoveAxis with no active manual component does not cancel an active timed correction
+    (zero MoveAxis cancels only the selected manual component)."""
+    proto.tracking(0.004, 0.0)
+    proto.pulse_guide(axis, 0.5, 1000)
+    assert proto.state()[guide_key] is True, "timed correction must be active first"
+
+    proto.move_axis(axis, 0.0)   # zero MoveAxis on the guide's axis: no manual was active
+    st = proto.state()
+    assert st["tracking_maintained"] is True
+    assert st[guide_key] is True, "zero MoveAxis must not cancel the active timed correction"
     proto.tracking_stop()
