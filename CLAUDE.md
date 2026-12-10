@@ -34,7 +34,7 @@ según el componente que la posee, independientemente del directorio de trabajo 
 - `docs/analysis/` — investigaciones activas (ASTRO01.7.5.4).
 - `docs/reference/TMC.md` — Documentacion de hardware TMC2209.
 - `docs/reference/MOTOR_17HM19-1684S.md` - Detalles tecnicos motor paso a paso de 0.9 grados por pase.
-- `main/proto/README.md` — protocolo serial CDC-ACM (familias de mensajes, framing).
+- `docs/specifications/PROTO01_SPECIFICATION.md` + `docs/specifications/PROTO01_COMMON.md` — protocolo serial CDC-ACM (framing, catálogo de comandos, handshake).
 - `test/README.md` — suites de pruebas (host y CDC) y perfiles.
 
 El código actual es la fuente de verdad sobre el comportamiento implementado; los
@@ -208,6 +208,10 @@ App de escritorio Go (Alpaca/UI) → USB CDC-ACM → Proto → Mount (orquestaci
 
 ## Reglas generales
 
+- **Consistencia arquitectónica:** la consistencia arquitectónica prevalece sobre la
+  conveniencia de implementación local. Las inconsistencias existentes no deben tratarse
+  como precedentes arquitectónicos válidos. Seguir la arquitectura canónica e informar las
+  desviaciones en lugar de perpetuarlas.
 - Nunca hacer commit o push a github sin autorizacion explicita
 - Siempre basarse en codigo desde el disco como unica fuente de verdad. 
 - El codigo fuente es la unica referencia valida para entender detalles de implementacion
@@ -216,9 +220,14 @@ App de escritorio Go (Alpaca/UI) → USB CDC-ACM → Proto → Mount (orquestaci
 - Antes de cualquier cambio leer el estado actual del archivo a modificar
 - Proyecto programado en C funcional
 - Modulos separados por dominio, cada dominio en una carpeta dentro de `main/`
-- Cada dominio expone:
+- Cada dominio expone exactamente un header público y a lo sumo un header interno compartido:
     - `dominio.h` — API publica (funciones que otros modulos pueden llamar)
     - `dominio_internal.h` — API interna (funciones compartidas solo entre archivos del mismo modulo)
+  Sin headers específicos de feature, sin headers internos vacíos y sin dependencias entre
+  headers privados de paquetes distintos. Los helpers locales de una unidad de traducción
+  permanecen `static`.
+- La funcionalidad matemática de un dominio pertenece al paquete dueño del dominio, no a
+  `utils` por defecto.
 - Un archivo `.c` por caso de uso dentro de cada modulo
 - Las funciones publicas comienzan con el nombre del modulo, seguido de `_`
 - Las variables de estado de un modulo nunca se acceden directamente desde afuera. Solo a traves de funciones publicas del modulo

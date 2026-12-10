@@ -7464,6 +7464,326 @@ deferral. The astronomical `SlewTo` and `FindHome` are unchanged; no firmware/pr
 `go test -c -tags integration` compiles `./test/alpaca/` and `./test/cdc/` (compiled-only). No
 hardware/serial/CDC/Alpaca execution by the agent.
 
+### K.3.153 ASTRO01.7.7 — CLEAN-CP0 obsolete-code inventory and cleanup plan [analysis only; pending owner acceptance]
+
+**Status:** analysis and documentation. No production, test, build-manifest, hardware, flash, CDC,
+Alpaca, Git, SQL or user-data change. The single cross-component deliverable is
+[`docs/analysis/ASTRO01_7_7_CLEANUP_ANALYSIS.md`](../analysis/ASTRO01_7_7_CLEANUP_ANALYSIS.md).
+CLEAN-CP0 awaits owner acceptance before any removal (CLEAN-CP1…CLEAN-CP4).
+
+**Baseline.** The owner-validated MOUNT v4 firmware and gateway are the preserved functional
+reference for ASTRO01.8. D07, D08, D34 and AST-000 authorize removing the firmware's astronomical C
+(retained until now per K.3.141), the obsolete gateway migration-era remnants, and the manual
+date/time update button.
+
+**Firmware C (source-verified).** The v4 protocol calls `motors_*` directly; the entire
+`main/mount/` module (22 files) and `main/geometry/` module (4 files) have zero production callers
+and are confirmed removable, as are `main/motion/slew_ramp.{c,h}` and the already-unbuilt
+`main/proto/proto_query.c`. The legacy `TrackingMode`-based tracking machinery, the v2/v3
+motion wrappers (`motors_start_tracking`, `motors_get_tracking_speed`, `motors_get_slewing_speed`,
+`motors_get_move_axis_speed`, `motors_slew_to_angle`, `motors_slew_axis`, `motors_move_axis_speed`,
+`motors_home`, `motors_motion_slew`, `motors_motion_move_axis[_rate]`) and the unused helpers
+(`motors_tracking_to_string`/`from_string`, `MOTORS_MOVE_AXIS_SPEED_COUNT`) are only reachable
+through the dead `mount_*` layer and are removable. The guide-rate **write** path
+(`motors_set_guide_rates`/`motors_guide_rates_fit`) is dead; the **read** (`motors_get_guide_rates`
+at `motors_motion_task.c:1783`) is entangled with the live guide MRES selection and is flagged as a
+partially-removable owner decision. Preserved: the live v4 motors core, `motion/axis_units`,
+`utils/number_utils`, all proto except `proto_query.c`, and the profile metadata `geometry` +
+`ra_reference_offset_deg` (reported via CAPS).
+
+**Firmware test reconciliation.** `test_fork.py`, `test_fork_bft.py`, `test_fork_mount_bft.py` are
+fully astronomical and superseded by the owner-validated Go geometry suites;
+`test_mount_guard`, `test_tracking_resolution`, `test_fine_positioning`, `test_slew_admission`,
+`test_slew_and_track` re-point their `host_mount_tracking`/`host_mount_guide`/guide-rate calls to the
+v4 `host_tracking_start`/`host_motors_guide`; `test/host/Makefile`, `host_main.c`, `mount_stubs.c`,
+`fork_driver.c` and `test/proto_unit/stubs.c` drop the astronomical bindings. The CDC suite's 12
+`collect_ignore` entries are the astronomical deferral and are unaffected.
+
+**Gateway Go.** Confirmed production-dead symbols to remove: `axisCodes`, `outOfRange`, `Mount.Name`,
+`Mount.MinMoveAxisSpeed`, `Mount.MaxMoveAxisSpeed`, `Mount.Limits`+`Mount.config`,
+`config.configured`, `textField`, and a no-op branch. Partials: the ignored GOTO `speed` parameter
+(Go+Wails+JS), the `PulseGuide` unreachable branch, the test-only fork branch of
+`pierSideFromDecAxis`, `TrackingModeSidereal`, the `statecache` single-flight (required for
+eaf/fan/amb), and the `max_expected_dps` audit column (retained by design to avoid a schemaVersion
+bump). A3 machinery is fully absent; `trackingState`/`slewingState` are not duplicates.
+
+**Wails/frontend.** The date/time button chain — `index.html:250` → `app.js:187-196 updateTime()` →
+`ui/app.go:146-151 App.SetTime` → `mount/time.go:29-36 SyncTimeToHost` — is confirmed removable,
+preserving the Alpaca UTCDate read/write contract, the internal astronomical clock and its offset
+advancement. `App.SetLocation`, `Status.Time` and the display row are preserved. No committed Wails
+bindings exist; `frontend/dist` and the desktop binaries must be regenerated.
+
+**Proposed checkpoints.** CLEAN-CP1 firmware C cleanup (astro modules → legacy motors, with the
+FW-07 guide-rate/MRES decision); CLEAN-CP2 gateway Go cleanup; CLEAN-CP3 Wails/frontend/bindings
+cleanup + regeneration; CLEAN-CP4 residual-code audit and documentation reconciliation. Each is
+independently buildable and reviewable. No removal is implemented before owner acceptance.
+
+**Executed (read-only).** Whole-tree grep + full reads of `main/proto/*`, `main/runtime/*`,
+`main/motors/*`, the host/proto_unit/CDC harnesses, and the gateway packages. `go build ./...` and
+`go vet ./...` pass on the current gateway tree. No build, flash, CDC, Alpaca, hardware, Git, SQL or
+user-data operation was performed.
+
+### K.3.154 ASTRO01.7.7 — CLEAN-CP1.1 obsolete astronomical modules removed [implemented; pending owner validation]
+
+**Status:** CLEAN-CP1.1 implemented. The obsolete astronomical modules (FW-01/FW-02/FW-03/FW-04),
+their build/initialization dependencies (FW-09) and the host/proto test reconciliation (FW-11) are
+done. FW-05/FW-06/FW-07/FW-08 (the deferred motors cleanup) are **not** implemented, except the
+strictly-necessary host-binding re-point described below. No gateway Go, accessory, protocol-contract,
+astronomical-calculation or live-mechanical-behaviour change; no hardware/flash/CDC/Alpaca/Git/SQL/
+user-data operation.
+
+**Removed (production C).** The entire `main/mount/` module (22 files), the entire `main/geometry/`
+module (4 files), `main/motion/slew_ramp.{c,h}`, and the unbuilt `main/proto/proto_query.c`. Build
+manifests updated: `main/CMakeLists.txt` (mount block, `geometry_common.c`, `${MOUNT_GEOMETRY_SRC}`,
+`slew_ramp.c`, the `geometry`/`mount` include dirs), top-level `CMakeLists.txt` (`MOUNT_GEOMETRY_SRC`
+selection), `runtime_setup.c` (`mount_init()` + `#include "mount.h"`), `proto_internal.h` (vestigial
+`#include "mount.h"`). Preserved: the live v4 motors core, `motion/axis_units`, `utils/number_utils`,
+all proto except `proto_query.c`, and the profile metadata `geometry` + `ra_reference_offset_deg`
+(still reported through CAPS). No NVS data erased; no migration logic introduced.
+
+**Host harness reconciliation (FW-11).** `test/host/Makefile` drops the `MOUNT_SRCS`, `slew_ramp.c`
+and `geometry_common.c`; `host_main.c` drops `mount_internal_state` and the `mount_*` wrappers, and
+re-points the guide-rate accessors and `host_reset` to `motors_get/set_guide_rates`. The astronomical
+guide wrapper is migrated to explicit mechanical velocity (`host_mount_guide` → `host_motors_guide` with
+a signed offset); the mechanical `mount_*` wrappers are re-pointed to the v4 motors entry points
+(`host_mount_stop`/`park`/`unpark` → `host_motors_*`; `host_mount_move_axis_speed`/`rate` →
+`host_set_move_axis_speed`/`rate`). Because the legacy tracking/slew machinery is deferred (FW-05/FW-06),
+`host_mount_tracking` is re-pointed — not migrated to v4 — as `host_start_tracking_mode` →
+`motors_start_tracking` (the same continuous mechanism, plus the legacy tracking mode the shared
+`slew_body` pauses/resumes), so the deferred legacy-slew tests keep their exact behaviour.
+
+**Tests removed (with replacement coverage).** `test_fork.py`, `test_fork_bft.py`,
+`test_fork_mount_bft.py` + `mount_stubs.c`/`fork_driver.c` (German/fork geometry, side-of-pier and
+GOTO planning — replaced by the owner-validated Go `geometry_test.go`/`geometry_plan_test.go`/
+`tracking_guide_test.go`); `test_slew_duration.py` (`slew_ramp_duration` wrapper — the underlying
+`curve_plan_finite` duration is covered by `test_curve_math.py::test_duration_matches_analytic`);
+`test_mount_guard.py` (v3 manual-zero guard + mount-layer guide-rate range validation — superseded by
+the v4 MoveAxis authorization regressions and D34 gateway-owned guide rates); `test_slew_admission.py`
+(v3 slew auto-resume of the legacy tracking mode — superseded by the v4 SLEW_TO/SLEW_AND_TRACK model).
+The migrated mechanical assertions (resolution selection, guide-rate resolution fit, fine positioning,
+SlewAndTrack admission/termination, MoveAxis ceiling/setpoint, HOME exactness, STOP barrier, renewable
+authorization) are preserved verbatim with only their setup re-pointed. `proto_unit/stubs.c` drops the
+11 astronomical link-stubs and `#include "mount.h"`; `test/proto_unit/Makefile` drops the removed
+include dirs. The CDC `collect_ignore` deferral is untouched (wire-level, independent of the C removal).
+
+**FW-07 reachability (investigation, for CLEAN-CP1.2).** The `motors_get_guide_rates()` read at
+`motors_motion_task.c:1783` is **reachable**, but only when a PulseGuide is admitted from a maintained
+session whose base velocity is zero on both axes (both axes idle; `s_continuous_maintained` true,
+`manual == 0`, and no axis running). Under normal sidereal/lunar/solar tracking at least one axis runs,
+so the branch is not taken. Its mechanical responsibility is the standalone-guide MRES selection, and it
+is a **legacy remnant**: it dimensions the resolution from the frozen stored guide rates (0.5×sidereal;
+never written in v4) instead of the actual incoming guide velocity `timed_dps`, contrary to MRES-003.
+Proposed correction for CLEAN-CP1.2: dimension `guide_mres` from the actual `timed_dps` (the effective
+guide velocity the gateway sends), preserving MRES-001/002/003 and REF02; this makes
+`motors_get/set_guide_rates` + `motors_guide_rates_fit` fully dead. Do **not** auto-substitute the
+historical rates with incoming velocities in this increment.
+
+**Decisions recorded for subsequent checkpoints (owner directive).** (1) Remove the ignored GOTO
+`speed` parameter (Go + Wails + JS). (2) Retain the shared `statecache` single-flight (still used by
+eaf/fan/amb). (3) Retain the SQLite `max_expected_dps` column for now (avoids a schemaVersion bump).
+(4) Retain the meaningful tracking-mode constants. (5) Remove the Settings date/time update button and
+its obsolete consumers (`App.SetTime`/`SyncTimeToHost`) while preserving its display and the Alpaca
+UTCDate contract.
+
+**Executed (hardware-free, incremental).** `idf.py build` for `nrm_ha`, `bft` and `monturita` — all
+three complete (shared build-manifest change); `make -C test/proto_unit test` — `test_proto` 124,
+`test_dispatch` 108, 0 failures; `make -C test/host build` clean; focused NRM-HA host regressions over
+the adapted mechanical suites (fine positioning, SlewAndTrack, tracking resolution, MoveAxis limit/
+setpoint/authorization, STOP barrier, HOME exactness, unified tracking, finite positioning, tracking
+start) — **167 passed, 4 profile-specific skips, 0 failures**. No full host regression, no additional
+profiles, no CDC/hardware/Alpaca execution (owner-side).
+
+**Preserved.** D01–D37, REF02, AST-000, SAFE-002, PROTO01 (v4), PERF01; the v4 mechanical contracts and
+their host/proto regressions. ASTRO01.7.7 (CLEAN-CP1.2 motors cleanup) and ASTRO01.8 (equivalence/
+physical validation) remain open.
+
+### K.3.155 ASTRO01.7.7 — CLEAN-CP1.2 legacy motors machinery removed [implemented; pending owner validation]
+
+**Status:** CLEAN-CP1.2 implemented. FW-07 (guide-MRES defect) corrected; FW-05/FW-06/FW-08 (legacy
+tracking/slew/moveaxis/guide-rate machinery) and the orphaned limits helpers removed; host tests
+migrated to the v4 entry points. No gateway, accessory, protocol-contract or live-mechanical-behaviour
+change; no hardware/flash/CDC/Alpaca/Git/SQL/user-data operation.
+
+**FW-07 — guide-MRES correction (defect, recorded separately from the dead-code removal).** Confirmed
+defect: a PulseGuide admitted from a zero-base maintained session (`TRACKING(0,0)`, both axes idle)
+re-selected the guide MRES from the frozen 0.5×-sidereal guide-rate default
+(`motors_microsteps_select(0.002089)` → MRES 128) and reconfigured the drivers mid-session — violating
+MRES-002 — and broke every subsequent nonzero TRACKING update / MoveAxis authorization (their pulse
+budget fails at MRES 128). Correction: `motors_motion_guide` now always reuses the active
+continuous-session MRES (`guide_mres = motors_microsteps_active()`, dimensioned once from
+`mount_profile.continuous_mres_dps`), never re-selecting from stored guide rates or the incoming
+`timed_dps`. Preserves MRES-001/002/003, REF02 and the D22 combination validation. The earlier
+"dimension from the incoming velocity" proposal is superseded. Regression:
+`test/host/test_fw07_guide_mres.py` (zero-base tracking; first and simultaneous signed guides; MRES
+unchanged throughout; guide expiry preserving maintained tracking; subsequent nonzero TRACKING update;
+subsequent MoveAxis authorization; rejected candidate preserving prior components; no driver
+reconfiguration) — passes on NRM-HA, BFT and Monturita.
+
+**FW-05/FW-06/FW-08 — legacy motors machinery removed (dead code).** Deleted nine files
+(`motors_start_tracking.c`, `motors_get_tracking_speed.c`, `motors_get_slewing_speed.c`,
+`motors_get_move_axis_speed.c`, `motors_slew_to_angle.c`, `motors_slew_axis.c`,
+`motors_move_axis_speed.c`, `motors_home.c`, `motors_guide_rate.c`); removed the `TrackingMode` enum and
+`TRACKING_SPEED_*_DPS`, the guide-rate storage and ceiling (`motors_get/set_guide_rates`,
+`motors_guide_rates_fit`, `MotorsGuideRates`, `MOTORS_MAX_GUIDE_RATE_DPS`), `MOTORS_MOVE_AXIS_SPEED_COUNT`,
+the legacy pause/resume and saved-tracking machinery (`motors_resume_tracking`, `motors_saved_tracking`,
+`tracking_begin`/`tracking_publish`, `slew_reject_restore`, `motors_tracking_restore`,
+`motors_manual_invalidate_locked`/`motors_manual_finish`, `motors_motion_slew`/`motors_motion_tracking`/
+`motors_motion_move_axis[_rate]`, `move_axis_apply`, `motors_manual_setpoint_under_lock`,
+`motors_manual_move`/`motors_move_axis_*_dps`), the unused `motors_get_ra_deg`/`motors_get_dec_deg`/
+`motors_status_to_string`/`motors_tracking_to_string`/`motors_tracking_from_string`, and the orphaned
+limits helpers (`motors_set_current_as_ra_left/right_limit`, `motors_set_current_as_dec_left/right_limit`,
+`motors_limits_reset`). Retained the live v4 paths: the shared `slew_body`/fine positioning, the
+continuous session, renewable MoveAxis authorization, PulseGuide, STOP/PARK/UNPARK/SET_HOME/
+CONFIG_LIMITS, the coordinator, admission, lifecycle, fault handling, `motors_limits_save`
+(CONFIG_LIMITS + SET_HOME) and the `motors_status_is_parked`/`motors_status_is_error` inline predicates.
+
+**Host-test migration.** Removed `test_move_axis_limit.py` and `test_move_axis_setpoint.py` (legacy
+nonrenewable MoveAxis; the v4 ceiling/admission is covered by `test_move_axis_authorization.py`);
+removed `test_v2_manual_movement_unaffected` and the legacy-slew/guide-rate tests. Migrated the
+remaining mechanical tests to `host_slew_to`/`host_slew_and_track`/`host_tracking_start`/
+`host_move_axis_authorize`/`host_tracking_maintained` with explicit signed velocities, deriving primary
+resolutions from `host_max_slew_dps()`. Documented deviations: the stop-barrier pulse accounting now
+counts per-pulse canonical steps (one STEP advances `canonical/mres`); the v4 `SLEW_TO` carries its own
+operation id. No assertion or tolerance weakened; no test-only speed override introduced.
+
+**Executed (hardware-free, incremental).** `idf.py build` for `nrm_ha`, `bft`, `monturita` all
+complete; `make -C test/proto_unit test` (124 + 108, 0 failures); `make -C test/host build` clean; full
+NRM-HA host suite **322 passed, 1 profile-skip, 0 failures**; `test_fw07_guide_mres` passes on NRM-HA,
+BFT and Monturita. No CDC/hardware/Alpaca execution (owner-side).
+
+**Preserved.** D01–D37, REF02, AST-000, SAFE-002, PROTO01 (v4), PERF01; the v4 mechanical contracts and
+their host/proto regressions. CLEAN-CP2 (gateway Go), CLEAN-CP3 (Wails/frontend) and CLEAN-CP4
+(structural + H300 rename + residual) remain open; ASTRO01.8 (equivalence/physical validation) remains
+open.
+
+### K.3.156 ASTRO01.7.7 — deterministic LIMIT-regression test correction [implemented; pending owner validation]
+
+**Status:** test-side correction only. Distinct from the FW-07 production correction (K.3.155): this is
+a pre-existing **test synchronization defect**, not a production defect. No production, protocol or
+gateway change.
+
+**Defect (pre-existing, not CLEAN-CP1.2-introduced).** `test_limit_preserved_during_base_update`
+injected the limit finish (`host_gen_force_limit_finish`) and the base update (`host_tracking_start`)
+as independent calls, so the coordinator pthread could acquire the control mutex between them. In that
+ordering the coordinator processed the limit first (READY + `TERM_LIMIT`), then the base update
+re-established a new maintained session, leaving the mount TRACKING and timing out `wait_status(READY)`.
+Reproduced 1/6 in the focused class; 0/50 isolated. The `gen_axis_load_velocity` boundary guard was
+never exercised in the failing ordering. CLEAN-CP1.2 did not modify the limit processing, the
+control-mutex serialization or the K.3.137 boundary guards.
+
+**Correction.** Added the test-only hook `host_force_limit_and_set_base(axis, base_ra, base_dec)`
+(`test/host/host_main.c` + `harness.py`), which atomically (under the control mutex) forces the limit
+finish and applies the base update via `motors_continuous_set_base`. The latter assumes the caller
+holds the control mutex, so no recursive acquisition is introduced. The test now uses the hook; its
+READY / `TERM_LIMIT` / `tracking_maintained == 0` assertions are preserved unchanged. No timeout
+increase, no assertion weakening, no retry.
+
+**Executed (hardware-free).** `make -C test/host build` clean; the corrected isolated regression passed
+**50/50**; the full `MoveAxisAuthorizationTests` class passed **20/20**. No full regression, no
+additional profiles, no CDC/hardware.
+
+**Preserved.** D01–D37, REF02, AST-000, SAFE-002, PROTO01 (v4), PERF01; the v4 mechanical contracts and
+their host/proto regressions. CLEAN-CP1.3 implementation and MA09 remain not-begun.
+
+### K.3.157 ASTRO01.7.7 — CLEAN-CP1.3 package/header organization [implemented; pending owner validation]
+
+**Status:** CLEAN-CP1.3 implemented — structural cleanup only, no behavioral change. CLEAN-CP1.2 was
+owner-accepted (three complete Host executions, 963 passed / 3 skipped / 0 failures; the corrected LIMIT
+regression passed; CDC validated across all three profiles). Note: the owner's three Host executions all
+effectively used `nrm_ha` despite the requested profile argument — that profile-selection defect is fixed
+below.
+
+**Header consolidation (one public + at most one internal header per package).**
+- `motors`: `motors_curve.h`, `motors_step_generator.h`, `motors_step_generator_hw.h` merged into
+  `motors_internal.h` (pure math, per-axis state machine, and GPTimer/GPIO declarations inline; the three
+  feature headers deleted).
+- `profiles`: `mount_profile.h` renamed `profiles.h` (the `MountProfile`/`mount_profile` identifiers
+  unchanged; 15 consumer includes updated).
+- `proto`: `proto_csv.h` and `proto_line.h` merged into `proto_internal.h` (wire constants and CSV/line
+  declarations inline; the two headers deleted; `proto_line.c`/`proto_csv.c` and the proto_unit tests now
+  include `proto_internal.h`).
+
+**Axis unit ownership (owner decision, supersedes the earlier `utils` relocation).**
+`main/motion/axis_units.c` moved to `main/motors/motors_axis_units.c`; its declarations consolidated into
+`motors_internal.h` and renamed `axis_deg_per_step`→`motors_axis_deg_per_step`,
+`axis_deg_to_steps`→`motors_axis_deg_to_steps`, `axis_steps_to_deg`→`motors_axis_steps_to_deg`,
+`AXIS_CANONICAL_MICROSTEPS`→`MOTORS_AXIS_CANONICAL_MICROSTEPS`. The `motion` package and `axis_units.h`
+were removed. The existing thin conversion wrappers (`motors_get_deg_per_microstep`,
+`motors_deg_to_steps`, `motors_steps_to_deg`) were retained as the float/int64 convenience interface over
+the canonical `motors_axis_*` conversions (no aliases; no wrapper removal beyond the re-pointing).
+
+**Protocol documentation.** `main/proto/README.md` removed (a pure pointer, no unique content);
+`CLAUDE.md` now points directly at the two PROTO01 specs.
+
+**Control mutex ownership.** `s_control_mutex` and `motors_control_init`/`motors_control_lock`/
+`motors_control_unlock` extracted from `motors_stop.c` into a dedicated `motors_control.c`
+(`s_control_mutex` static/private there; declarations remain in `motors_internal.h`). This is a
+structurally independent, behaviorally equivalent refactor — initialization order, lock semantics,
+timeouts, lock ordering, coordinator synchronization and host-test behavior are unchanged; no
+additional mutex, wrapper or abstraction was introduced. K.3.137/K.3.156 LIMIT guarantees preserved.
+
+**Mechanical reference ownership.** `motors_set_current_as_home()` (SET_HOME) extracted from
+`motors_limits.c` into a dedicated `motors_reference.c`, keeping operational-limit management in
+`motors_limits.c`. Reference certainty, canonical position accounting, state admission and
+synchronization semantics are preserved verbatim; the distinction between SET_HOME and finite
+positioning toward HOME (`SLEW_TO(0,0)` in `motors_motion_task.c`) is unchanged; no new header or
+abstraction. (SET_HOME still calls the public `motors_limits_save()`, an existing cross-cutting call
+preserved as-is.) Focused validation: `test_home_exact` + `test_control_operations` 58 tests pass.
+
+**Final consistency review.** (1) `motors_get_deg_per_microstep` was a single-call-site trivial float
+cast over `motors_axis_deg_per_step` and was removed (its only consumer, `host_deg_per_step`, now casts
+the canonical function directly); `motors_deg_to_steps` (int64_t + 0-on-failure convenience, widely used)
+and `motors_steps_to_deg` (public float view for the STATE response) are retained as necessary conversion
+semantics. (2) `NRM_TEST_PROFILE` is now the sole Host profile selector — the legacy `PROFILE` fallback
+(`$(or $(PROFILE),nrm_ha)`) and its documentation comments were removed. (3) The contradictory MA07
+reconciliation note was removed from ROADMAP.md and the Next Action updated to "CLEAN-CP1.3 implemented,
+pending owner validation". (4) Stale comments referencing RMT, the removed `mount`/`motion`/`utils`
+packages, and the obsolete `slew_ramp_driver.c`/`libnrm_host.so` were corrected. (5) The architectural
+consistency principle and the one-public/one-private header convention are present in both `CLAUDE.md`
+files and the canonical development documentation.
+
+**Mechanical position validation ownership.** `motors_is_valid_ra`/`motors_is_valid_dec` were
+exclusively used by `motors_motion_task.c` for motion admission (SLEW_TO/SLEW_AND_TRACK destination
+boundary checks). They were moved into `motors_motion_task.c` as `static` functions, their declarations
+removed from `motors_internal.h`, and the now-empty `motors_tools.c` translation unit deleted (removed
+from both build manifests). This resolves the earlier reported `motors_tools.c` responsibility mismatch —
+the functions are motion-admission predicates, not shared limit validation, so they belong to the
+motion task, not `motors_limits.c`. Validation semantics and boundary conditions are preserved verbatim.
+
+**utils package removal.** `float_to_uint32`/`uint32_to_float` (the only remaining consumers of
+`main/utils/`) were moved into `motors_limits.c` as `static` functions (verbatim `memcpy` bit-reinterpret
+implementation, preserving the exact NVS binary representation); `utils.h`, `number_utils.c` and the
+`main/utils/` package were removed, along with their include paths and build-manifest entries. No
+replacement utility package, compatibility wrapper or duplicate implementation was introduced. Firmware
+and host harness build cleanly.
+
+**Host profile-selection defect (fixed).** Root cause: `test/Makefile`'s `test-host` target never mapped
+the `NRM_TEST_PROFILE` variable into the sub-make, while `test/host/Makefile` only read `PROFILE` and then
+forced `NRM_TEST_PROFILE=nrm_ha` into Python. Fixed by making `NRM_TEST_PROFILE` the single selector
+shared by `test/host/Makefile` and `harness.py` (`PROFILE` retained as the legacy direct-invocation
+spelling; the `test-host` target forwards the variable only when set so the `nrm_ha` default is preserved).
+Verified: `libhost_bft.so` reports gear 500, `libhost_monturita.so` gear 4, `libhost_nrm_ha.so` gear 300.
+
+**Standalone mathematical tests.** `curve_driver.c`/`step_generator_driver.c` now include
+`motors_internal.h`; `test_curve_math.py`/`test_step_generator.py` added `-I main/tmc -I main/profiles`
+and reuse the existing stubs. UBSan instrumentation and the independent oracles are preserved.
+
+**Permanent rules.** `CLAUDE.md` (both repos) records the architectural-consistency principle, the
+one-public/one-private header convention (no feature-specific headers, no empty internal headers, no
+cross-package private-header deps, `static` TU-local helpers), and the rule that domain-specific math
+belongs to its owning domain package rather than `utils` by default.
+
+**Executed (hardware-free, incremental).** `idf.py build` for `nrm_ha`/`bft`/`monturita` all complete;
+`make -C test/host build` clean (all three profile libraries verified); `make -C test/proto_unit test`
+(124 + 108, 0 failures); standalone `test_curve_math` + `test_step_generator` (58 tests, UBSan, 0
+failures); full NRM-HA host suite **322 passed, 1 profile-skip, 0 failures**. No CDC/hardware/Alpaca
+execution.
+
+**Preserved.** MOUNT v4 wire format and semantics, REF02, the FW-07 correction, the K.3.156 deterministic
+LIMIT regression, continuous tracking/guiding, renewable MoveAxis, fine positioning + exact HOME,
+STOP/LIMIT/FAULT behavior, and all mechanical/electrical profile parameters. CLEAN-CP2…CLEAN-CP5 and
+ASTRO01.8/ASTRO01.9 remain open; MA09 remains not-begun.
+
 ### K.4 Test impact and additions [Pending owner validation]
 
 - **Adapted (host):** `test_slew_completion.py` computes the expected destination on the

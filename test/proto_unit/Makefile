@@ -12,13 +12,12 @@ STUBS   := stubs
 
 CFLAGS  := -std=c11 -O2 -Wall -Wextra \
            -I$(STUBS) -I$(ROOT)/main -I$(PROTO) \
-           -I$(ROOT)/main/mount -I$(ROOT)/main/motors -I$(ROOT)/main/profiles \
-           -I$(ROOT)/main/geometry -I$(ROOT)/main/motion
+           -I$(ROOT)/main/motors -I$(ROOT)/main/profiles
 
 # Pure core (framing + parse + serialize + result mapping).
 PURE_SRCS := $(PROTO)/proto_line.c $(PROTO)/proto_csv.c
 
-# Dispatch/handlers/session/frame, linked against the mount/motors + ESP stubs.
+# Dispatch/handlers/session/frame, linked against the motors + ESP stubs.
 DISPATCH_SRCS := $(PURE_SRCS) \
                  $(PROTO)/proto_session.c $(PROTO)/proto_dispatch.c \
                  $(PROTO)/proto_frame.c \
@@ -33,7 +32,7 @@ test: test_proto test_dispatch
 	./test_proto
 	./test_dispatch
 
-test_proto: test_proto.c $(PURE_SRCS) $(PROTO)/proto_line.h $(PROTO)/proto_csv.h
+test_proto: test_proto.c $(PURE_SRCS) $(PROTO)/proto_internal.h
 	$(CC) $(CFLAGS) test_proto.c $(PURE_SRCS) -lm -o $@
 
 test_dispatch: test_dispatch.c $(DISPATCH_SRCS) $(PROTO)/proto_internal.h

@@ -452,7 +452,7 @@ class UnifiedTrackingTests(unittest.TestCase):
         self._begin()
         self.assertEqual(self._apply(1.0, 0.0, 0.0, 0.0), MOTOR_OK)
         self.assertEqual(self._set_manual(0.5, 0.0), MOTOR_OK)
-        self.assertEqual(h.lib.host_mount_stop(), 1)
+        self.assertEqual(h.lib.host_motors_stop(), 0)
         self.assertEqual(h.lib.host_status(), STATUS_READY)
         self.assertEqual(h.lib.host_guiding(), 0)
         # A fresh session then admits cleanly (no stale base/manual/timed).

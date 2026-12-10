@@ -30,8 +30,8 @@ class EmissionDelayTests(unittest.TestCase):
         # A simulated delay below the 5 ms recovery ceiling must not fault and the
         # slew must complete normally.
         h = self.h
-        rc = h.lib.host_enqueue_slew(5.0, 5.0, 4.0)
-        self.assertEqual(rc, 1, h.state_summary())
+        rc = h.lib.host_slew_to(5.0, 5.0, 1)
+        self.assertEqual(rc, 0, h.state_summary())
         h.wait_status(STATUS_SLEWING)
         h.lib.host_advance_us(4000)   # (4000 + 25) / 25 = 161 emission ticks, below 200
         h.wait_status(STATUS_READY, timeout=30.0)
@@ -45,8 +45,8 @@ class EmissionDelayTests(unittest.TestCase):
         # 4975 us + the 25 us nominal emission period == 5000 us == 200 elapsed ticks,
         # which is the largest non-faulting value (the ISR faults only when elapsed > 200).
         h = self.h
-        rc = h.lib.host_enqueue_slew(5.0, 0.0, 4.0)
-        self.assertEqual(rc, 1, h.state_summary())
+        rc = h.lib.host_slew_to(5.0, 0.0, 1)
+        self.assertEqual(rc, 0, h.state_summary())
         h.wait_status(STATUS_SLEWING)
         h.lib.host_advance_us(4975)
         h.wait_status(STATUS_READY, timeout=30.0)
@@ -60,8 +60,8 @@ class EmissionDelayTests(unittest.TestCase):
         # axes, preserve the executed positions, emit no further STEP, and propagate to
         # the motors-layer ERROR state.
         h = self.h
-        rc = h.lib.host_enqueue_slew(5.0, 5.0, 4.0)
-        self.assertEqual(rc, 1, h.state_summary())
+        rc = h.lib.host_slew_to(5.0, 5.0, 1)
+        self.assertEqual(rc, 0, h.state_summary())
         h.wait_status(STATUS_SLEWING)
         h.lib.host_advance_us(8000)   # (8000 + 25) / 25 = 321 emission ticks, above 200
         h.wait_status(STATUS_ERROR, timeout=30.0)

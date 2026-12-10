@@ -6,7 +6,7 @@
  * mode follows the existing mechanical policy (SpreadCycle for large slews,
  * StealthChop otherwise) and is applied independently of the resolution.
  *
- * The step counters stay in canonical units (AXIS_CANONICAL_MICROSTEPS); the
+ * The step counters stay in canonical units (MOTORS_AXIS_CANONICAL_MICROSTEPS); the
  * generator emits physical pulses through motors_steps_per_pulse().  The active
  * resolution is owned by the TMC layer, which only records a value after
  * verifying it on the driver — so it is always the real one.
@@ -30,7 +30,7 @@ uint16_t motors_microsteps_active(void) {
 uint32_t motors_steps_per_pulse(void) {
     /* Precondition: the active resolution is verified (non-zero).  The caller
      * (motors_microsteps_apply) refuses motion before this is ever reached. */
-    return (uint32_t) AXIS_CANONICAL_MICROSTEPS
+    return (uint32_t) MOTORS_AXIS_CANONICAL_MICROSTEPS
            / (uint32_t) tmc2209_get_microsteps();
 }
 

@@ -25,7 +25,7 @@ class HomeExactTests(unittest.TestCase):
         h = self.h
         h.lib.host_set_ra_steps(ra)
         h.lib.host_set_dec_steps(dec)
-        self.assertEqual(h.lib.host_home(), 1)
+        self.assertEqual(h.lib.host_slew_to(0.0, 0.0, 1), 0)
         h.wait_status(STATUS_READY, timeout=30.0)
         h.lib.host_wait_idle()
         self.assertEqual(h.lib.host_ra_steps(), 0, "RA must return exactly to HOME")
@@ -50,12 +50,12 @@ class HomeExactTests(unittest.TestCase):
         # Full sequence without injecting a position: a short triangular slew lands
         # on its own grid, then HOME must return exactly to zero from there.
         h = self.h
-        self.assertEqual(h.lib.host_enqueue_slew(0.5, 0.0, 4.0), 1)
+        self.assertEqual(h.lib.host_slew_to(0.5, 0.0, 1), 0)
         h.wait_status(STATUS_SLEWING)
         h.wait_status(STATUS_READY, timeout=15.0)
         h.lib.host_wait_idle()
 
-        self.assertEqual(h.lib.host_home(), 1)
+        self.assertEqual(h.lib.host_slew_to(0.0, 0.0, 2), 0)
         h.wait_status(STATUS_READY, timeout=30.0)
         h.lib.host_wait_idle()
         self.assertEqual(h.lib.host_ra_steps(), 0, "RA must return exactly to HOME after a slew")
@@ -67,7 +67,8 @@ class HomeExactTests(unittest.TestCase):
         # must reject it safely, leaving the counters unchanged and the mount READY.
         h = self.h
         h.lib.host_set_ra_steps(1)
-        self.assertEqual(h.lib.host_home(), 0, "an odd position must be rejected")
+        self.assertNotEqual(h.lib.host_slew_to(0.0, 0.0, 1), 0,
+                            "an odd position must be rejected")
         self.assertEqual(h.lib.host_ra_steps(), 1, "no partial trajectory may be published")
         self.assertEqual(h.lib.host_status(), STATUS_READY, "mount must return to READY after rejection")
 
@@ -81,7 +82,7 @@ class HomeExactTests(unittest.TestCase):
         if steps % 2 != 0:
             steps += 1
         h.lib.host_set_ra_steps(steps)
-        self.assertEqual(h.lib.host_home(), 1)
+        self.assertEqual(h.lib.host_slew_to(0.0, 0.0, 1), 0)
         self.assertEqual(h.lib.host_chop_mode(), 1, "large HOME must use SpreadCycle")
         h.wait_status(STATUS_READY, timeout=60.0)
         h.lib.host_wait_idle()
@@ -93,7 +94,7 @@ class HomeExactTests(unittest.TestCase):
         # A short HOME (below gentle_distance_deg) keeps StealthChop (0).
         h = self.h
         h.lib.host_set_ra_steps(2)   # a couple of canonical steps
-        self.assertEqual(h.lib.host_home(), 1)
+        self.assertEqual(h.lib.host_slew_to(0.0, 0.0, 1), 0)
         self.assertEqual(h.lib.host_chop_mode(), 0, "short HOME must keep StealthChop")
         h.wait_status(STATUS_READY, timeout=30.0)
         h.lib.host_wait_idle()
@@ -105,11 +106,11 @@ class HomeExactTests(unittest.TestCase):
         # SET_HOME requires REST (D28/C.6, E503): during SLEWING it is rejected without
         # stopping the active operation or re-referencing the position.
         h = self.h
-        h.lib.host_enqueue_slew(20.0, 0.0, 4.0)
+        h.lib.host_slew_to(20.0, 0.0, 1)
         h.wait_status(STATUS_SLEWING)
         self.assertEqual(h.lib.host_set_home(), MOTOR_ERR_NOT_READY)
         self.assertEqual(h.lib.host_status(), STATUS_SLEWING, "SET_HOME must not stop the slew")
-        h.lib.host_mount_stop()
+        h.lib.host_motors_stop()
         h.lib.host_wait_idle()
 
     def test_set_home_from_rest_references_origin(self):
@@ -137,7 +138,7 @@ class HomeExactTests(unittest.TestCase):
                          "SET_HOME must not terminate the tracking session")
         self.assertEqual(h.lib.host_ra_steps(), 40, "reference must be preserved")
         self.assertEqual(h.lib.host_dec_steps(), -30, "reference must be preserved")
-        h.lib.host_mount_stop()
+        h.lib.host_motors_stop()
         h.lib.host_wait_idle()
 
     def test_set_home_recovery_from_position_uncertain(self):

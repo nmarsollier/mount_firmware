@@ -60,7 +60,7 @@ class FinitePositioningTests(unittest.TestCase):
 
     def test_slew_to_from_parked_rejected(self):
         h = self.h
-        h.lib.host_mount_park()
+        h.lib.host_motors_park()
         self.assertEqual(self._slew_to(5.0, 0.0), MOTOR_ERR_PARKED)
 
     def test_slew_to_from_error_rejected(self):
@@ -90,7 +90,7 @@ class FinitePositioningTests(unittest.TestCase):
 
     def test_sat_from_parked_rejected(self):
         h = self.h
-        h.lib.host_mount_park()
+        h.lib.host_motors_park()
         self.assertEqual(self._sat(5.0, 0.0, 0.5, 0.0), MOTOR_ERR_PARKED)
 
     def test_sat_from_error_rejected(self):

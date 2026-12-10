@@ -7,7 +7,7 @@
 
 #include "tmc.h"
 #include "tmc_internal.h"
-#include "mount_profile.h"
+#include "profiles.h"
 
 #include "driver/gpio.h"
 #include "driver/uart.h"

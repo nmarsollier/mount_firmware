@@ -37,14 +37,10 @@ test/host/           host harness (no hardware): compiles the production
   test_finite_positioning.py  finite-positioning transitions + D18 (checkpoint 3)
   test_control_operations.py  control operations (checkpoint 4): TRACKING_STOP/STOP/PARK/
                               UNPARK/SET_HOME/CONFIG_LIMITS across the five states
-  test_slew_admission.py   SLEW admission vs tracking/queue
   test_slew_completion.py  slew destination quantization + completion
-  test_slew_duration.py    ramp duration vs the oracle
-  test_mount_guard.py      redundant manual-zero guard + guide-rate validation
   test_move_axis_setpoint.py  MoveAxis setpoint semantics
   test_stop_barrier.py     STOP barrier and rest confirmation
   test_profile_contract.py profile scale/polarity/speeds/limits contract
-  test_fork*.py            fork coordinate/guide math against an oracle
 
 test/proto/          serial protocol acceptance suite (MOUNT v3 — mechanical only)
   client.py          serial client (framing, request/response, error taxonomy)

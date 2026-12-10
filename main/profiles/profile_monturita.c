@@ -2,7 +2,7 @@
  *
  * Monturita: link-time data for a German equatorial mount.
  */
-#include "mount_profile.h"
+#include "profiles.h"
 
 const MountProfile mount_profile = {
     .id = "monturita",

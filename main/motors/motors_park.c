@@ -39,7 +39,6 @@ MotorResultCode motors_park(void) {
     if (motors_state.status != MOTORS_STATUS_ERROR) {
         motors_state.status = MOTORS_STATUS_PARKED;
     }
-    motors_state.tracking = TRACKING_NONE;
     rc = motors_status_is_error(motors_state.status)
          ? MOTOR_ERR_HARDWARE_ERROR : MOTOR_OK;
     portEXIT_CRITICAL(&motors_state_lock);

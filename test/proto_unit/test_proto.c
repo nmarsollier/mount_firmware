@@ -6,8 +6,7 @@
 #include <stdio.h>
 #include <string.h>
 
-#include "proto_line.h"
-#include "proto_csv.h"
+#include "proto_internal.h"
 
 static int g_checks = 0;
 static int g_failures = 0;

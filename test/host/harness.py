@@ -1,7 +1,7 @@
-"""ctypes bindings for the host harness (libnrm_host.so).
+"""ctypes bindings for the host harness (libhost_<profile>.so).
 
 The library compiles the production mount/motors C (scheduler, queue, motion
-loop, RMT encoding) with RTOS/RMT/time mocked, so the tests below exercise the
+loop, step generation) with RTOS/RMT/time mocked, so the tests below exercise the
 real firmware code rather than a stub that fakes movement.
 """
 import ctypes as C
@@ -9,7 +9,7 @@ import os
 from pathlib import Path
 import time
 
-PROFILE = os.environ.get("NRM_TEST_PROFILE", "nrm_ha")
+PROFILE = os.environ.get("NRM_TEST_PROFILE") or "nrm_ha"
 LIB = Path(__file__).resolve().parent / f"libhost_{PROFILE}.so"
 
 # motors.h enums
@@ -18,17 +18,6 @@ STATUS_SLEWING = 1
 STATUS_TRACKING = 2
 STATUS_PARKED = 3
 STATUS_ERROR = 4
-
-TRACKING_NONE = 0
-TRACKING_SIDEREAL = 1
-TRACKING_LUNAR = 2
-TRACKING_SOLAR = 3
-
-# mount.h GuideDirection
-NORTH = 0
-SOUTH = 1
-EAST = 2
-WEST = 3
 
 # Guide rates are mount-agnostic astronomical constants.  The per-mount step
 # scale (deg/step) is read from the compiled profile via host_deg_per_step()
@@ -63,23 +52,8 @@ class Harness:
         self._bind("host_init", None, [])
         self._bind("host_reset", None, [])
         self._bind("host_wait_idle", None, [])
-        self._bind("host_mount_guide", C.c_int, [C.c_int, C.c_uint32])
         self._bind("host_motors_guide", C.c_int, [C.c_int, C.c_float, C.c_uint32])
-        self._bind("host_mount_tracking", C.c_int, [C.c_int])
-        self._bind("host_mount_move_axis_speed", C.c_int, [C.c_float, C.c_float])
-        self._bind("host_mount_move_axis_rate", C.c_int, [C.c_int, C.c_float])
-        self._bind("host_mount_stop", C.c_int, [])
-        self._bind("host_mount_park", C.c_int, [])
-        self._bind("host_mount_unpark", C.c_int, [])
-        self._bind("host_set_guide_rate_ra", C.c_int, [C.c_float])
-        self._bind("host_set_guide_rate_dec", C.c_int, [C.c_float])
-        self._bind("host_set_guide_rates", C.c_int, [C.c_float, C.c_float])
-        self._bind("host_get_guide_rate_ra", C.c_float, [])
-        self._bind("host_get_guide_rate_dec", C.c_float, [])
-        self._bind("host_guide_rates_fit", C.c_int, [C.c_float, C.c_float])
-        self._bind("host_slew_duration", C.c_float, [C.c_float, C.c_float])
         self._bind("host_status", C.c_int, [])
-        self._bind("host_tracking", C.c_int, [])
         self._bind("host_guiding", C.c_int, [])
         self._bind("host_guide_truncated", C.c_int, [])
         self._bind("host_position_uncertain", C.c_int, [])
@@ -94,11 +68,6 @@ class Harness:
         self._bind("host_advance_us", None, [C.c_int64])
         self._bind("host_ra_speed", C.c_float, [])
         self._bind("host_dec_speed", C.c_float, [])
-        self._bind("host_manual_move", C.c_int, [])
-        self._bind("host_saved_tracking", C.c_int, [])
-        self._bind("host_enqueue_slew", C.c_int, [C.c_float, C.c_float, C.c_float])
-        self._bind("host_enqueue_slew_rates", C.c_int, [C.c_float, C.c_float, C.c_float, C.c_float])
-        self._bind("host_slew_to_angle", C.c_int, [C.c_float, C.c_float, C.c_int])
         self._bind("host_continuous_begin", C.c_int, [])
         self._bind("host_continuous_begin_moveaxis", C.c_int,
                    [C.c_float, C.c_float])
@@ -144,7 +113,6 @@ class Harness:
         self._bind("host_set_dec_deg", None, [C.c_float])
         self._bind("host_set_ra_steps", None, [C.c_int64])
         self._bind("host_set_dec_steps", None, [C.c_int64])
-        self._bind("host_home", C.c_int, [])
         self._bind("host_set_home", C.c_int, [])
         self._bind("host_tracking_start", C.c_int,
                    [C.c_float, C.c_float, C.c_uint32])
@@ -153,6 +121,7 @@ class Harness:
         self._bind("host_gen_set_dec_max_limit", None, [C.c_float])
         self._bind("host_gen_force_limit_finish", None, [C.c_int])
         self._bind("host_force_limit_and_expire", None, [C.c_int])
+        self._bind("host_force_limit_and_set_base", C.c_int, [C.c_int, C.c_float, C.c_float])
         self._bind("host_force_limit_and_stop_and_wait", C.c_int, [C.c_int])
         self._bind("host_force_limit_and_tracking_stop", C.c_int, [C.c_int])
         self._bind("host_step_count", C.c_int, [])
@@ -229,7 +198,7 @@ class Harness:
         """Canonical counter steps advanced by one STEP pulse at the active resolution."""
         return self.canonical_microsteps() // self.lib.host_microsteps_active()
 
-    # ── RMT STEP observability ──
+    # ── STEP observability ──
     def step_records(self):
         n = self.lib.host_step_count()
         out = []
@@ -271,7 +240,7 @@ class Harness:
                 f"gen_fault={self.lib.host_gen_fault()} "
                 f"fault_reason={self.lib.host_fault_reason()} "
                 f"uncertain={self.lib.host_position_uncertain()} "
-                f"tracking={self.lib.host_tracking()}")
+                f"tracking_maintained={self.lib.host_tracking_maintained()}")
 
     def wait_status(self, status, timeout=5.0):
         try:

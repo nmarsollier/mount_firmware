@@ -75,10 +75,9 @@ class SlewCompletionTests(unittest.TestCase):
     def test_slew_lands_on_grid_reachable_destination(self):
         h = self.h
         target_deg = 20.0
-        speed = 4.0
         expected = self._definitive(0, target_deg)
 
-        self.assertEqual(h.lib.host_enqueue_slew(target_deg, 0.0, speed), 1)
+        self.assertEqual(h.lib.host_slew_to(target_deg, 0.0, 1), 0)
         h.wait_status(STATUS_SLEWING)
         h.wait_status(STATUS_READY, timeout=30.0)
         h.lib.host_wait_idle()
@@ -95,11 +94,10 @@ class SlewCompletionTests(unittest.TestCase):
     def test_slew_lands_both_axes_of_different_length(self):
         h = self.h
         ra_deg, dec_deg = 20.0, 10.0
-        speed = 4.0
         expected_ra = self._definitive(0, ra_deg)
         expected_dec = self._definitive(1, dec_deg)
 
-        self.assertEqual(h.lib.host_enqueue_slew(ra_deg, dec_deg, speed), 1)
+        self.assertEqual(h.lib.host_slew_to(ra_deg, dec_deg, 1), 0)
         h.wait_status(STATUS_SLEWING)
         h.wait_status(STATUS_READY, timeout=30.0)
         h.lib.host_wait_idle()
@@ -113,10 +111,9 @@ class SlewCompletionTests(unittest.TestCase):
     def test_negative_slew_lands_on_grid_reachable_destination(self):
         h = self.h
         target_deg = -20.0
-        speed = 4.0
         expected = self._definitive(0, target_deg)
 
-        self.assertEqual(h.lib.host_enqueue_slew(target_deg, 0.0, speed), 1)
+        self.assertEqual(h.lib.host_slew_to(target_deg, 0.0, 1), 0)
         h.wait_status(STATUS_SLEWING)
         h.wait_status(STATUS_READY, timeout=30.0)
         h.lib.host_wait_idle()
@@ -129,10 +126,9 @@ class SlewCompletionTests(unittest.TestCase):
     def test_short_slew_lands_on_grid_reachable_destination(self):
         h = self.h
         target_deg = 0.5
-        speed = 4.0
         expected = self._definitive(0, target_deg)
 
-        self.assertEqual(h.lib.host_enqueue_slew(target_deg, 0.0, speed), 1)
+        self.assertEqual(h.lib.host_slew_to(target_deg, 0.0, 1), 0)
         h.wait_status(STATUS_SLEWING)
         h.wait_status(STATUS_READY, timeout=15.0)
         h.lib.host_wait_idle()
@@ -146,10 +142,9 @@ class SlewCompletionTests(unittest.TestCase):
         h = self.h
         # RA has zero speed and zero displacement; DEC moves.  The stationary
         # axis must not hang the completion.
-        speed = 4.0
         expected_dec = self._definitive(1, 20.0)
 
-        self.assertEqual(h.lib.host_enqueue_slew_rates(0.0, 20.0, 0.0, speed), 1)
+        self.assertEqual(h.lib.host_slew_to(0.0, 20.0, 1), 0)
         h.wait_status(STATUS_SLEWING)
         h.wait_status(STATUS_READY, timeout=30.0)
         h.lib.host_wait_idle()
@@ -166,14 +161,13 @@ class SlewCompletionTests(unittest.TestCase):
         # anchored at the actual executed start, so the definitive destination is
         # the closest representable position to the limit on that grid — not a
         # fixed "floor to even" of the limit itself.
-        speed = 4.0
         ra_lo = self._canonical(RA_LO_DEG)
         ra_hi = self._canonical(RA_HI_DEG)
         h.lib.host_set_ra_deg(91.5)
         start = h.lib.host_ra_steps()
         expected = start + _reachable(ra_hi - start, 2, ra_lo, ra_hi, start)
 
-        self.assertEqual(h.lib.host_enqueue_slew(RA_HI_DEG, 0.0, speed), 1)
+        self.assertEqual(h.lib.host_slew_to(RA_HI_DEG, 0.0, 1), 0)
         h.wait_status(STATUS_SLEWING)
         h.wait_status(STATUS_READY, timeout=30.0)
         h.lib.host_wait_idle()
@@ -189,7 +183,6 @@ class SlewCompletionTests(unittest.TestCase):
         # The reachable grid is anchored at the start: an odd start reaches the
         # odd limit exactly, rather than the even "floor to even" of the limit.
         h = self.h
-        speed = 4.0
         ra_lo = self._canonical(RA_LO_DEG)
         ra_hi = self._canonical(RA_HI_DEG)
         h.lib.host_set_ra_steps(1)   # an odd executed starting position
@@ -197,7 +190,7 @@ class SlewCompletionTests(unittest.TestCase):
         self.assertEqual(start % 2, 1, "the fixture must start from an odd position")
         expected = start + _reachable(ra_hi - start, 2, ra_lo, ra_hi, start)
 
-        self.assertEqual(h.lib.host_enqueue_slew(RA_HI_DEG, 0.0, speed), 1)
+        self.assertEqual(h.lib.host_slew_to(RA_HI_DEG, 0.0, 1), 0)
         h.wait_status(STATUS_SLEWING)
         h.wait_status(STATUS_READY, timeout=30.0)
         h.lib.host_wait_idle()
@@ -216,7 +209,7 @@ class SlewCompletionTests(unittest.TestCase):
         # canonical target sits in the upper half of the primary grid.  Not
         # applicable when the primary grid is already the finest (primary_q == 2).
         h = self.h
-        speed = 4.0
+        speed = self.h.lib.host_max_slew_dps()
         primary_q = self.h.canonical_microsteps() // self.h.microsteps_select(speed)
         if primary_q == 2:
             self.skipTest("double-rounding divergence requires a coarse primary grid "
@@ -233,7 +226,7 @@ class SlewCompletionTests(unittest.TestCase):
         self.assertNotEqual(single, double,
                             "the fixture must expose the double-rounding divergence")
 
-        self.assertEqual(h.lib.host_enqueue_slew(target_deg, 0.0, speed), 1)
+        self.assertEqual(h.lib.host_slew_to(target_deg, 0.0, 1), 0)
         h.wait_status(STATUS_SLEWING)
         h.wait_status(STATUS_READY, timeout=30.0)
         h.lib.host_wait_idle()
@@ -250,10 +243,9 @@ class SlewCompletionTests(unittest.TestCase):
         # still completes on the grid it was planned against.
         h = self.h
         target_deg = 20.0
-        speed = 4.0
         expected = self._definitive(0, target_deg)
 
-        self.assertEqual(h.lib.host_enqueue_slew(target_deg, 0.0, speed), 1)
+        self.assertEqual(h.lib.host_slew_to(target_deg, 0.0, 1), 0)
         h.wait_status(STATUS_SLEWING)
         h.lib.host_set_ra_max_limit(5.0)
 

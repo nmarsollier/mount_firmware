@@ -3,8 +3,7 @@
 The production motors layer authorizes each axis's manual correction with an originating
 transaction id and a 250 ms half-open monotonic deadline; the coordinator removes an expired
 manual component, and a valid renewal extends the deadline without touching the velocity,
-MRES or chopper.  These tests exercise the production entry points directly; MOUNT v2 manual
-movement is unchanged and not wired to the renewable authorization.
+MRES or chopper.  These tests exercise the production entry points directly.
 """
 import time
 import unittest
@@ -338,7 +337,7 @@ class MoveAxisAuthorizationTests(unittest.TestCase):
         h = self.h
         self.assertEqual(self._authorize(0, 1.0, 42), MOTOR_OK)
         self.assertEqual(self._authorize(1, 0.5, 43), MOTOR_OK)
-        self.assertEqual(h.lib.host_mount_stop(), 1)
+        self.assertEqual(h.lib.host_motors_stop(), 0)
         self.assertEqual(self._auth_id(0), 0)
         self.assertEqual(self._auth_id(1), 0)
         self.assertEqual(self._renew(0, 42), MOTOR_ERR_INVALID_AUTHORIZATION)
@@ -415,11 +414,12 @@ class MoveAxisAuthorizationTests(unittest.TestCase):
 
     def test_limit_preserved_during_base_update(self):
         # The boundary guard in gen_axis_load_velocity is caller-independent: a pending limit
-        # finish survives an ordinary base-velocity update (not only the expiry caller).
+        # finish survives an ordinary base-velocity update (not only the expiry caller).  The
+        # force and the base update are injected atomically under the control mutex, so the
+        # coordinator cannot interleave between them (a deterministic reproduction, not a race).
         h = self.h
         self.assertEqual(h.lib.host_tracking_start(1.0, 0.0, 7), MOTOR_OK)  # maintained, base 1.0
-        h.lib.host_gen_force_limit_finish(0)   # RA hits a limit
-        self.assertEqual(h.lib.host_tracking_start(0.5, 0.0, 8), MOTOR_OK)  # ordinary base update
+        self.assertEqual(h.lib.host_force_limit_and_set_base(0, 0.5, 0.0), MOTOR_OK)
         h.wait_status(STATUS_READY, timeout=5.0)
         self.assertEqual(h.lib.host_termination_reason(), TERM_LIMIT,
                          "the base update must not erase the pending limit")
@@ -465,18 +465,6 @@ class MoveAxisAuthorizationTests(unittest.TestCase):
         h.reset()
         self.assertEqual(self._auth_id(0), 0)
         self.assertEqual(self._renew(0, 42), MOTOR_ERR_INVALID_AUTHORIZATION)
-
-    def test_v2_manual_movement_unaffected(self):
-        # MOUNT v2 MoveAxis has no renewable authorization: a nonzero manual component
-        # without an authorization is never expired (E461), and it keeps moving well past
-        # the authorization lifetime in the simulated time domain.
-        h = self.h
-        self.assertEqual(h.lib.host_mount_move_axis_speed(1.0, 0.0), 1)
-        self.assertEqual(self._auth_id(0), 0, "v2 MoveAxis does not establish authorization")
-        self._wait_move(0)
-        now0 = self._now()
-        self._wait_time(now0 + (AUTH_MS + 50) * 1000)  # past the authorization lifetime
-        self._wait_move(0)  # still moving: no renewable expiry applied to v2 manual
 
 
 if __name__ == "__main__":

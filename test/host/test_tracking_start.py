@@ -9,7 +9,7 @@ an implicit STOP.  These tests drive the production entry point directly.
 import time
 import unittest
 
-from harness import Harness, TRACKING_NONE
+from harness import Harness
 
 MOTOR_OK = 0
 MOTOR_ERR_OUT_OF_RANGE = 2
@@ -53,8 +53,7 @@ class TrackingStartTests(unittest.TestCase):
         h = self.h
         self.assertEqual(self._tracking(0.5, 0.0), MOTOR_OK)
         self.assertEqual(h.lib.host_status(), STATUS_TRACKING)
-        self.assertEqual(h.lib.host_tracking_maintained(), 1)
-        self.assertEqual(h.lib.host_tracking(), TRACKING_NONE,
+        self.assertEqual(h.lib.host_tracking_maintained(), 1,
                          "unified TRACKING knows velocities, not astronomical modes")
         self.assertEqual(h.lib.host_microsteps_active(), h.continuous_mres())
         self._wait_move(0)
@@ -168,14 +167,14 @@ class TrackingStartTests(unittest.TestCase):
 
     def test_rejected_during_slewing(self):
         h = self.h
-        self.assertEqual(h.lib.host_slew_to_angle(10.0, 90.0, 4), 1)
+        self.assertEqual(h.lib.host_slew_to(10.0, 90.0, 1), 0)
         h.wait_status(STATUS_SLEWING)
         self.assertEqual(self._tracking(0.5, 0.0), MOTOR_ERR_BUSY)
         h.wait_status(STATUS_READY, timeout=30.0)
 
     def test_rejected_when_parked(self):
         h = self.h
-        h.lib.host_mount_park()
+        h.lib.host_motors_park()
         self.assertEqual(self._tracking(0.5, 0.0), MOTOR_ERR_PARKED)
         self.assertEqual(h.lib.host_status(), STATUS_PARKED, "PARKED preserved")
 

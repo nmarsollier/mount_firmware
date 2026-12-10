@@ -11,8 +11,7 @@
 #include "buzzer.h"
 #include "led.h"
 #include "motors.h"
-#include "mount.h"
-#include "mount_profile.h"
+#include "profiles.h"
 #include "tmc.h"
 #if CONFIG_TINYUSB_CDC_ENABLED
 #include "usb_cdc.h"
@@ -53,8 +52,6 @@ void setup_init(void) {
         ESP_LOGW(TAG, "USB CDC init skipped: %s", esp_err_to_name(cdc_result));
     }
 #endif
-
-    mount_init();
 
     /* Configure the two TMC2209s (UART + registers) before the motors so
      * motors_init() can detect whether the drivers are alive.  The initial

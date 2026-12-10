@@ -9,9 +9,9 @@
  * beyond the recovery limit, is a bounded global fault that inhibits both axes.
  */
 
-#include "motors_step_generator_hw.h"
+#include "motors_internal.h"
 
-#include "mount_profile.h"
+#include "profiles.h"
 
 #include "driver/gpio.h"
 #include "driver/gptimer.h"
@@ -38,7 +38,7 @@ static const char *TAG = "MOTORS_GEN";
 /* Maximum recoverable pending displacement, in canonical steps (resolution-
  * independent of the physical microstepping).  The former 2000-step ceiling at
  * the old 64/128 canonical resolutions represented ≈31 full steps of debt; the
- * canonical resolution is now AXIS_CANONICAL_MICROSTEPS (256), so the ceiling is
+ * canonical resolution is now MOTORS_AXIS_CANONICAL_MICROSTEPS (256), so the ceiling is
  * scaled 256/64 = 4× to preserve that angular meaning. */
 #define GEN_MAX_PENDING_STEPS   8000
 #define GEN_MAX_PENDING_Q       ((int64_t) GEN_MAX_PENDING_STEPS * CURVE_Q_ONE)

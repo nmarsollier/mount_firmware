@@ -8,7 +8,7 @@
  */
 #include "proto_internal.h"
 
-#include "mount_profile.h"
+#include "profiles.h"
 
 void proto_handle_caps(uint32_t id, const proto_csv_field_t *fields, int n) {
     (void) fields;

@@ -9,7 +9,7 @@
  * a limit and no pulse is pending.
  */
 
-#include "motors_step_generator.h"
+#include "motors_internal.h"
 
 #include <math.h>
 #include <stddef.h>

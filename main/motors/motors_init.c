@@ -18,7 +18,6 @@ MotorsState motors_state = {
     .ra_steps = 0,
     .dec_steps = 0,
     .status = MOTORS_STATUS_READY,
-    .tracking = TRACKING_NONE,
     .ra_speed = 0.0f,
     .dec_speed = 0.0f,
 };

@@ -12,7 +12,7 @@
 #include <stdint.h>
 #include "esp_err.h"
 
-#include "mount_profile.h"
+#include "profiles.h"
 
 /*
  * High-level state of the motors subsystem used as the authoritative
@@ -33,40 +33,6 @@ typedef enum {
 } MotorsStatus;
 
 /*
- * High-level tracking profiles the motors module can apply.
- */
-typedef enum TrackingMode {
-    /* No automatic tracking. */
-    TRACKING_NONE,
-    /* Sidereal tracking (stars). */
-    TRACKING_SIDEREAL,
-    /* Lunar tracking (moon). */
-    TRACKING_LUNAR,
-    /* Solar tracking (sun). */
-    TRACKING_SOLAR
-} TrackingMode;
-
-/*
- * Tracking angular speeds (deg/s) — apparent sky motion at the equator.
- *
- * SIDEREAL  = 360° / 86164.0905308 s  (sidereal day)
- * SOLAR     = 360° / 86400 s          (mean solar day, annual mean)
- * LUNAR     = SIDEREAL − 360° / (27.321661 × 86400)  (sidereal month)
- */
-#define TRACKING_SPEED_SIDEREAL_DPS  0.004178074f
-#define TRACKING_SPEED_SOLAR_DPS     0.004166667f
-#define TRACKING_SPEED_LUNAR_DPS     0.004025576f
-
-/*
- * PulseGuide correction speed ceiling (deg/s).  This is the single source of
- * truth for the guide-rate contract: the mount layer validates configured guide
- * rates against it.  The tracking/guide resolution selection reserves the pulse
- * budget for the tracking rate plus the *configured* guide rate of each axis
- * (see motors_guide_rates_fit), not for this whole ceiling.
- */
-#define MOTORS_MAX_GUIDE_RATE_DPS 1.0f
-
-/*
  * Renewable MoveAxis authorization validity (ms), per D24/D30 (experimental; not
  * proven).  A manual correction is authorized for this long from its admission or
  * last successful renewal; the gateway renews at its own ~100 ms cadence (the
@@ -76,17 +42,9 @@ typedef enum TrackingMode {
 #define MOTORS_MOVE_AXIS_AUTH_MS 250
 
 /*
- * Number of predefined manual speeds announced through CAPABILITIES
- * `move_axis_speeds_dps` (2x, 8x, 32x, 128x, 256x sidereal).  These are
- * interface options for the panel, not a discrete restriction on MoveAxis — the
- * continuous range is bounded by mount_profile.max_manual_dps.
- */
-#define MOTORS_MOVE_AXIS_SPEED_COUNT 5
-
-/*
  * Allowed physical microstep range on the TMC2209 drivers.  The canonical
- * internal position unit (AXIS_CANONICAL_MICROSTEPS) is independent of this:
- * each emitted pulse moves AXIS_CANONICAL_MICROSTEPS / active_microsteps
+ * internal position unit (MOTORS_AXIS_CANONICAL_MICROSTEPS) is independent of this:
+ * each emitted pulse moves MOTORS_AXIS_CANONICAL_MICROSTEPS / active_microsteps
  * canonical steps.  The drivers boot at the finest allowed resolution.
  */
 #define MOTORS_MIN_MICROSTEPS   2
@@ -96,8 +54,8 @@ typedef enum TrackingMode {
  * Authoritative snapshot of the motors module's view of the mount.
  *
  * Position fields are absolute microstep counters (int64_t) for zero
- * accumulation error.  Use motors_get_ra_deg() / motors_get_dec_deg()
- * to read the current position in degrees.
+ * accumulation error.  Derive the position in degrees with
+ * motors_steps_to_deg().
  */
 typedef struct {
     /* Current RA axis position — absolute microstep counter. */
@@ -112,8 +70,6 @@ typedef struct {
     bool position_uncertain;
     /* High-level motors-derived status. */
     MotorsStatus status;
-    /* Current requested tracking mode. */
-    TrackingMode tracking;
     /* Current commanded/measured RA axis angular speed (deg/s). */
     float ra_speed;
     /* Current commanded/measured DEC axis angular speed (deg/s). */
@@ -135,7 +91,7 @@ typedef struct {
     } limits;
 } MotorsState;
 
-/* Numeric result codes returned by motors functions. Mount maps these to MountResult objects. */
+/* Numeric result codes returned by motors functions. */
 typedef enum {
     MOTOR_OK = 0,
     MOTOR_ERR_INVALID_AXIS = 1,
@@ -185,14 +141,6 @@ bool motors_is_slewing(void);
  */
 MotorsState motors_current_state(void);
 
-/*
- * Current axis positions in degrees — derived view over the int64_t
- * microstep counters.  No accumulation error.
- */
-float motors_get_ra_deg(void);
-
-float motors_get_dec_deg(void);
-
 /* Convert an absolute microstep counter to degrees.  Public so the protocol
  * layer can derive degrees from a single coherent MotorsState snapshot rather
  * than re-reading each axis separately. */
@@ -223,62 +171,6 @@ MotorResultCode motors_park(void);
  */
 MotorResultCode motors_unpark(void);
 
-/*
- * Move the mount to the home position (0, 0).
- * Returns MOTOR_ERR_HARDWARE_ERROR if motors are in ERROR state.
- */
-MotorResultCode motors_home(void);
-
-/*
- * Start continuous tracking according to the chosen `TrackingMode`.
- */
-MotorResultCode motors_start_tracking(TrackingMode mode);
-
-/*
- * Move one or both axes continuously at the given rates in deg/s.
- * Positive = forward, negative = reverse, zero = stop that axis.
- * Both zero is equivalent to STOP.  Used by MoveAxis and manual controls.
- * Returns MOTOR_ERR_HARDWARE_ERROR if motors are in ERROR state.
- */
-MotorResultCode motors_set_move_axis_speed(float ra_speed, float dec_speed);
-
-/*
- * Move a single axis (0 = RA, 1 = DEC) continuously at `rate` deg/s, preserving
- * the other axis's current rate.  A zero rate that leaves both axes at zero
- * finalizes the manual session.  Reading the other axis, updating this one and
- * publishing happen as one atomic step, so concurrent single-axis updates cannot
- * lose each other's rate.
- */
-MotorResultCode motors_set_move_axis_rate(int axis, float rate);
-
-/*
- * Stop the continuous MoveAxis motion only, and restore the tracking mode the
- * manual session saved if the session is still valid.  A redundant zero (no
- * manual session) is a no-op and does not cancel tracking, guiding or a goto.
- * The stop and restore are serialised against a concurrent STOP, so that STOP
- * cannot cancel the tracking this operation resumes.  Returns
- * MOTOR_ERR_HARDWARE_ERROR if motors are in ERROR state.
- */
-MotorResultCode motors_move_axis_stop(void);
-
-/*
- * Return the slewing angular speed (deg/s) for a given speed_rate profile.
- */
-float motors_get_slewing_speed(int speed_rate);
-
-/*
- * Return the predefined manual move-axis speed (deg/s) for a given speed_rate
- * profile (1..MOTORS_MOVE_AXIS_SPEED_COUNT, the sidereal multiples 2x..256x).
- * These are interface options, not a discrete restriction: the continuous
- * MoveAxis range is bounded by mount_profile.max_manual_dps.
- */
-float motors_get_move_axis_speed(int speed_rate);
-
-/*
- * Canonical status and tracking name helpers.
- */
-const char *motors_status_to_string(MotorsStatus status);
-
 /* True if `status` is a fatal error state (motor fault). */
 static inline bool motors_status_is_error(MotorsStatus status) {
     return status == MOTORS_STATUS_ERROR;
@@ -288,17 +180,6 @@ static inline bool motors_status_is_error(MotorsStatus status) {
 static inline bool motors_status_is_parked(MotorsStatus status) {
     return status == MOTORS_STATUS_PARKED;
 }
-
-const char *motors_tracking_to_string(TrackingMode tracking);
-
-TrackingMode motors_tracking_from_string(const char *value);
-
-/* Move both axes to absolute angles in degrees. */
-MotorResultCode motors_slew_to_angle(float ra_deg, float dec_deg, int speed_rate);
-
-MotorResultCode motors_slew_axis_ra(float degrees, int speed_rate);
-
-MotorResultCode motors_slew_axis_dec(float degrees, int speed_rate);
 
 /*
  * Arm a PulseGuide correction on one axis.  Requires maintained tracking and no
@@ -314,40 +195,6 @@ MotorResultCode motors_slew_axis_dec(float degrees, int speed_rate);
  */
 MotorResultCode motors_pulse_guide_start(int axis, float offset_dps, uint32_t duration_ms);
 
-/* ── Guide rates (deg/s) — per axis ──
- *
- * The tracking/guide resolution selection reserves the pulse budget for the
- * tracking rate plus the configured guide rate of each axis, so the physical
- * guide speeds live in the motors layer.  The mount layer validates the public
- * 0..ceiling range and delegates the storage here.
- */
-
-/* Coherent pair of per-axis guide rates (read under one critical section). */
-typedef struct { float ra; float dec; } MotorsGuideRates;
-
-/* Coherent snapshot of both guide rates — every reader uses this, so RA and DEC
- * are always observed together. */
-MotorsGuideRates motors_get_guide_rates(void);
-
-/*
- * Atomically validate and set both guide rates against the active resolution.
- * Returns false — leaving BOTH rates unchanged — when the new pair would need a
- * coarser driver resolution than the one committed to an active session.  The
- * check and the write are done under the control lock, so a concurrent tracking
- * restore cannot slip between them.  A config change must call this once for
- * both axes, never the two halves separately.
- */
-bool motors_set_guide_rates(float ra_rate, float dec_rate);
-
-/*
- * True when the given per-axis guide rates fit the resolution currently in use,
- * i.e. selecting a new resolution would not need a coarser driver setting.  The
- * active resolution is committed while TRACKING or while an independent
- * PulseGuide correction is running; while idle or in a MoveAxis session the
- * resolution is re-selected later, so every admissible rate fits.
- */
-bool motors_guide_rates_fit(float ra_rate, float dec_rate);
-
 /* ── Axis limits (NVS-persisted, configurable at runtime) ── */
 
 /* Load limits from NVS (or factory defaults on first boot). */
@@ -362,17 +209,6 @@ void motors_limits_save(void);
  * (MOTOR_ERR_NOT_READY / MOTOR_ERR_HARDWARE_ERROR), distinguishing invalid state from
  * internal failure. */
 MotorResultCode motors_set_current_as_home(void);
-
-/* Set axis limits from the current physical position.  Each returns false
- * (and changes nothing) when the new limit would make the config invalid
- * (min >= max, non-finite, or outside the mechanical range). */
-bool motors_set_current_as_ra_left_limit(void);
-bool motors_set_current_as_ra_right_limit(void);
-bool motors_set_current_as_dec_left_limit(void);
-bool motors_set_current_as_dec_right_limit(void);
-
-/* Reset limits to factory defaults and persist. */
-bool motors_limits_reset(void);
 
 /* ── MOUNT v3 principal operations (D17/D27/D33) ─────────────────────────── */
 

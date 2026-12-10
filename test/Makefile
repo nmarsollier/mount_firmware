@@ -57,9 +57,11 @@ test-cdc-all:
 
 # Host harness: compiles the production mount/motors C (scheduler, queue,
 # motion loop, RMT encoding) with RTOS/RMT/time mocked and runs the host suite.
+# NRM_TEST_PROFILE selects the profile for both the compiled library and the
+# Python harness; when unset the host Makefile falls back to nrm_ha.
 test-host:
 	@echo "== Host harness (production C, mocked RTOS/RMT) =="
-	@$(MAKE) -C host test
+	@$(MAKE) -C host test $(if $(NRM_TEST_PROFILE),NRM_TEST_PROFILE=$(NRM_TEST_PROFILE))
 
 # PROTO01 protocol unit tests: pure CSV framing/parsing/serialization, plus the
 # hardware-independent Python client checks.

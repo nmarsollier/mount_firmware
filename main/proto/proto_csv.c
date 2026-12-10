@@ -1,5 +1,5 @@
 /* Proto — proto_csv.c — pure CSV parsing and serialization (no ESP-IDF). */
-#include "proto_csv.h"
+#include "proto_internal.h"
 
 #include <errno.h>
 #include <limits.h>

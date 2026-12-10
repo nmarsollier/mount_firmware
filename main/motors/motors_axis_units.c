@@ -4,22 +4,22 @@
  * motors both convert through it, so they agree on quantization near the
  * mechanical limits.
  */
-#include "axis_units.h"
+#include "motors_internal.h"
 
 #include <math.h>
 #include <stddef.h>
 
-#include "mount_profile.h"
+#include "profiles.h"
 
 /* Degrees of axis travel per canonical microstep, from the profile's mechanical
  * scale. */
-double axis_deg_per_step(void) {
+double motors_axis_deg_per_step(void) {
     return (double) mount_profile.full_step_deg
-           / ((double) AXIS_CANONICAL_MICROSTEPS * (double) mount_profile.gear_ratio);
+           / ((double) MOTORS_AXIS_CANONICAL_MICROSTEPS * (double) mount_profile.gear_ratio);
 }
 
 /* Convert an angle to the nearest canonical microstep count. */
-bool axis_deg_to_steps(double degrees, int64_t *out_steps) {
+bool motors_axis_deg_to_steps(double degrees, int64_t *out_steps) {
     if (out_steps == NULL) {
         return false;
     }
@@ -27,7 +27,7 @@ bool axis_deg_to_steps(double degrees, int64_t *out_steps) {
     if (!isfinite(degrees)) {
         return false;
     }
-    double step = axis_deg_per_step();
+    double step = motors_axis_deg_per_step();
     double steps = degrees / step + (degrees >= 0.0 ? 0.5 : -0.5);
     /* Reject an out-of-range result rather than saturate it: a caller must be
      * able to tell an invalid conversion from a real position. */
@@ -39,6 +39,6 @@ bool axis_deg_to_steps(double degrees, int64_t *out_steps) {
 }
 
 /* Angle in degrees for a canonical microstep count. */
-double axis_steps_to_deg(int64_t steps) {
-    return (double) steps * axis_deg_per_step();
+double motors_axis_steps_to_deg(int64_t steps) {
+    return (double) steps * motors_axis_deg_per_step();
 }

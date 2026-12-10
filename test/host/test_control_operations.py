@@ -220,8 +220,7 @@ class ControlOperationsTests(unittest.TestCase):
         h.wait_status(STATUS_SLEWING)
         self.assertEqual(h.lib.host_motors_stop(), MOTOR_OK)
         self.assertEqual(h.lib.host_status(), STATUS_READY)
-        self.assertEqual(h.lib.host_tracking(), 0, "no tracking restoration")
-        self.assertEqual(h.lib.host_tracking_maintained(), 0)
+        self.assertEqual(h.lib.host_tracking_maintained(), 0, "no tracking restoration")
         self.assertEqual(h.lib.host_positioning_completed(), 0)
 
     def test_idle_stop_does_not_overwrite_completed_outcome(self):
@@ -266,8 +265,7 @@ class ControlOperationsTests(unittest.TestCase):
         self._tracking(0.5, 0.0)
         self.assertEqual(h.lib.host_motors_park(), MOTOR_OK)
         self.assertEqual(h.lib.host_status(), STATUS_PARKED)
-        self.assertEqual(h.lib.host_tracking_maintained(), 0)
-        self.assertEqual(h.lib.host_tracking(), 0, "tracking disabled")
+        self.assertEqual(h.lib.host_tracking_maintained(), 0, "tracking disabled")
 
     def test_park_from_slewing_terminates(self):
         h = self.h
@@ -313,7 +311,7 @@ class ControlOperationsTests(unittest.TestCase):
         h.wait_status(STATUS_SLEWING)
         self.assertEqual(h.lib.host_motors_park(), MOTOR_OK)
         self.assertEqual(h.lib.host_status(), STATUS_PARKED)
-        self.assertEqual(h.lib.host_tracking(), 0, "no tracking established")
+        self.assertEqual(h.lib.host_tracking_maintained(), 0, "no tracking established")
 
     def test_park_pending_limit_stops_opposite_axis(self):
         # PARK must not erase a pending limit termination: it stops the still-moving opposite
@@ -362,7 +360,6 @@ class ControlOperationsTests(unittest.TestCase):
         self.assertEqual(h.lib.host_motors_unpark(), MOTOR_OK)
         self.assertEqual(h.lib.host_status(), STATUS_READY)
         # No movement, no tracking restore, no reference change, no authorization recreation.
-        self.assertEqual(h.lib.host_tracking(), 0)
         self.assertEqual(h.lib.host_tracking_maintained(), 0)
         self.assertEqual(h.lib.host_ra_steps(), 123, "reference preserved")
         self.assertEqual(h.lib.host_dec_steps(), -77, "reference preserved")

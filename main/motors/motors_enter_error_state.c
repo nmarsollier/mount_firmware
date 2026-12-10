@@ -27,7 +27,6 @@ static atomic_bool s_hardware_fault = false;
 /* Publish ERROR and close admission. */
 static void enter_error_locked(void) {
     motors_state.status = MOTORS_STATUS_ERROR;
-    motors_state.tracking = TRACKING_NONE;
     motors_admission_close();
 }
 
@@ -86,7 +85,6 @@ void motors_recover_to_ready(void) {
     if (!atomic_load_explicit(&s_hardware_fault, memory_order_relaxed)) {
         gen_hw_clear_error();   /* release the inhibit first */
         motors_state.status = MOTORS_STATUS_READY;
-        motors_state.tracking = TRACKING_NONE;
         motors_admission_open_locked();
     }
     portEXIT_CRITICAL(&motors_state_lock);

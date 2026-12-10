@@ -2,28 +2,22 @@
 
 The tracking session selects the firmware-owned continuous resolution (sized from
 mount_profile.continuous_mres_dps, so the pulse budget always has headroom above the
-continuous ceiling) — it is independent of the tracking rate, the configured guide rates
-and the tracking mode.  A guide-rate change that would need a coarser resolution than the
-one already active is still rejected by the compatibility check
-(motors_guide_rates_fit), never silently re-resolved mid-session; with the fixed continuous
-resolution no admissible guide rate (0..1 deg/s) needs a coarser resolution, so the
-incompatible-rate path is exercised only where the profile's resolution allows it.
+continuous ceiling) — it is independent of the base velocities admitted by the unified
+TRACKING command.  A guide whose offset would need a coarser resolution than the one
+already active is rejected before any velocity is published, never silently re-resolved
+mid-session; with the fixed continuous resolution no admissible guide rate (0..1 deg/s)
+needs a coarser resolution on every profile, so the incompatible-rate path is exercised
+only where the profile's resolution allows it.
 
 These tests drive the production motors/mount code and assert the observable resolution,
 so they stay correct for nrm_ha, bft and monturita.
 """
 import unittest
 
-from harness import (Harness, STATUS_TRACKING, STATUS_SLEWING,
-                     TRACKING_SIDEREAL, TRACKING_LUNAR, TRACKING_SOLAR,
-                     SIDEREAL_DPS, GUIDE_DPS, EAST)
+from harness import Harness, STATUS_TRACKING, SIDEREAL_DPS, GUIDE_DPS
 
-# Apparent sky rates (deg/s), mirrors the firmware's TRACKING_SPEED_*_DPS.
-TRACKING_RATE_DPS = {
-    TRACKING_SIDEREAL: 0.004178074,
-    TRACKING_LUNAR:    0.004025576,
-    TRACKING_SOLAR:    0.004166667,
-}
+# Apparent sky rates (deg/s) accepted by the unified TRACKING base velocities.
+TRACKING_RATES = (0.004178074, 0.004025576, 0.004166667)
 
 
 class TrackingResolutionTests(unittest.TestCase):
@@ -36,12 +30,8 @@ class TrackingResolutionTests(unittest.TestCase):
         self.h.lib.host_set_dec_deg(90.0)   # DEC clear of the pole and limits
 
     # ── helpers ────────────────────────────────────────────────────────
-    def _set_guides(self, ra, dec):
-        self.assertEqual(self.h.lib.host_set_guide_rate_ra(ra), 1)
-        self.assertEqual(self.h.lib.host_set_guide_rate_dec(dec), 1)
-
-    def _start_tracking(self, mode=TRACKING_SIDEREAL):
-        self.assertEqual(self.h.lib.host_mount_tracking(mode), 1)
+    def _start_tracking(self, rate=SIDEREAL_DPS):
+        self.assertEqual(self.h.lib.host_tracking_start(rate, 0.0, 1), 0)
         self.h.wait_status(STATUS_TRACKING)
         return self.h.lib.host_microsteps_active()
 
@@ -49,7 +39,7 @@ class TrackingResolutionTests(unittest.TestCase):
         """A guide rate in 0..1 that needs a coarser resolution than `m`, or
         None when every admissible rate fits `m` (low-reduction mounts)."""
         for rate in (1.0, 0.5, 0.25, 0.125, 0.0625, 0.03125):
-            need = TRACKING_RATE_DPS[TRACKING_SIDEREAL] + rate
+            need = SIDEREAL_DPS + rate
             if self.h.microsteps_select(need) < m:
                 return rate
         return None
@@ -62,21 +52,14 @@ class TrackingResolutionTests(unittest.TestCase):
         self.assertEqual(self.h.lib.host_microsteps_active(),
                          self.h.continuous_mres())
 
-    def test_guide_rate_does_not_change_resolution(self):
-        # A high guide rate (1.0 deg/s) does not change the tracking resolution:
-        # the resolution is fixed by the firmware-owned dimensioning, not the rate.
-        self._set_guides(1.0, 1.0)
-        self._start_tracking()
-        self.assertEqual(self.h.lib.host_microsteps_active(),
-                         self.h.continuous_mres())
-
-    def test_tracking_mode_does_not_change_resolution(self):
-        # The tracking mode (sidereal/lunar/solar) does not change the resolution:
-        # the firmware knows velocities, not astronomical modes.
-        for mode in (TRACKING_SIDEREAL, TRACKING_LUNAR, TRACKING_SOLAR):
+    def test_tracking_rate_does_not_change_resolution(self):
+        # The base velocity (sidereal/lunar/solar rates) does not change the
+        # resolution: the firmware sizes the continuous session by its dimensioning
+        # velocity, not by the admitted rate.
+        for rate in TRACKING_RATES:
             self.h.reset()
             self.h.lib.host_set_dec_deg(90.0)
-            self._start_tracking(mode)
+            self._start_tracking(rate)
             self.assertEqual(self.h.lib.host_microsteps_active(),
                              self.h.continuous_mres())
 
@@ -92,120 +75,28 @@ class TrackingResolutionTests(unittest.TestCase):
         self.assertLessEqual(dim * steps_per_dps * m,
                              self.h.pulse_budget_hz())
 
-    # ── compatibility predicate ────────────────────────────────────────
-    def test_guide_rates_fit_idle(self):
-        # With no tracking the resolution is chosen per-guide, so every
-        # admissible rate fits.
-        self.assertEqual(self.h.lib.host_guide_rates_fit(1.0, 1.0), 1)
-
-    def test_guide_rates_fit_matches_predicate(self):
-        # The predicate is exactly "the selector would pick a resolution at
-        # least as fine as the active one".
-        self._start_tracking()
-        for ra, dec in ((GUIDE_DPS, GUIDE_DPS), (1.0, 0.0), (0.0, 1.0),
-                        (1.0, 1.0), (0.0, 0.0)):
-            need = max(TRACKING_RATE_DPS[TRACKING_SIDEREAL] + ra, dec)
-            expected = 1 if self.h.microsteps_select(need) >= self.h.lib.host_microsteps_active() else 0
-            self.assertEqual(self.h.lib.host_guide_rates_fit(ra, dec), expected,
-                             f"ra={ra} dec={dec}")
-
     # ── session stability ──────────────────────────────────────────────
     def test_guide_does_not_reconfigure_resolution(self):
         # A guide during tracking superimposes on the running axis: the
         # resolution selected at tracking start must survive the pulse.
         m = self._start_tracking()
-        self.assertEqual(self.h.lib.host_mount_guide(EAST, 500), 1)
+        self.assertEqual(self.h.lib.host_motors_guide(0, -GUIDE_DPS, 500), 0)
         self.h.wait_until(lambda: self.h.lib.host_guiding() == 1, 1.0, "guiding")
         self.assertEqual(self.h.lib.host_microsteps_active(), m)
         self.h.wait_not_guiding()
         self.assertEqual(self.h.lib.host_microsteps_active(), m)
 
-    def test_tracking_restore_after_slew_keeps_resolution(self):
-        # A goto pauses tracking and restores it inline; the restored session
-        # re-selects the same resolution it had before the slew.
-        self._set_guides(GUIDE_DPS, GUIDE_DPS)
-        m = self._start_tracking()
-        self.assertEqual(self.h.lib.host_slew_to_angle(10.0, 90.0, 4), 1)
-        self.h.wait_status(STATUS_SLEWING)
-        self.h.wait_status(STATUS_TRACKING)
-        self.assertEqual(self.h.lib.host_tracking(), TRACKING_SIDEREAL)
-        self.assertEqual(self.h.lib.host_microsteps_active(), m)
-
-    # ── observable config behaviour ───────────────────────────────────
-    def test_compatible_change_during_tracking_accepted(self):
-        # A rate that still fits the active resolution is accepted and stored.
-        self._start_tracking()
-        self.assertEqual(self.h.lib.host_set_guide_rates(0.01, GUIDE_DPS), 1)
-        self.assertAlmostEqual(self.h.lib.host_get_guide_rate_ra(), 0.01, places=6)
-        self.assertAlmostEqual(self.h.lib.host_get_guide_rate_dec(), GUIDE_DPS, places=6)
-
-    def test_incompatible_change_during_tracking_rejected(self):
-        # A rate that would need a coarser resolution is rejected, and the
-        # stored pair is left untouched.
-        m = self._start_tracking()                   # active MRES
-        rate = self._incompatible_ra_rate(m)
-        if rate is None:
-            self.skipTest("no admissible guide rate needs a coarser resolution")
-        self.assertEqual(self.h.lib.host_set_guide_rates(rate, GUIDE_DPS), 0)
-        self.assertAlmostEqual(self.h.lib.host_get_guide_rate_ra(), GUIDE_DPS, places=6)
-        self.assertAlmostEqual(self.h.lib.host_get_guide_rate_dec(), GUIDE_DPS, places=6)
-
-    def test_rejected_change_conserves_both_values(self):
-        # Both axes are rejected atomically: a request that changes DEC to a
-        # valid rate while RA is incompatible changes neither.
-        m = self._start_tracking()                   # active MRES
-        rate = self._incompatible_ra_rate(m)
-        if rate is None:
-            self.skipTest("no admissible guide rate needs a coarser resolution")
-        self.assertEqual(self.h.lib.host_set_guide_rates(rate, 0.5), 0)
-        self.assertAlmostEqual(self.h.lib.host_get_guide_rate_ra(), GUIDE_DPS, places=6)
-        self.assertAlmostEqual(self.h.lib.host_get_guide_rate_dec(), GUIDE_DPS, places=6)
-
-    def test_independent_ra_guide_then_incompatible_dec_change_rejected(self):
-        # A slow RA correction commits the finest resolution; raising DEC's rate
-        # to a value that needs a coarser resolution while RA is still correcting
-        # must be rejected (the resolution cannot be reconfigured mid-correction).
-        h = self.h
-        self._set_guides(GUIDE_DPS, GUIDE_DPS)
-        self._start_tracking()   # v3 PULSE_GUIDE requires an active TRACKING session
-        self.assertEqual(h.lib.host_mount_guide(EAST, 500), 1)
-        h.wait_until(lambda: h.lib.host_guiding() == 1, 1.0, "guiding")
-        m = h.lib.host_microsteps_active()
-        rate = self._incompatible_ra_rate(m)
-        if rate is None:
-            h.wait_not_guiding()
-            self.skipTest("no admissible guide rate needs a coarser resolution")
-        self.assertEqual(h.lib.host_set_guide_rates(GUIDE_DPS, rate), 0)
-        self.assertAlmostEqual(h.lib.host_get_guide_rate_dec(), GUIDE_DPS, places=6)
-        h.wait_not_guiding()
-
     def test_idle_guide_second_axis_keeps_resolution(self):
         # A DEC guide while a slow RA guide is still running reuses the active
         # resolution instead of reconfiguring it.
         h = self.h
-        self._set_guides(GUIDE_DPS, GUIDE_DPS)
-        self._start_tracking()   # v3 PULSE_GUIDE requires an active TRACKING session
-        self.assertEqual(h.lib.host_mount_guide(EAST, 500), 1)   # RA correction
+        self._start_tracking()   # the guide requires an active TRACKING session
+        self.assertEqual(h.lib.host_motors_guide(0, -GUIDE_DPS, 500), 0)   # RA correction
         h.wait_until(lambda: h.lib.host_guiding() == 1, 1.0, "guiding")
         m = h.lib.host_microsteps_active()
-        self.assertEqual(h.lib.host_mount_guide(1, 500), 1)      # NORTH (DEC)
+        self.assertEqual(h.lib.host_motors_guide(1, -GUIDE_DPS, 500), 0)      # DEC correction
         self.assertEqual(h.lib.host_microsteps_active(), m)
         h.wait_not_guiding()
-
-    def test_config_during_slew_then_tracking_restore(self):
-        # A guide-rate change during a goto is accepted (the slew resolution is
-        # independent), and the tracking restore re-selects the fixed continuous
-        # resolution (not a rate-derived one).
-        h = self.h
-        self._set_guides(GUIDE_DPS, GUIDE_DPS)
-        self._start_tracking()
-        self.assertEqual(h.lib.host_slew_to_angle(10.0, 90.0, 4), 1)
-        h.wait_status(STATUS_SLEWING)
-        self.assertEqual(h.lib.host_set_guide_rates(1.0, 1.0), 1)
-        h.wait_status(STATUS_TRACKING)
-        self.assertEqual(h.lib.host_tracking(), TRACKING_SIDEREAL)
-        self.assertEqual(h.lib.host_microsteps_active(),
-                         self.h.continuous_mres())
 
     def test_rejected_guide_leaves_generator_unchanged(self):
         # A direct motors-layer guide whose offset would exceed the active

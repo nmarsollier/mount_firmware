@@ -8,7 +8,7 @@ production entry points; MOUNT v2 behavior is unchanged.
 import time
 import unittest
 
-from harness import Harness, TRACKING_NONE
+from harness import Harness, SIDEREAL_DPS
 
 MOTOR_OK = 0
 MOTOR_ERR_OUT_OF_RANGE = 2
@@ -139,7 +139,7 @@ class SlewAndTrackTests(unittest.TestCase):
 
     def test_rejection_from_parked(self):
         h = self.h
-        h.lib.host_mount_park()
+        h.lib.host_motors_park()
         self.assertEqual(self._sat(5.0, 0.0, 0.5, 0.0, 1), MOTOR_ERR_PARKED)
 
     def test_admission_from_tracking(self):
@@ -147,7 +147,7 @@ class SlewAndTrackTests(unittest.TestCase):
         # D28): it terminates the previous tracking and positions, then establishes the
         # explicitly requested tracking velocities.
         h = self.h
-        self.assertEqual(h.lib.host_mount_tracking(1), 1)   # start sidereal tracking
+        self.assertEqual(h.lib.host_tracking_start(SIDEREAL_DPS, 0.0, 1), 0)   # start sidereal tracking
         self.assertEqual(self._sat(5.0, 0.0, 0.5, 0.0, 1), MOTOR_OK)
         h.wait_status(STATUS_TRACKING, timeout=30.0)
         self.assertEqual(h.lib.host_positioning_completed(), 1)
@@ -167,7 +167,7 @@ class SlewAndTrackTests(unittest.TestCase):
         h = self.h
         self.assertEqual(self._sat(20.0, 20.0, 0.5, 0.0, 5), MOTOR_OK)
         h.wait_status(STATUS_SLEWING)
-        self.assertEqual(h.lib.host_mount_stop(), 1)
+        self.assertEqual(h.lib.host_motors_stop(), 0)
         h.wait_status(STATUS_READY, timeout=5.0)
         self.assertEqual(h.lib.host_positioning_completed(), 0)
         self.assertEqual(h.lib.host_termination_reason(), TERM_STOPPED)
@@ -182,8 +182,8 @@ class SlewAndTrackTests(unittest.TestCase):
         h.wait_status(STATUS_READY, timeout=15.0)
         self.assertEqual(h.lib.host_positioning_completed(), 0)
         self.assertEqual(h.lib.host_termination_reason(), TERM_LIMIT)
-        self.assertEqual(h.lib.host_tracking(), 0, "pending tracking continuation dropped")
-        self.assertEqual(h.lib.host_tracking_maintained(), 0, "no tracking established")
+        self.assertEqual(h.lib.host_tracking_maintained(), 0,
+                         "pending tracking continuation dropped; no tracking established")
 
     def test_later_tracking_fault_preserves_positioning_completed(self):
         h = self.h
@@ -235,7 +235,7 @@ class SlewAndTrackTests(unittest.TestCase):
                          "the tracking establishment fails")
         self.assertEqual(h.lib.host_positioning_completed(), 0)
         self.assertEqual(h.lib.host_termination_reason(), TERM_FAULT)
-        self.assertEqual(h.lib.host_tracking(), TRACKING_NONE,
+        self.assertEqual(h.lib.host_tracking_maintained(), 0,
                          "a failed transition must not establish tracking")
 
     # ── lifecycle ───────────────────────────────────────────────────────────
@@ -245,25 +245,25 @@ class SlewAndTrackTests(unittest.TestCase):
         self.assertEqual(self._sat(5.0, 0.0, 0.5, 0.0, 11), MOTOR_OK)
         h.wait_status(STATUS_TRACKING, timeout=30.0)
         # Stop the tracking session → STOPPED.
-        self.assertEqual(h.lib.host_mount_stop(), 1)
+        self.assertEqual(h.lib.host_motors_stop(), 0)
         self.assertEqual(h.lib.host_termination_reason(), TERM_STOPPED)
         # An idle STOP does not rewrite the outcome.
-        self.assertEqual(h.lib.host_mount_stop(), 1)
+        self.assertEqual(h.lib.host_motors_stop(), 0)
         self.assertEqual(h.lib.host_termination_reason(), TERM_STOPPED)
 
     def test_legacy_operation_does_not_inherit_slew_and_track_identity(self):
-        # E480: a later legacy finite operation must not inherit the SlewAndTrack identity
+        # E480: a later finite operation must not inherit the SlewAndTrack identity
         # or outcome.
         h = self.h
         self.assertEqual(self._sat(5.0, 0.0, 0.5, 0.0, 42), MOTOR_OK)
         h.wait_status(STATUS_TRACKING, timeout=30.0)
         self.assertEqual(h.lib.host_operation_id(), 42)
-        self.assertEqual(h.lib.host_mount_stop(), 1)
+        self.assertEqual(h.lib.host_motors_stop(), 0)
         self.assertEqual(h.lib.host_termination_reason(), TERM_STOPPED)
-        # A legacy SlewTo (no transaction id) resets the operation identity.
-        self.assertEqual(h.lib.host_enqueue_slew(2.0, 0.0, 4.0), 1)
+        # A subsequent SLEW_TO establishes its own originating operation identity.
+        self.assertEqual(h.lib.host_slew_to(2.0, 0.0, 1), 0)
         h.wait_status(STATUS_READY, timeout=30.0)
-        self.assertEqual(h.lib.host_operation_id(), 0, "legacy op has no operation id")
+        self.assertEqual(h.lib.host_operation_id(), 1, "own operation id, not the prior 42")
         self.assertEqual(h.lib.host_termination_reason(), TERM_COMPLETED)
 
     def test_manual_authorization_during_tracking(self):
@@ -314,7 +314,7 @@ class SlewAndTrackTests(unittest.TestCase):
         self.assertEqual(self._sat(5.0, 0.0, 0.5, 0.0, 42), MOTOR_OK)
         h.wait_status(STATUS_TRACKING, timeout=30.0)
         self.assertEqual(h.lib.host_operation_id(), 42)
-        self.assertEqual(h.lib.host_mount_stop(), 1)
+        self.assertEqual(h.lib.host_motors_stop(), 0)
         self.assertEqual(h.lib.host_move_axis_authorize(0, 0.5, 1), MOTOR_OK)
         self.assertEqual(h.lib.host_operation_id(), 1,
                          "MoveAxis from REST establishes its originating authorization id "

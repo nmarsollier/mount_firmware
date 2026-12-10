@@ -1,12 +1,12 @@
 /* Host — driver for the REF02.2A motion-math core (motors_curve.c).
  *
  * Compiles motors_curve.c standalone and exposes a flat C ABI the Python tests
- * bind with ctypes, mirroring the pattern of slew_ramp_driver.c.  No RMT, RTOS
+ * bind with ctypes, mirroring the pattern of step_generator_driver.c.  No RMT, RTOS
  * or hardware is involved.
  */
 #include <stdint.h>
 
-#include "motors_curve.h"
+#include "motors_internal.h"
 
 static curve_trajectory_t g_traj;
 static int64_t g_p, g_d1;

@@ -25,7 +25,7 @@ class StepGeneratorTests(unittest.TestCase):
         subprocess.run([
             "cc", "-shared", "-fPIC", "-std=c11", "-Wall", "-Wextra", "-Werror",
             "-fsanitize=undefined", "-fno-sanitize-recover=undefined",
-            "-I" + str(ROOT / "test/host/stubs"), "-I" + str(ROOT / "main"), "-I" + str(ROOT / "main/motors"),
+            "-I" + str(ROOT / "test/host/stubs"), "-I" + str(ROOT / "main"), "-I" + str(ROOT / "main/motors"), "-I" + str(ROOT / "main/tmc"), "-I" + str(ROOT / "main/profiles"),
             str(ROOT / "main/motors/motors_curve.c"),
             str(ROOT / "main/motors/motors_step_generator.c"),
             str(ROOT / "test/host/step_generator_driver.c"),

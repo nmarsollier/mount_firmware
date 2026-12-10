@@ -2,7 +2,7 @@
  *
  * BFT: link-time data for a fork equatorial mount.
  */
-#include "mount_profile.h"
+#include "profiles.h"
 
 const MountProfile mount_profile = {
     .id = "bft",

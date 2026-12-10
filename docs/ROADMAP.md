@@ -30,24 +30,25 @@ initiative out of order.
 
 ## Initiative registry
 
-| ID | Scope | Dependency / exit criterion | Status |
-|---|---|---|---|
-| BASE01 | Pre-REF01 reproducible reference | — | Historical reference; not physically certified |
-| REF01 | Common RMT executor | — | Implemented; suspended by a ramp-smoothness regression; retained as the BASE02 recovery point |
-| BASE02 | REF01 checkpoint | user commit/tag | Pending user commit/tag |
-| REF02 | Mathematical generator (GPTimer + dynamic microstepping) | BASE02 | Implemented, host-validated, CDC-functional-validated; **integral physical validation pending** (3 mounts) |
-| MA04 | CDC safety diagnosis + physical drift | — | **Physical validation pending** (Monturita ~10° RA / ~8° DEC drift unresolved) |
-| MA05 | MoveAxis normalization + HOME unification with Slew | — | Functionally approved (CDC); mechanical validation under load pending |
-| MA06 | Telemetry and velocity contract | MA05 | Pending |
-| MA07 | mount_panel / Alpaca integration | MA06 | Pending |
-| MA08 | External Tracking | MA07 | Documented, not implemented |
-| PROTO01 | Internal USB-CDC protocol simplification | — | Implemented and validated (CDC 3 profiles; Alpaca NRM-HA/BFT; Monturita Alpaca integration pending) |
-| PERF01 | Shared state cache (all devices) | after PROTO01, before MA06 | Contract in `docs/specifications/PERF01.md`; implemented in the gateway |
-| ASTRO01 | Astronomical/mechanical decoupling | — | In progress: 7.5.3 and **7.5.4 closed** (owner-validated Go checkpoints); **7.5.5 in analysis** |
-| AST01 | Sync and astronomical reference | geometry contracts | Pending |
-| AST02 | Multi-point alignment model | AST01 | Pending |
-| AST04 | Comet tracking | — | Pending |
-| AST05 | Satellites and ISS | MA08 | Pending |
+| ID      | Scope | Dependency / exit criterion | Status                                                                                                                                                                                           |
+|---------|---|-----------------------------|--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| BASE01  | Pre-REF01 reproducible reference | —                           | Historical reference; not physically certified                                                                                                                                                   |
+| REF01   | Common RMT executor | —                           | Implemented; suspended by a ramp-smoothness regression; retained as the BASE02 recovery point                                                                                                    |
+| BASE02  | REF01 checkpoint | user commit/tag             | Pending user commit/tag                                                                                                                                                                          |
+| REF02   | Mathematical generator (GPTimer + dynamic microstepping) | BASE02                      | Implemented, host-validated, CDC-functional-validated; **integral physical validation pending** (3 mounts)                                                                                       |
+| MA04    | CDC safety diagnosis + physical drift | —                           | **Physical validation pending** (Monturita ~10° RA / ~8° DEC drift unresolved)                                                                                                                   |
+| MA05    | MoveAxis normalization + HOME unification with Slew | —                           | Functionally approved (CDC); mechanical validation under load pending                                                                                                                            |
+| MA06    | Telemetry and velocity contract | MA05                        | Pending                                                                                                                                                                                          |
+| MA07    | mount_panel / Alpaca integration | —                           | Implemented (gateway + Alpaca integration, owner-validated via GO-CP1…GO-CP5); physical validation remains outstanding. The original MA06 dependency is removed — telemetry is a separate pending initiative, not a prerequisite of the delivered integration                                                          |
+| MA08    | External Tracking | MA07                        | Documented, not implemented                                                                                                                                                                      |
+| PROTO01 | Internal USB-CDC protocol simplification | —                           | Implemented and validated — CDC and Alpaca across all three mount profiles (owner-validated)                                                                                                                              |
+| PERF01  | Shared state cache (all devices) | after PROTO01, before MA06  | Contract in `docs/specifications/PERF01.md`; implemented in the gateway                                                                                                                          |
+| ASTRO01 | Astronomical/mechanical decoupling | —                           | In progress: MOUNT v4 firmware (CP1–CP6) and gateway (GO-CP1–GO-CP5) owner-validated; **7.7 CLEAN-CP0 + CLEAN-CP1.1 + CLEAN-CP1.2 + CLEAN-CP1.3 implemented** (obsolete astro modules, legacy motors, package/header organization), pending validation |
+| MA09    | Fixed Motion Configurations | ASTRO01                        | Planned / Experimental — `docs/specifications/MA09_SPECIFICATION.md` (supersedes earlier MA09 proposals); not implemented during ASTRO01 cleanup                                                                                                                        |
+| AST01   | Sync and astronomical reference | geometry contracts          | Pending                                                                                                                                                                                          |
+| AST02   | Multi-point alignment model | AST01                       | Pending                                                                                                                                                                                          |
+| AST04   | Comet tracking | —                           | Pending                                                                                                                                                                                          |
+| AST05   | Satellites and ISS | MA08                        | Pending                                                                                                                                                                                          |
 
 ## Current checkpoint
 
@@ -100,13 +101,26 @@ development and must not be operationally deployed before the coordinated activa
 is clamped and settled, so the coordinator stops the other axis immediately rather than waiting for the
 originally planned trajectory to expire.
 
-Remaining ASTRO01 increments (preserved, not begun):
+Remaining ASTRO01 increments (approved cleanup sequence, in order — not merged or renumbered):
 
-- **ASTRO01.7.6** — astronomical activation and the single coordinated operational
-  deployment (AST-000 preserved until its Go replacement is validated).
-- **ASTRO01.7.7** — removal of the obsolete firmware C astronomy.
+- **ASTRO01.7.6** — astronomical activation already performed (the gateway GO-CP migration
+  activated the Go astronomical authority); the single coordinated operational release
+  certification remains pending (physical validation). AST-000 preserved until its Go
+  replacement is validated.
+- **ASTRO01.7.7** — removal of the obsolete firmware C astronomy:
+  - **CLEAN-CP1.1** — firmware astronomy (`main/mount`, `main/geometry`, `slew_ramp`,
+    `proto_query`) removed (audit K.3.154).
+  - **CLEAN-CP1.2** — legacy motors machinery + the FW-07 guide-MRES correction (K.3.155).
+  - **CLEAN-CP1.3** — package and header organization (implemented, audit K.3.157).
+  - **CLEAN-CP2** — gateway Go cleanup.
+  - **CLEAN-CP3** — Wails/frontend cleanup.
+  - **CLEAN-CP4** — coordinated H300 rename.
+  - **CLEAN-CP5** — residual code and documentation audit.
+  See [`docs/analysis/ASTRO01_7_7_CLEANUP_ANALYSIS.md`](analysis/ASTRO01_7_7_CLEANUP_ANALYSIS.md)
+  (K.3.153–K.3.157). CLEAN-CP1.1, CLEAN-CP1.2 (owner-accepted) and CLEAN-CP1.3 implemented,
+  pending owner validation.
 - **ASTRO01.8** — equivalence, safety and regression validation.
-- **ASTRO01.9** — consolidation and closure.
+- **ASTRO01.9** — final consolidation.
 
 Outstanding physical validation (from the original plan, preserved in
 `docs/audit/Plan_Global_Mount_Firmware.md`): REF02 integral physical validation on
@@ -114,15 +128,12 @@ all three mounts; MA04 physical drift diagnosis/closure; MA05 mechanical validat
 under load; the experimental `max_continuous_dps` ceiling and the 250 ms/100 ms
 authorization timing.
 
-**Next action.** ASTRO01.7.5.5 — the owner has prioritised the **complete migration of the
-historical functional integration suite** to the Go gateway as a functional regression
-reference (analysis §22, audit K.3.94). The inventory and traceability matrix are complete;
-the missing coverage (skipped Alpaca astronomical cases, movement-during-maintained-tracking,
-frontend/gateway consumer coverage) and the migration sequence are scoped, pending owner
-approval of the migration scope before test implementation. The blocking regressions
-(joystick/GOTO/HOME during tracking, missing RA/DEC/LST) remain open. ASTRO01.7.6 is not
-begun until the required integration coverage and the blocking regressions are resolved and
-validated.
+**Next action.** The MOUNT v4 firmware (CP1–CP6) and gateway (GO-CP1–GO-CP5) are complete and
+owner-validated, and the CDC/Go CDC/Alpaca/Wails validation passed across all three profiles
+(audit K.3.141–K.3.152). ASTRO01.7.7 cleanup is implemented through CLEAN-CP1.3 (K.3.153–K.3.157),
+pending owner validation; CLEAN-CP2…CLEAN-CP5 and ASTRO01.8/ASTRO01.9 remain. ASTRO01.7.6
+(coordinated operational deployment) is not begun until the cleanup and the equivalence regression
+are complete.
 
 ## Historical and normative references
 

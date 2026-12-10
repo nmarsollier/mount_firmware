@@ -18,7 +18,7 @@ ever moves the mount under test.
 import unittest
 
 from harness import (Harness, STATUS_READY, STATUS_SLEWING, STATUS_TRACKING,
-                     STATUS_ERROR, TRACKING_SIDEREAL, TRACKING_NONE)
+                     STATUS_ERROR, SIDEREAL_DPS)
 
 # Operational limits installed by the harness (host_main.c).
 RA_LO_DEG, RA_HI_DEG = -100.0, 100.0
@@ -104,13 +104,12 @@ class FinePositioningTests(unittest.TestCase):
         # An odd canonical target is not representable even at MRES 128 (quantum
         # 2); the fine correction lands on the closest even position.
         h = self.h
-        speed = 4.0
         target_deg = self._target_deg(lambda t: t % 2 == 1)
         self.assertEqual(self._canonical(target_deg) % 2, 1, "fixture: odd target")
         expected = self._definitive(0, target_deg)
         self.assertEqual(expected % 2, 0, "the definitive destination must be even")
 
-        self.assertEqual(h.lib.host_enqueue_slew(target_deg, 0.0, speed), 1)
+        self.assertEqual(h.lib.host_slew_to(target_deg, 0.0, 1), 0)
         h.wait_status(STATUS_SLEWING)
         h.wait_status(STATUS_READY, timeout=30.0)
         h.lib.host_wait_idle()
@@ -124,12 +123,11 @@ class FinePositioningTests(unittest.TestCase):
 
     def test_negative_slew_lands_exact_direction_and_magnitude(self):
         h = self.h
-        speed = 4.0
         target_deg = self._target_deg(lambda t: t % 2 == 1, base=-20.0)
         expected = self._definitive(0, target_deg)
         self.assertLess(expected, 0, "the fixture must land on the negative side")
 
-        self.assertEqual(h.lib.host_enqueue_slew(target_deg, 0.0, speed), 1)
+        self.assertEqual(h.lib.host_slew_to(target_deg, 0.0, 1), 0)
         h.wait_status(STATUS_READY, timeout=30.0)
         h.lib.host_wait_idle()
 
@@ -141,13 +139,12 @@ class FinePositioningTests(unittest.TestCase):
     def test_independent_destinations_on_both_axes(self):
         # Two distinct targets produce independent definitive destinations per axis.
         h = self.h
-        speed = 4.0
         ra_deg = self._target_deg(lambda t: t % 2 == 1, base=20.0)
         dec_deg = self._target_deg(lambda t: t % 2 == 1, base=10.0)
         expected_ra = self._definitive(0, ra_deg)
         expected_dec = self._definitive(1, dec_deg)
 
-        self.assertEqual(h.lib.host_enqueue_slew(ra_deg, dec_deg, speed), 1)
+        self.assertEqual(h.lib.host_slew_to(ra_deg, dec_deg, 1), 0)
         h.wait_status(STATUS_READY, timeout=30.0)
         h.lib.host_wait_idle()
 
@@ -167,8 +164,8 @@ class FinePositioningTests(unittest.TestCase):
         # grid is already the finest (primary_q == 2), no fine correction can ever
         # be required.
         h = self.h
-        speed = 4.0
-        mres = self.h.microsteps_select(speed)   # expected primary MRES (trapezoid peak == speed)
+        speed = self.h.lib.host_max_slew_dps()
+        mres = self.h.microsteps_select(speed)   # expected primary MRES (trapezoid peak == max_slew_dps)
         primary_q = self.h.canonical_microsteps() // mres
 
         if primary_q > 2:
@@ -178,7 +175,7 @@ class FinePositioningTests(unittest.TestCase):
         target = self._canonical(target_deg)
         expected = self._definitive(0, target_deg)
 
-        self.assertEqual(h.lib.host_enqueue_slew(target_deg, 0.0, speed), 1)
+        self.assertEqual(h.lib.host_slew_to(target_deg, 0.0, 1), 0)
         primary_mres = h.lib.host_microsteps_active()
         self.assertEqual(primary_mres, mres,
                          "the actual primary resolution must match the fixture's assumption")
@@ -205,7 +202,7 @@ class FinePositioningTests(unittest.TestCase):
         # directly by the primary: no fine correction runs, so the resolution stays
         # at the primary MRES.
         h = self.h
-        speed = 4.0
+        speed = self.h.lib.host_max_slew_dps()
         mres = self.h.microsteps_select(speed)
         primary_q = self.h.canonical_microsteps() // mres
         target_deg = self._target_on_grid(primary_q)
@@ -216,7 +213,7 @@ class FinePositioningTests(unittest.TestCase):
         self.assertEqual(primary, expected,
                          "fixture: the primary lands on the definitive")
 
-        self.assertEqual(h.lib.host_enqueue_slew(target_deg, 0.0, speed), 1)
+        self.assertEqual(h.lib.host_slew_to(target_deg, 0.0, 1), 0)
         h.wait_status(STATUS_READY, timeout=30.0)
         h.lib.host_wait_idle()
 
@@ -232,7 +229,7 @@ class FinePositioningTests(unittest.TestCase):
         h = self.h
         h.lib.host_set_ra_steps(6)
         h.lib.host_set_dec_steps(-4)
-        self.assertEqual(h.lib.host_home(), 1)
+        self.assertEqual(h.lib.host_slew_to(0.0, 0.0, 1), 0)
         h.wait_status(STATUS_READY, timeout=30.0)
         h.lib.host_wait_idle()
         self.assertEqual(h.lib.host_ra_steps(), 0, "RA must return exactly to HOME")
@@ -242,7 +239,8 @@ class FinePositioningTests(unittest.TestCase):
     def test_home_odd_rejected(self):
         h = self.h
         h.lib.host_set_ra_steps(1)
-        self.assertEqual(h.lib.host_home(), 0, "an odd position must be rejected")
+        self.assertNotEqual(h.lib.host_slew_to(0.0, 0.0, 1), 0,
+                            "an odd position must be rejected")
         self.assertEqual(h.lib.host_ra_steps(), 1,
                          "no partial trajectory may be published")
         self.assertEqual(h.lib.host_status(), STATUS_READY,
@@ -255,21 +253,21 @@ class FinePositioningTests(unittest.TestCase):
         # forced to fail after the primary resolution is committed.  The failed
         # correction must be reported as a fault, never as success.
         h = self.h
-        speed = 4.0
+        speed = self.h.lib.host_max_slew_dps()
         primary_q = self.h.canonical_microsteps() // self.h.microsteps_select(speed)
         if primary_q == 2:
             self.skipTest("fine correction cannot be exercised on a profile whose "
                           "primary grid is already the finest (primary_q == 2)")
         target_deg = self._target_off_grid(primary_q)
 
-        self.assertEqual(h.lib.host_enqueue_slew(target_deg, 0.0, speed), 1)
+        self.assertEqual(h.lib.host_slew_to(target_deg, 0.0, 1), 0)
         h.lib.host_tmc_set_microsteps_fail(1)
         h.wait_status(STATUS_ERROR, timeout=30.0)
         h.lib.host_wait_idle()
 
         self.assertEqual(h.lib.host_has_hardware_fault(), 1,
                          "a failed fine correction must latch a hardware fault")
-        self.assertEqual(h.lib.host_tracking(), TRACKING_NONE,
+        self.assertEqual(h.lib.host_tracking_maintained(), 0,
                          "a failed correction must not restore tracking")
 
     def test_stop_before_fine_correction_no_fault(self):
@@ -277,9 +275,9 @@ class FinePositioningTests(unittest.TestCase):
         # no spurious fault, and the reference stays valid.  The cancelled
         # destination is legitimately not reached.
         h = self.h
-        self.assertEqual(h.lib.host_enqueue_slew(50.0, 0.0, 4.0), 1)
+        self.assertEqual(h.lib.host_slew_to(50.0, 0.0, 1), 0)
         h.wait_status(STATUS_SLEWING)
-        self.assertEqual(h.lib.host_mount_stop(), 1)
+        self.assertEqual(h.lib.host_motors_stop(), 0)
         h.lib.host_wait_idle()
 
         self.assertEqual(h.lib.host_status(), STATUS_READY)
@@ -295,16 +293,16 @@ class FinePositioningTests(unittest.TestCase):
         # into a subsequent operation: the fresh slew reaches its own definitive
         # destination, computed from the actual executed start after the STOP.
         h = self.h
-        self.assertEqual(h.lib.host_enqueue_slew(50.0, 0.0, 4.0), 1)
+        self.assertEqual(h.lib.host_slew_to(50.0, 0.0, 1), 0)
         h.wait_status(STATUS_SLEWING)
-        self.assertEqual(h.lib.host_mount_stop(), 1)
+        self.assertEqual(h.lib.host_motors_stop(), 0)
         h.lib.host_wait_idle()
         self.assertEqual(h.lib.host_status(), STATUS_READY)
 
         start = h.lib.host_ra_steps()
-        target_deg, speed = 20.0, 4.0
+        target_deg = 20.0
         expected = self._definitive(0, target_deg, start_steps=start)
-        self.assertEqual(h.lib.host_enqueue_slew(target_deg, 0.0, speed), 1)
+        self.assertEqual(h.lib.host_slew_to(target_deg, 0.0, 2), 0)
         h.wait_status(STATUS_READY, timeout=30.0)
         h.lib.host_wait_idle()
 
@@ -321,10 +319,10 @@ class FinePositioningTests(unittest.TestCase):
         # remaining movement; the coordinator must stop DEC too (D18), cancel the
         # pending fine correction, and not restore tracking.
         h = self.h
-        self.assertEqual(h.lib.host_mount_tracking(TRACKING_SIDEREAL), 1)
+        self.assertEqual(h.lib.host_tracking_start(SIDEREAL_DPS, 0.0, 1), 0)
         h.wait_status(STATUS_TRACKING)
 
-        self.assertEqual(h.lib.host_enqueue_slew_rates(10.0, 50.0, 4.0, 4.0), 1)
+        self.assertEqual(h.lib.host_slew_to(10.0, 50.0, 2), 0)
         h.wait_status(STATUS_SLEWING)
         h.lib.host_gen_set_ra_max_limit(5.0)   # inject RA generator limit below its target
 
@@ -332,7 +330,7 @@ class FinePositioningTests(unittest.TestCase):
         h.lib.host_wait_idle()
 
         self.assertEqual(h.lib.host_status(), STATUS_READY)
-        self.assertEqual(h.lib.host_tracking(), TRACKING_NONE,
+        self.assertEqual(h.lib.host_tracking_maintained(), 0,
                          "an unexpected limit must not restore tracking")
         self.assertEqual(h.lib.host_has_hardware_fault(), 0,
                          "an unexpected limit is not a hardware fault")

@@ -2,7 +2,7 @@
  *
  * NRM-HA: link-time data for a harmonic-drive German equatorial mount.
  */
-#include "mount_profile.h"
+#include "profiles.h"
 
 const MountProfile mount_profile = {
     .id = "nrm-ha",

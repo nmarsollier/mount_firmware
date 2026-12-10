@@ -9,7 +9,7 @@
  * idle level is LOW (silent) and the pin is pulsed HIGH to beep.
  */
 #include "buzzer_internal.h"
-#include "mount_profile.h"
+#include "profiles.h"
 
 #include "driver/gpio.h"
 #include "esp_err.h"

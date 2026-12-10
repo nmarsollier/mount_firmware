@@ -8,9 +8,8 @@
 #include <string.h>
 #include <time.h>
 
-#include "mount.h"
 #include "motors.h"
-#include "proto_line.h"
+#include "proto_internal.h"
 #include "usb_cdc.h"
 #include "esp_timer.h"
 #include "esp_system.h"
@@ -58,27 +57,12 @@ int g_reset_calls = 0;
 
 /* ── motors stubs ───────────────────────────────────────────────── */
 
-float motors_get_slewing_speed(int speed_rate) {
-    return 1.0f * (float) speed_rate;
-}
-
-float motors_get_move_axis_speed(int speed_rate) {
-    static const float mult[] = { 2.0f, 8.0f, 32.0f, 128.0f, 256.0f };
-    if (speed_rate < 1) {
-        speed_rate = 1;
-    } else if (speed_rate > 5) {
-        speed_rate = 5;
-    }
-    return 0.004178074f * mult[speed_rate - 1];
-}
-
 MotorsState motors_current_state(void) {
     MotorsState s = {
         .ra_steps = 0,
         .dec_steps = 0,
         .position_uncertain = false,
         .status = MOTORS_STATUS_READY,
-        .tracking = TRACKING_NONE,
         .ra_speed = 0.0f,
         .dec_speed = 0.0f,
         .guiding = false,
@@ -209,140 +193,6 @@ bool motors_state_snapshot(motors_state_snapshot_t *out) {
     out->power = true;
     out->at_home = true;   /* ra_steps == 0 && dec_steps == 0 && !position_uncertain */
     return true;
-}
-
-/* ── geometry stub ──────────────────────────────────────────────── */
-
-EquatorialCoordinates axis_to_equatorial(AxisCoordinates axis) {
-    (void) axis;
-    EquatorialCoordinates eq = { .ra_hours = 1.5f, .dec_deg = -33.0f };
-    return eq;
-}
-
-/* ── mount stubs ────────────────────────────────────────────────── */
-
-float mount_get_lst(void) {
-    return 3.0f;
-}
-
-bool mount_time_is_valid(void) {
-    return true;
-}
-
-VisibleStatusData mount_get_visible_status(void) {
-    VisibleStatusData v;
-    v.settings.lat = -32.5f;
-    v.settings.lon = -68.5f;
-    v.settings.elevation = 750;
-    return v;
-}
-
-MotorsGuideRates mount_get_guide_rates(void) {
-    MotorsGuideRates r = { .ra = 0.25f, .dec = 0.25f };
-    return r;
-}
-
-MountResult mount_settings_update(MountSettings settings) {
-    (void) settings;
-    return (MountResult){ .ok = true, .message = "OK" };
-}
-
-bool mount_guide_rate_is_valid(float rate_dps) {
-    return rate_dps >= 0.0f && rate_dps <= 1.0f;
-}
-
-bool mount_set_guide_rates(float ra_rate, float dec_rate) {
-    (void) ra_rate;
-    (void) dec_rate;
-    return true;
-}
-
-MountResult mount_set_system_time(const char *iso_time) {
-    (void) iso_time;
-    return (MountResult){ .ok = true, .message = "OK" };
-}
-
-MountResult mount_set_tracking(TrackingMode tracking) {
-    (void) tracking;
-    return (MountResult){ .ok = true, .message = "OK" };
-}
-
-MountResult mount_set_move_axis_rate(int axis, float rate) {
-    (void) axis;
-    (void) rate;
-    return (MountResult){ .ok = true, .message = "OK" };
-}
-
-MountResult mount_set_move_axis_speed(float ra_speed, float dec_speed) {
-    (void) ra_speed;
-    (void) dec_speed;
-    return (MountResult){ .ok = true, .message = "OK" };
-}
-
-MountResult mount_stop(void) {
-    g_stop_calls++;
-    return (MountResult){ .ok = true, .message = "OK" };
-}
-
-MountResult mount_slew_to_coordinates(float ra, float dec, int speed_rate,
-                                      PierSideRequirement required) {
-    (void) ra;
-    (void) dec;
-    (void) speed_rate;
-    (void) required;
-    g_slew_calls++;
-    return (MountResult){ .ok = true, .message = "OK" };
-}
-
-MountResult mount_pulse_guide(GuideDirection direction, uint32_t duration_ms) {
-    (void) direction;
-    (void) duration_ms;
-    g_guide_calls++;
-    return (MountResult){ .ok = true, .message = "OK" };
-}
-
-MountResult mount_home(void) {
-    g_home_calls++;
-    return (MountResult){ .ok = true, .message = "OK" };
-}
-
-MountResult mount_park(void) {
-    g_park_calls++;
-    return (MountResult){ .ok = true, .message = "OK" };
-}
-
-MountResult mount_unpark(void) {
-    g_unpark_calls++;
-    return (MountResult){ .ok = true, .message = "OK" };
-}
-
-MountResult mount_move_axis_ra(float degrees, int speed_rate) {
-    (void) degrees;
-    (void) speed_rate;
-    g_move_calls++;
-    return (MountResult){ .ok = true, .message = "OK" };
-}
-
-MountResult mount_move_axis_dec(float degrees, int speed_rate) {
-    (void) degrees;
-    (void) speed_rate;
-    g_move_calls++;
-    return (MountResult){ .ok = true, .message = "OK" };
-}
-
-MountResult mount_limits_set(const char *action) {
-    (void) action;
-    g_limits_calls++;
-    return (MountResult){ .ok = true, .message = "OK" };
-}
-
-MountResult mount_destination_side_of_pier(float ra, float dec, int *side) {
-    (void) ra;
-    (void) dec;
-    if (side != NULL) {
-        *side = 0;
-    }
-    return (MountResult){ .ok = true, .message = "OK" };
 }
 
 /* ── ESP / CDC stubs ────────────────────────────────────────────── */
