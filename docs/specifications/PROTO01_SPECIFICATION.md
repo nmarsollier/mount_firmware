@@ -59,14 +59,14 @@ failed/malformed-handshake authorization revocation (cache preserved) are define
 |---|---|
 | `proto` | `4` |
 | `device_type` | `0` (mount) |
-| `device_id` | profile id (`nrm-ha`/`bft`/`monturita`) — the only identity |
+| `device_id` | profile id (`H300`/`bft`/`monturita`) — the only identity |
 | `firmware_version` | `0.1.0` |
 | `boot_id` | decimal uint32 |
 
-Example (compatible, id 1, proto 4, NRM-HA):
+Example (compatible, id 1, proto 4, H300):
 
 ```
-0,1,4\n            →  0,1,0,4,0,nrm-ha,0.1.0,383890973\n
+0,1,4\n            →  0,1,0,4,0,H300,0.1.0,383890973\n
 ```
 
 Example (incompatible):
@@ -121,7 +121,7 @@ Response (success): `1,<id>,0,` then, in order:
 <dec_hard_max>,<ra_def_min>,<ra_def_max>,<dec_def_min>,<dec_def_max>,<max_slew_dps>,
 <max_continuous_dps>,<accel_dps2>,<decel_dps2>`
 
-- `name` — display name (text; `NRM-HA` / `BFT` / `Monturita`).
+- `name` — display name (text; `H300` / `BFT` / `Monturita`).
 - `geometry` — §6.2 (`0` german / `1` fork).
 - `ra_reference_offset_deg` — float, 6 decimals (D01; the RA angle from HOME to the
   meridian, the mechanical scale the Go geometry consumes).
@@ -271,7 +271,7 @@ ERROR (DEF-05) and does not clear a latched fault.
 ### 5.14 Exact examples
 
 ```
-# HANDSHAKE (compatible):     0,1,4\n              →  0,1,0,4,0,nrm-ha,0.1.0,383890973\n
+# HANDSHAKE (compatible):     0,1,4\n              →  0,1,0,4,0,H300,0.1.0,383890973\n
 # HANDSHAKE (incompatible):   0,1,3\n              →  0,1,3,4\n
 # SLEW_TO (axis degrees):     5,2,90.000000,0.000000\n  →  5,2,0\n
 # SLEW_AND_TRACK:             9,3,90.000000,0.000000,0.004178074,0.000000000\n  →  9,3,0\n

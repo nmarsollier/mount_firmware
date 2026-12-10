@@ -1,10 +1,10 @@
-# NRM-HA / BFT / Monturita — test suite runner
+# H300 / BFT / Monturita — test suite runner
 #
 #   make flash         flash the firmware
 #   make test-cdc      serial protocol (CDC-ACM); auto-detects the profile
 #   make test-cdc NRM_TEST_PROFILE=bft   run only the BFT tests
 #   make test-cdc-move-axis  continuous MoveAxis group only (all mounts)
-#   make test-cdc-all  run the common + NRM-HA + BFT + Monturita suites (all mounts)
+#   make test-cdc-all  run the common + H300 + BFT + Monturita suites (all mounts)
 #   make test-host     host harness (production C, RTOS/RMT mocked)
 #   make test-proto    PROTO01 protocol unit tests (pure CSV, no hardware)
 
@@ -13,15 +13,15 @@
 PORT   ?= $(shell cd proto && python3 -c "from client import detect_flash_port; print(detect_flash_port() or '')")
 
 # CDC-ACM protocol ports.  SERIAL is the single-port default; test-cdc-all
-# selects each device explicitly with SERIAL_NRM_HA / SERIAL_BFT /
+# selects each device explicitly with SERIAL_H300 / SERIAL_BFT /
 # SERIAL_MONTURITA.  When left empty the pytest fixture auto-detects by USB
 # VID/PID.
 SERIAL ?=
-SERIAL_NRM_HA ?=
+SERIAL_H300 ?=
 SERIAL_BFT ?=
 SERIAL_MONTURITA ?=
 
-# Active mount profile (nrm_ha|bft|monturita).  Empty = auto-detect from CAPABILITIES.
+# Active mount profile (H300|bft|monturita).  Empty = auto-detect from CAPABILITIES.
 NRM_TEST_PROFILE ?=
 
 .PHONY: flash test-cdc test-cdc-move-axis test-cdc-all test-host test-proto
@@ -47,18 +47,18 @@ test-cdc-move-axis:
 # device must be selected explicitly and distinctly; each identity is validated
 # before its tests start.
 test-cdc-all:
-	@test -n "$(SERIAL_NRM_HA)" || { echo "test-cdc-all requires SERIAL_NRM_HA (e.g. SERIAL_NRM_HA=/dev/cu.usbmodemXXXX)"; exit 1; }
+	@test -n "$(SERIAL_H300)" || { echo "test-cdc-all requires SERIAL_H300 (e.g. SERIAL_H300=/dev/cu.usbmodemXXXX)"; exit 1; }
 	@test -n "$(SERIAL_BFT)" || { echo "test-cdc-all requires SERIAL_BFT (e.g. SERIAL_BFT=/dev/cu.usbmodemYYYY)"; exit 1; }
 	@test -n "$(SERIAL_MONTURITA)" || { echo "test-cdc-all requires SERIAL_MONTURITA (e.g. SERIAL_MONTURITA=/dev/cu.usbmodemZZZZ)"; exit 1; }
-	@test "$(SERIAL_NRM_HA)" != "$(SERIAL_BFT)" -a "$(SERIAL_NRM_HA)" != "$(SERIAL_MONTURITA)" -a "$(SERIAL_BFT)" != "$(SERIAL_MONTURITA)" || { echo "SERIAL_NRM_HA, SERIAL_BFT and SERIAL_MONTURITA must be pairwise different ports"; exit 1; }
-	@$(MAKE) test-cdc NRM_TEST_PROFILE=nrm_ha SERIAL=$(SERIAL_NRM_HA)
+	@test "$(SERIAL_H300)" != "$(SERIAL_BFT)" -a "$(SERIAL_H300)" != "$(SERIAL_MONTURITA)" -a "$(SERIAL_BFT)" != "$(SERIAL_MONTURITA)" || { echo "SERIAL_H300, SERIAL_BFT and SERIAL_MONTURITA must be pairwise different ports"; exit 1; }
+	@$(MAKE) test-cdc NRM_TEST_PROFILE=H300 SERIAL=$(SERIAL_H300)
 	@$(MAKE) test-cdc NRM_TEST_PROFILE=bft SERIAL=$(SERIAL_BFT)
 	@$(MAKE) test-cdc NRM_TEST_PROFILE=monturita SERIAL=$(SERIAL_MONTURITA)
 
 # Host harness: compiles the production mount/motors C (scheduler, queue,
 # motion loop, RMT encoding) with RTOS/RMT/time mocked and runs the host suite.
 # NRM_TEST_PROFILE selects the profile for both the compiled library and the
-# Python harness; when unset the host Makefile falls back to nrm_ha.
+# Python harness; when unset the host Makefile falls back to H300.
 test-host:
 	@echo "== Host harness (production C, mocked RTOS/RMT) =="
 	@$(MAKE) -C host test $(if $(NRM_TEST_PROFILE),NRM_TEST_PROFILE=$(NRM_TEST_PROFILE))

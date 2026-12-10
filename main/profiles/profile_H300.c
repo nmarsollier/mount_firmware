@@ -1,12 +1,12 @@
-/* Profile — profile_nrm_ha.c
+/* Profile — profile_H300.c
  *
- * NRM-HA: link-time data for a harmonic-drive German equatorial mount.
+ * H300: link-time data for a harmonic-drive German equatorial mount.
  */
 #include "profiles.h"
 
 const MountProfile mount_profile = {
-    .id = "nrm-ha",
-    .name = "NRM-HA",
+    .id = "H300",
+    .name = "H300",
     .profile_revision = 2,
     .geometry = GEOMETRY_GERMAN,
     .ra_reference_offset_deg = 90.0f,

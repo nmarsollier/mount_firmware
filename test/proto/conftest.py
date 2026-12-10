@@ -90,8 +90,8 @@ def expected_profile(caps):
     """Resolve and validate the connected mount's identity (profiles.py).
 
     Identity is validated at session setup, before any fixture may home, change
-    configuration or start a move.  The build/CLI profile name (``nrm_ha``) is
-    mapped to the protocol ``device_id`` (``nrm-ha``) in this single place.
+    configuration or start a move.  The build/CLI profile name (``H300``) is
+    mapped to the protocol ``device_id`` (``H300``) in this single place.
     """
     device_id = caps["device_id"]
     requested = os.environ.get("NRM_TEST_PROFILE")

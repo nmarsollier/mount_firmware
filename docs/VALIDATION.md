@@ -31,7 +31,7 @@ During firmware implementation and review corrections, the agent:
 - Compiles the affected components.
 - Executes only the tests directly relevant to the implemented change and its affected
   dependency regressions.
-- Uses **NRM-HA** as the default firmware test profile.
+- Uses **H300** as the default firmware test profile.
 - Executes additional profiles only when the change specifically affects their mechanical
   configuration or profile-dependent behaviour.
 - Does **not** run `make -C test/host test-all`, the full regression suite, or all-profile
@@ -69,7 +69,7 @@ suite, not a larger number of direct CDC tests.
 
 ## Firmware profile coverage
 
-- **NRM-HA** (German equatorial), **BFT** (fork), **Monturita** (bench German
+- **H300** (German equatorial), **BFT** (fork), **Monturita** (bench German
   equatorial). All three profiles are built and exercised; the host suite runs
   across every profile.
 
@@ -103,7 +103,7 @@ suite, not a larger number of direct CDC tests.
 ## Mechanical and physical validation
 
 - **Pending** and required before closing REF02/MA04/MA05: integral physical
-  validation on all three mounts (NRM-HA, BFT, Monturita) — the ~10° RA / ~8° DEC
+  validation on all three mounts (H300, BFT, Monturita) — the ~10° RA / ~8° DEC
   Monturita drift (MA04) is unresolved; the `max_continuous_dps` continuous ceiling
   (2.5, experimental) awaits bench validation for resonances, direct start, reversal,
   desync, vibration-without-rotation, repeatability and load; MoveAxis mechanical
@@ -115,7 +115,7 @@ suite, not a larger number of direct CDC tests.
 ## Cross-component validation
 
 - Gateway ↔ firmware CDC communication against the MOUNT v3 client is the
-  ASTRO01.7.5.5 integrated-validation increment (pending). Alpaca NRM-HA/BFT were
+  ASTRO01.7.5.5 integrated-validation increment (pending). Alpaca H300/BFT were
   exercised against the earlier protocol; Monturita Alpaca integration is pending.
 
 ## Safety validation requirements

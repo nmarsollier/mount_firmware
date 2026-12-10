@@ -4,7 +4,7 @@
 # the project root without `cd test`:
 #
 #   make test-cdc         serial protocol suite (auto-detect profile)
-#   make test-cdc-all     serial protocol suite (NRM-HA + BFT)
+#   make test-cdc-all     serial protocol suite (H300 + BFT + Monturita)
 #   make flash            flash the firmware
 #
 # The firmware itself is built with idf.py (CMake), not make.

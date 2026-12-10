@@ -4,9 +4,9 @@ Functional acceptance suite for an equatorial mount against real hardware,
 driven through the **CDC-ACM serial protocol**.  One suite validates every mount
 profile:
 
-- **NRM-HA** — German equatorial (meridian flip, pier side east/west).
+- **H300** — German equatorial (meridian flip, pier side east/west).
 - **BFT** — equatorial fork (no flip, pier side unknown).
-- **Monturita** — German equatorial (same board design as NRM-HA, opposite DIR
+- **Monturita** — German equatorial (same board design as H300, opposite DIR
   polarity from a motor replacement; coarse reduction for development on the bench).
 
 Which tests run is decided by the capabilities the connected mount declares via
@@ -78,7 +78,7 @@ geometry / tracking-rate / guide-direction tests plus ASTRO01.7.6/1.8 integratio
 
 ## Requirements
 
-- An NRM-HA, BFT or Monturita board connected over USB, flashed with the firmware
+- An H300, BFT or Monturita board connected over USB, flashed with the firmware
   (CDC-ACM).  The suite auto-detects the serial port by USB VID/PID and the
   profile from `CAPABILITIES`.
 - Python 3 + `pytest`.
@@ -92,10 +92,10 @@ python3 -m pip install pytest
 ```sh
 make -C test test-host     # host harness (no hardware, compiles production C)
 make -C test test-cdc      # serial protocol suite (auto-detect profile)
-make -C test test-cdc NRM_TEST_PROFILE=nrm_ha   # NRM-HA only (verify identity)
+make -C test test-cdc NRM_TEST_PROFILE=H300   # H300 only (verify identity)
 make -C test test-cdc NRM_TEST_PROFILE=bft      # BFT only (verify identity)
 make -C test test-cdc NRM_TEST_PROFILE=monturita # Monturita only (verify identity)
-make -C test test-cdc-all  # common + NRM-HA + BFT + Monturita (requires all three)
+make -C test test-cdc-all  # common + H300 + BFT + Monturita (requires all three)
 make -C test flash         # flash the firmware
 ```
 

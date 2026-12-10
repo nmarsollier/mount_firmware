@@ -8,7 +8,7 @@ translates that protocol into Alpaca/ASCOM (N.I.N.A., PHD2) and a desktop UI.
 ## Overview
 
 One codebase builds three mount profiles, selected by the mandatory
-`MOUNT_PROFILE` variable: **NRM-HA** (German equatorial), **BFT** (fork) and
+`MOUNT_PROFILE` variable: **H300** (German equatorial), **BFT** (fork) and
 **Monturita** (German equatorial, bench development). The firmware is the
 authority over the mount: it owns capabilities, mechanical parameters, limits and
 motion execution; the gateway only translates and presents.
@@ -46,7 +46,7 @@ brew install cmake ninja
 
 ```sh
 source ~/.espressif/v6.0.1/esp-idf/export.sh
-idf.py -B build/nrm_ha -D MOUNT_PROFILE=nrm_ha build
+idf.py -B build/H300 -D MOUNT_PROFILE=H300 build
 idf.py -B build/bft    -D MOUNT_PROFILE=bft    build
 idf.py -B build/monturita -D MOUNT_PROFILE=monturita build
 ```
@@ -58,9 +58,9 @@ idf.py -B build/monturita -D MOUNT_PROFILE=monturita build
 Connect exactly one ESP32. Flashing does not validate device or firmware
 identity — the operator selects the board and the profile.
 
-### NRM-HA
+### H300
 ```sh
-idf.py -B build/nrm_ha -D MOUNT_PROFILE=nrm_ha flash
+idf.py -B build/H300 -D MOUNT_PROFILE=H300 flash
 ```
 
 ### BFT

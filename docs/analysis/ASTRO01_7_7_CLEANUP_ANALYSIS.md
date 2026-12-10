@@ -805,6 +805,17 @@ the gateway accessory UniqueIDs `nrm-eaf-*`, USB `"NRM-WO"`, `NRM_VID`/`NRM_PID`
 variable names, and the historical `~/Dev/nrm_ha` path. These are out of scope for a
 model rename unless the owner decides otherwise.
 
+**Disposition (CLEAN-CP4, K.3.160).** The owner approved the complete replacement of the
+retired `NRM-HA` mount identity with the canonical identity `H300`, and the NVS namespace change from
+`lim_nrm-ha` to `lim_H300` (identity-derived, no migration, no compatibility alias, no erasure of
+previously stored data). The rename was implemented across both repositories with no mechanical,
+astronomical, protocol or schema change: the retired identity was removed from every active
+implementation, build configuration, runtime identity, current fixture and current operational
+instruction; the `NRM` brand (manufacturer string `NRM-WO`, `NRM_VID`/`NRM_PID`/`NRM_SERIAL`,
+`NRM_TEST_PROFILE`, `nrm-eaf-*` accessory UniqueIDs, the `nrm-test` skill name) is preserved. Historical
+audit records that document the previous identity retain it for traceability only. The owner must restore
+and verify customized operational limits before physical operation of the renamed mount.
+
 ---
 
 # CLEAN-CP1.3 — structural cleanup plan (prepared, awaiting owner approval)

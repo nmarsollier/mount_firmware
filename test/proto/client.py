@@ -41,7 +41,7 @@ PROTO_VERSION = 4
 PROTO_CSV_MAX_NUM = 24
 
 # Recognized mount device ids (the three firmware profiles).
-KNOWN_DEVICE_IDS = {"nrm-ha", "bft", "monturita"}
+KNOWN_DEVICE_IDS = {"H300", "bft", "monturita"}
 
 # Command ids (MOUNT v4, ASTRO01_AUDIT.md I.2).  id 6 is the unified TRACKING; id 7 is retired.
 CMD_HANDSHAKE = 0

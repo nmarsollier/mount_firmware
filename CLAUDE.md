@@ -82,7 +82,7 @@ project rules and development guidelines.
 ## Definicion del proyecto
 
 - Logica para manejar montura ecuatorial con harmonic drives para astrofotografia
-- Monturas NRM-HA con harmonic drives de reduccion 100:1 y poleas GT2 9mm 3:1 (20T→60T) reduccion 300:1 en ambos ejes
+- Monturas H300 con harmonic drives de reduccion 100:1 y poleas GT2 9mm 3:1 (20T→60T) reduccion 300:1 en ambos ejes
 - Montura BFT con harmonic de reduccion 100:1 y poleas GT2 9mm 5:1 (20T-100T), reduccion 500:1 en ambos ejes
 - Montura Monturita con poleas GT2 reduccion total 4:1
 - Utiliza una placa ESP32-S3 44 pines
@@ -134,7 +134,7 @@ En las monturas que lo poseen :
 - **PWM**: 8 canales LEDC independientes
 - **USB**: USB OTG 1.1 (nativo, sin chip externo)
 
-### Pinout definitivo NRM-HA
+### Pinout definitivo H300
 
 Se definen en los perfiles, como base se toma:
 
@@ -352,7 +352,7 @@ cambiaron. Ver `docs/VALIDATION.md`.
 
 Durante la implementacion y las correcciones de revision del firmware, el agente compila solo los
 componentes afectados y ejecuta unicamente las pruebas directamente relevantes al cambio y sus
-dependencias, usando **NRM-HA** como perfil por defecto; los perfiles adicionales solo se
+dependencias, usando **H300** como perfil por defecto; los perfiles adicionales solo se
 ejecutan cuando el cambio afecta su configuracion mecanica o su comportamiento dependiente del
 perfil. El agente **no** ejecuta `make -C test/host test-all`, la suite completa de regresion
 ni la validacion multi-perfil, ni repite pruebas de protocolo no afectadas, y reporta los

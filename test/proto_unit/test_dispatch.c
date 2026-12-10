@@ -79,7 +79,7 @@ static void test_result_codes(void) {
 
 static void test_handshake_compatible(void) {
     reset_session();
-    CHECK(strcmp(send("0,1,4\n"), "0,1,0,4,0,nrm-ha,0.1.0,3735928559\n") == 0);
+    CHECK(strcmp(send("0,1,4\n"), "0,1,0,4,0,H300,0.1.0,3735928559\n") == 0);
     CHECK(proto_session_handshake_done());
 }
 
@@ -348,7 +348,7 @@ static void test_response_order(void) {
     const char *batch = "0,1,4\n14,2\n15,3\n";
     proto_feed((const uint8_t *) batch, strlen(batch));
     CHECK(stub_response_count() == 3);
-    CHECK(strcmp(stub_response_at(0), "0,1,0,4,0,nrm-ha,0.1.0,3735928559\n") == 0);
+    CHECK(strcmp(stub_response_at(0), "0,1,0,4,0,H300,0.1.0,3735928559\n") == 0);
     CHECK(strcmp(stub_response_at(1), "14,2,0\n") == 0);
     CHECK(strcmp(stub_response_at(2), "15,3,0\n") == 0);
 }
@@ -390,7 +390,7 @@ typedef struct {
 
 static const wire_case_t k_wire_cases[] = {
     { "CAPS", "1,2\n",
-      "1,2,0,NRM-HA,0,90.000000,-180.000000,180.000000,-180.000000,180.000000,"
+      "1,2,0,H300,0,90.000000,-180.000000,180.000000,-180.000000,180.000000,"
       "-100.000000,100.000000,-150.000000,150.000000,6.000000000,2.500000000,"
       "2.000000,2.000000\n" },
     { "STATE", "2,2\n",

@@ -115,7 +115,7 @@ reboot — never on a failed/malformed handshake and never on a timeout.
 | `name` | text | ≤ 16 decoded bytes |
 
 - `device_type` discriminates the device family; `device_id` discriminates the
-  specific device within the family (`nrm-ha`/`bft`/`monturita` for the mount,
+  specific device within the family (`H300`/`bft`/`monturita` for the mount,
   `eaf`/`fan`/`amb` for accessories).
 - **`boot_id` lifetime:** a per-boot random `u32`, drawn once at boot, stable for
   the duration of that boot, and regenerated on every reset. It is decimal on the

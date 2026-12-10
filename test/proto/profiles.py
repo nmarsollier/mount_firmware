@@ -7,16 +7,16 @@ shifting other tests.  The mechanical scale (gear ratio, full-step angle, canoni
 resolution) is internal and deliberately absent — no test derives a step scale from
 these expected values.
 
-Keyed by the protocol ``device_id`` (``nrm-ha``, ``bft``); ``build_profile`` maps the
-build/CLI name (``nrm_ha``) to that device id in one place.  Every field the firmware
+Keyed by the protocol ``device_id`` (``H300``, ``bft``); ``build_profile`` maps the
+build/CLI name (``H300``) to that device id in one place.  Every field the firmware
 publishes through CAPS is listed and validated here.
 """
 
 
-NRM_HA = {
-    "name": "NRM-HA",
-    "device_id": "nrm-ha",
-    "build_profile": "nrm_ha",
+H300 = {
+    "name": "H300",
+    "device_id": "H300",
+    "build_profile": "H300",
     "geometry": "german",
     "ra_reference_offset_deg": 90.0,
     "max_slew_dps": 6.0,
@@ -43,7 +43,7 @@ BFT = {
                            "dec_min": -135.0, "dec_max": 50.0},
 }
 
-# Monturita — German equatorial, same design and wiring as NRM-HA.
+# Monturita — German equatorial, same design and wiring as H300.
 MONTURITA = {
     "name": "Monturita",
     "device_id": "monturita",
@@ -59,4 +59,4 @@ MONTURITA = {
                            "dec_min": -150.0, "dec_max": 150.0},
 }
 
-PROFILES = {"nrm-ha": NRM_HA, "bft": BFT, "monturita": MONTURITA}
+PROFILES = {"H300": H300, "bft": BFT, "monturita": MONTURITA}

@@ -9,7 +9,7 @@ import os
 from pathlib import Path
 import time
 
-PROFILE = os.environ.get("NRM_TEST_PROFILE") or "nrm_ha"
+PROFILE = os.environ.get("NRM_TEST_PROFILE") or "H300"
 LIB = Path(__file__).resolve().parent / f"libhost_{PROFILE}.so"
 
 # motors.h enums
@@ -27,12 +27,12 @@ GUIDE_DPS = SIDEREAL_DPS * 0.5            # 0.002089037 — NOT 0.5 deg/s
 
 # Approved per-profile continuous-motion MRES, the result of the firmware-owned
 # dimensioning at mount_profile.continuous_mres_dps (3 deg/s).  These are
-# INDEPENDENT expected values (not read from the firmware): NRM-HA 16, BFT 8,
+# INDEPENDENT expected values (not read from the firmware): H300 16, BFT 8,
 # Monturita 128.  A session test asserts its active resolution against the
 # literal below rather than re-deriving it from the production selector, so a
 # wrong dimensioning speed cannot silently shift the expectation.
 CONTINUOUS_MRES = {
-    "nrm_ha": 16,
+    "H300": 16,
     "bft": 8,
     "monturita": 128,
 }

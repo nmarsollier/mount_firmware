@@ -320,9 +320,9 @@ static void test_writer(void) {
     proto_csv_put_i64(&w, -9876543210LL);
     proto_csv_put_f32(&w, -12.5f, 6);
     proto_csv_put_bool(&w, true);
-    proto_csv_put_text(&w, "nrm-ha", 16);
+    proto_csv_put_text(&w, "H300", 16);
     CHECK(!w.overflow);
-    CHECK(strcmp(buf, "2,1,0,0,1,1234567890,-9876543210,-12.500000,1,nrm-ha") == 0);
+    CHECK(strcmp(buf, "2,1,0,0,1,1234567890,-9876543210,-12.500000,1,H300") == 0);
 }
 
 static void test_writer_fixed_precision(void) {

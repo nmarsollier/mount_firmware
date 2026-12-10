@@ -9,9 +9,9 @@ PYTHON  ?= python3
 HOSTDIR := $(dir $(abspath $(lastword $(MAKEFILE_LIST))))
 ROOT    := $(HOSTDIR)../..
 
-# Mount profile — nrm_ha (default), bft or monturita.  This is the same
+# Mount profile — H300 (default), bft or monturita.  This is the same
 # selector the Python harness reads (NRM_TEST_PROFILE).
-NRM_TEST_PROFILE ?= nrm_ha
+NRM_TEST_PROFILE ?= H300
 
 STUB_INC := -I$(HOSTDIR)stubs -I$(HOSTDIR)
 PROD_INC := -I$(ROOT)/main \
@@ -35,7 +35,7 @@ PROD_SRCS := $(addprefix $(ROOT)/main/motors/,$(MOTOR_SRCS)) \
 HOST_SRCS := $(HOSTDIR)host_main.c $(HOSTDIR)host_rtos.c $(HOSTDIR)host_gptimer.c \
              $(HOSTDIR)host_gpio.c $(HOSTDIR)host_time.c $(HOSTDIR)tmc_stubs.c
 
-# One library per profile, so `make NRM_TEST_PROFILE=bft test` never reuses NRM's build.
+# One library per profile, so `make NRM_TEST_PROFILE=bft test` never reuses the H300 build.
 LIB := $(HOSTDIR)libhost_$(NRM_TEST_PROFILE).so
 
 .PHONY: build test test-all clean
@@ -52,7 +52,7 @@ test: build
 # (stop barrier, generator, tracking, move-axis, slew ramp) plus the
 # per-profile geometry tests, all against the selected profile's scale/polarity.
 test-all:
-	$(MAKE) NRM_TEST_PROFILE=nrm_ha clean test
+	$(MAKE) NRM_TEST_PROFILE=H300 clean test
 	$(MAKE) NRM_TEST_PROFILE=bft clean test
 	$(MAKE) NRM_TEST_PROFILE=monturita clean test
 

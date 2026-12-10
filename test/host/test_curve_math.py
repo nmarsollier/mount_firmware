@@ -279,7 +279,7 @@ class CurveMathTests(unittest.TestCase):
 
     def test_very_low_velocity(self):
         for name, (full, gear, can, _, _) in {
-                "nrm_ha": (1.8, 300.0, 64, 6.0, 1.0),
+                "H300": (1.8, 300.0, 64, 6.0, 1.0),
                 "monturita": (1.8, 4.0, 128, 10.0, 4.0)}.items():
             spd = steps_per_deg(full, gear, can)
             v = 0.004178074 * spd
@@ -361,7 +361,7 @@ class CurveMathTests(unittest.TestCase):
         # The generator emits a pulse while |desired - executed| >= quantum.  The
         # destination boundary condition (clamp + snap) must yield exactly
         # floor(|destination|/quantum) pulses, for both signs and several quantums.
-        spd = steps_per_deg(1.8, 300.0, 64)   # NRM-HA
+        spd = steps_per_deg(1.8, 300.0, 64)   # H300
         for dest in (10667, -10667, 12345, -7, 3, 100, -100):
             self.assertEqual(self.plan(dest, 6.0 * spd, 6.0 * spd, 6.0 * spd), 1)
             n_total = self.lib.curve_driver_n_total()
@@ -411,10 +411,10 @@ class CurveMathTests(unittest.TestCase):
 
     # ── profiles ──
     PROFILES = {
-        "nrm_ha":    (1.8, 300.0, 64, 6.0, 1.0),
+        "H300":      (1.8, 300.0, 64, 6.0, 1.0),
         "bft":       (1.8, 500.0, 64, 4.0, 1.0),
         "monturita": (1.8, 4.0, 128, 10.0, 4.0),
-        "nrm_ha_09": (0.9, 300.0, 64, 6.0, 1.0),
+        "H300_09":   (0.9, 300.0, 64, 6.0, 1.0),
         "bft_09":    (0.9, 500.0, 64, 4.0, 1.0),
     }
 

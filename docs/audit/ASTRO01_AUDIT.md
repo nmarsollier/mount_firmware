@@ -7949,6 +7949,68 @@ production build dirties the working tree; it was restored to its committed stat
 continued tracking is a residual-build-artifact concern deferred to CLEAN-CP5 (no binary tracking, git
 configuration or repository history was changed).
 
+### K.3.160 ASTRO01.7.7 — CLEAN-CP4 coordinated H300 identity rename implemented [implemented; pending owner validation]
+
+**Status:** CLEAN-CP3 (K.3.159), including the CP3-R01 frontend-generation correction, has been
+independently reviewed, validated and accepted by the owner. CLEAN-CP4 is implemented: the complete
+replacement of the historical `NRM-HA` mount identity with the canonical identity **`H300`**, across the
+firmware and the gateway, including the approved NVS limits namespace change to `lim_H300`. This is an
+identity rename, not a mechanical redesign, astronomical feature, protocol migration or general
+refactoring: no mechanical parameter, astronomical algorithm, protocol version or wire grammar changed.
+
+**Identity rename (canonical `H300`).** The retired model identity `NRM-HA` (and its variants `nrm-ha`,
+`nrm_ha`) is replaced everywhere it denotes the mount model, in both repositories and in file contents and
+file/directory names. The retired `NRM` **brand** is preserved where it identifies the product family, not
+the model: the USB manufacturer string `NRM-WO` (`sdkconfig.defaults`), the `NRM_VID`/`NRM_PID`/`NRM_SERIAL`
+test constants, the `NRM_TEST_PROFILE` selector variable, the accessory `nrm-eaf-*` Alpaca UniqueIDs, and
+the `nrm-test` skill name. No compatibility alias for the retired identity is retained.
+
+**Firmware profile.** `main/profiles/profile_nrm_ha.c` → `main/profiles/profile_H300.c`, with `.id = "H300"`
+and `.name = "H300"`. The CMake profile regex, the build/CLI selector, the build directories and the host
+harness all accept `H300` (replacing `nrm_ha`); BFT and Monturita are unchanged. The mechanical and
+electrical profile content is preserved unchanged: 300:1 reduction, 0.9° step, German geometry, 90° RA
+reference offset, DIR polarity (RA high / DEC low), the GPIO/UART assignments, IRUN 15 / IHOLD 8, and every
+speed/acceleration/limit value.
+
+**NVS persistence (owner-approved).** The per-profile limits namespace is identity-derived
+(`snprintf("lim_%s", mount_profile.id)` in `main/motors/motors_limits.c`), so renaming `.id` to `H300`
+changes the namespace from `lim_nrm-ha` to `lim_H300` with no special-case mapping. Previously customized
+limits stored under `lim_nrm-ha` are **not** recovered automatically (owner-accepted): the mount boots on
+profile-default limits for `lim_H300`, the persistence format, validation and fallback behavior are
+unchanged, and the old namespace is neither read, migrated, nor erased. The owner must restore and verify
+customized operational limits before physical operation of the renamed mount.
+
+**Gateway.** `mount_panel` recognises `H300` as the canonical mount identity: `internal/mountproto/client.go`
+`knownDeviceIDs` accepts `H300` (retired `nrm-ha` removed), and every handshake/CAPS test fixture was
+updated to `H300`. The `nrm_ha`→`nrm-ha` build/CLI mapping in `test/cdc/setup_test.go` was removed (the
+profile name now equals the `device_id` for every profile). MOUNT v4 protocol version, handshake grammar,
+command ids, response grammar, CAPS fields, geometry handling, RA reference offset handling, session
+isolation, connection/reconnection behavior, state/CONFIG caching and operation serialization are preserved;
+the gateway does not duplicate mechanical parameters. The Alpaca `bft-telescope-001` UniqueID is unchanged
+(a separate, deferred naming concern). The frontend has no hardcoded mount-identity reference (it reads the
+identity from the backend), so no frontend change was required; the CP3-R01 correction in `frontend/build.js`
+and its regression coverage are preserved.
+
+**Executed (hardware-free, agent-side).** Firmware: `idf.py` builds for `H300`, `bft` and `monturita` all
+complete; `make -C test/host build NRM_TEST_PROFILE=H300` produces `libhost_H300.so`; the full H300 host
+suite `make -C test test-host NRM_TEST_PROFILE=H300` passes **322 tests, 0 failures, 1 profile-skip**; the
+PROTO suite `make -C test test-proto` passes (`test_proto` 124 checks, `test_dispatch` 108 checks, Python
+client checks 13/13). Gateway: `go build ./...` ✓, `go vet ./...` ✓, `go test -count=1 ./...` ✓ (18
+packages), `go test -race -count=1 ./...` ✓ (18 packages), `go vet -tags integration ./test/...` ✓
+(integration tests compile, not executed), `cd frontend && npm test` ✓ (28 tests), `npm run build` ✓, and the
+hardware-free Wails production build (built to a scratch path, not the tracked binary) ✓. No CDC/hardware/
+Alpaca execution, no flashing, no physical movement, no Git operation, no NVS erasure, no database
+migration.
+
+**Preserved.** All business assertions: profile contract, mechanical scale (300:1 / 0.9°), GPIO/UART
+configuration, MRES selection, STEP generation, motion limits, HOME behavior, positioning precision,
+continuous tracking, MoveAxis authorization, PulseGuide, STOP/PARK/LIMIT handling, protocol grammar,
+handshake compatibility (including the intentional MOUNT v3 rejection scenarios), gateway concurrency,
+PERF01, E530, E534, K.3.152, CP2-R01/R02 and CP3-R01.
+
+**Status:** implemented and agent-validated; pending independent review and owner acceptance. Not accepted
+or closed.
+
 ### K.4 Test impact and additions [Pending owner validation]
 
 - **Adapted (host):** `test_slew_completion.py` computes the expected destination on the

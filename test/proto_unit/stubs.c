@@ -19,8 +19,8 @@
 /* ── canned mount profile ───────────────────────────────────────── */
 
 const MountProfile mount_profile = {
-    .id = "nrm-ha",
-    .name = "NRM-HA",
+    .id = "H300",
+    .name = "H300",
     .profile_revision = 2,
     .geometry = GEOMETRY_GERMAN,
     .ra_reference_offset_deg = 90.0f,

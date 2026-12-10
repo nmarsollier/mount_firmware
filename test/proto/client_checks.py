@@ -53,12 +53,12 @@ class FmtTests(unittest.TestCase):
 
 class HandshakeTests(unittest.TestCase):
     def test_accepts_valid_identity(self):
-        c = make_client(["0,1,0,4,0,nrm-ha,0.1.0,12345\n"])
-        self.assertEqual(c._device_id, "nrm-ha")
+        c = make_client(["0,1,0,4,0,H300,0.1.0,12345\n"])
+        self.assertEqual(c._device_id, "H300")
         self.assertEqual(c._boot_id, 12345)
 
     def test_accepts_zero_boot_id(self):
-        c = make_client(["0,1,0,4,0,nrm-ha,0.1.0,0\n"])
+        c = make_client(["0,1,0,4,0,H300,0.1.0,0\n"])
         self.assertEqual(c._boot_id, 0)
 
     def test_rejects_unknown_device_id(self):
@@ -67,7 +67,7 @@ class HandshakeTests(unittest.TestCase):
 
     def test_rejects_wrong_arity(self):
         with self.assertRaises(client.TransportError):
-            make_client(["0,1,0,4,0,nrm-ha,0.1.0\n"])
+            make_client(["0,1,0,4,0,H300,0.1.0\n"])
 
     def test_rejects_incompatible_protocol_v2(self):
         # A MOUNT v2 firmware advertises proto 2 in the normative four-field
@@ -86,17 +86,17 @@ class HandshakeTests(unittest.TestCase):
 
 class RawLineTests(unittest.TestCase):
     def test_returns_exact_fields(self):
-        c = make_client(["0,1,0,4,0,nrm-ha,0.1.0,12345\n", "1,99,1\n"])
+        c = make_client(["0,1,0,4,0,H300,0.1.0,12345\n", "1,99,1\n"])
         r = c.raw_line("1,99,0\n")
         self.assertEqual(r, {"cmd": 1, "id": 99, "result": 1, "arity": 3, "raw": "1,99,1"})
 
     def test_raises_on_missing_response(self):
-        c = make_client(["0,1,0,4,0,nrm-ha,0.1.0,12345\n"])
+        c = make_client(["0,1,0,4,0,H300,0.1.0,12345\n"])
         with self.assertRaises(client.TransportError):
             c.raw_line("1,99,0\n")
 
     def test_raises_on_malformed_response(self):
-        c = make_client(["0,1,0,4,0,nrm-ha,0.1.0,12345\n", "junk\n"])
+        c = make_client(["0,1,0,4,0,H300,0.1.0,12345\n", "junk\n"])
         with self.assertRaises(client.TransportError):
             c.raw_line("1,99,0\n")
 

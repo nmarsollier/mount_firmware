@@ -37,7 +37,7 @@ static float uint32_to_float(uint32_t value) {
 }
 
 /* Per-profile NVS namespace (NVS namespaces are ≤ 15 chars).  "lim_" + profile
- * id: "lim_nrm-ha" (10), "lim_bft" (7), "lim_monturita" (13). */
+ * id: "lim_H300" (8), "lim_bft" (7), "lim_monturita" (13). */
 static const char *limits_namespace(void) {
     static char ns[16];
     snprintf(ns, sizeof(ns), "lim_%s", mount_profile.id);

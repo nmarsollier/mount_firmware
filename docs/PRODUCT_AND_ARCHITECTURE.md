@@ -138,9 +138,9 @@ duplicate business logic per mount.
 
 Reference implementation: `main/profiles/profile_*.c` of the inspected snapshot.
 
-| Parameter | NRM-HA | BFT (BFM mount) | Monturita |
+| Parameter | H300 | BFT (BFM mount) | Monturita |
 |---|---:|---:|---:|
-| ID | `nrm-ha` | `bft` | `monturita` |
+| ID | `H300` | `bft` | `monturita` |
 | Geometry | German | Equatorial fork | German |
 | Total reduction | 300:1 | 500:1 | 4:1 |
 | Motor step | 0.9° | 0.9° | 1.8° |
@@ -164,7 +164,7 @@ profile-owned configurable value (2.5°/s for all three profiles), **not** a phy
 validated maximum safe velocity — the final per-profile limit will be established from
 physical bench evidence. Physical hardware is not inferred from code alone.
 
-NRM-HA is the light mount; BFM is the mount dedicated to the BFT 250/1000 mm
+H300 is the light mount; BFM is the mount dedicated to the BFT 250/1000 mm
 Newtonian (reported 22 kg optical assembly). Monturita is a low-reduction
 development platform; its results do not substitute validation under real load.
 
@@ -526,7 +526,7 @@ pending items).
 
 **CFG-002 — Persistence.** Do not repeatedly write NVS for motion orders, polling or
 transient changes. Keep configuration identity and revision. Operational limits are
-persisted under a **per-profile NVS namespace** (`lim_<profile_id>`: `lim_nrm-ha`,
+persisted under a **per-profile NVS namespace** (`lim_<profile_id>`: `lim_H300`,
 `lim_bft`, `lim_monturita`) so a profile cannot recover limits persisted by a
 different profile flashed on the same board. Legacy limits from the pre-isolation
 `"mount"` namespace are not applied automatically: their provenance is unknown, so
@@ -647,15 +647,15 @@ conditions. Do not attribute every periodic error to software without evidence.
 
 **QA-004 — Validation status.** The functional CDC validation of the mathematical
 generator and the dynamic microstepping is completed: the owner reports that the
-full CDC suites of NRM-HA, BFT and Monturita pass after the per-profile limits
+full CDC suites of H300, BFT and Monturita pass after the per-profile limits
 isolation (E113). Still pending: the persistence isolation round-trip across
 profiles and the mechanical validation under real load. The MSCNT investigation
 is closed by owner decision, not by proof of exactly-zero mechanical error.
 
 **QA-005 — PROTO01 (CSV) validation status.** The restricted CSV migration is
 implemented and validated. Owner-confirmed: the complete firmware CDC regression
-suite passed on NRM-HA, BFT and Monturita, and a second complete CDC pass on all
-three profiles passed without failures; Alpaca integration passed on NRM-HA and BFT
+suite passed on H300, BFT and Monturita, and a second complete CDC pass on all
+three profiles passed without failures; Alpaca integration passed on H300 and BFT
 after the latest test corrections. Pending: Monturita Alpaca integration and the
 remaining manual integration checks. The mechanical HOME reference prerequisite —
 establish HOME with SetHome, never redefine it automatically — and the
@@ -735,7 +735,7 @@ with a validated one.
 | Unification / MA01–MA04 | Common firmware and continuous MoveAxis | Implemented, subject to full validation |
 | REF02 | Mathematical generator, cache-safe, dynamic microstepping | Implemented; CDC functional validation completed, mechanical validation pending |
 | MA05 | MoveAxis speed normalization, HOME unified with Slew | Implemented; CDC functional validation completed, mechanical validation pending |
-| PROTO01 | Restricted CSV and handshake | Implemented; CDC validated on 3 profiles, Alpaca on NRM-HA/BFT, Monturita Alpaca pending |
+| PROTO01 | Restricted CSV and handshake | Implemented; CDC validated on 3 profiles, Alpaca on H300/BFT, Monturita Alpaca pending |
 | PERF01 | Shared state cache (all device types) | Planned; after PROTO01 closure, before MA06 |
 | MA06 | Telemetry of requested/executed signed speeds | Planned; check current fields |
 | MA07 | Mount Panel and Alpaca | Planned |

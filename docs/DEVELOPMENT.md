@@ -52,7 +52,7 @@ test/
 
 One codebase, three profiles selected by the mandatory `MOUNT_PROFILE` variable:
 
-- **NRM-HA** — German equatorial, harmonic drives + GT2 3:1 (300:1 total).
+- **H300** — German equatorial, harmonic drives + GT2 3:1 (300:1 total).
 - **BFT** — fork, harmonic drives + GT2 5:1 (500:1 total).
 - **Monturita** — German equatorial, GT2 4:1 (bench development).
 
@@ -74,7 +74,7 @@ A missing or unknown `MOUNT_PROFILE` fails at configure time.
 
 ```sh
 source ~/.espressif/v6.0.1/esp-idf/export.sh
-idf.py -B build/nrm_ha     -D MOUNT_PROFILE=nrm_ha     build
+idf.py -B build/H300     -D MOUNT_PROFILE=H300     build
 idf.py -B build/bft        -D MOUNT_PROFILE=bft        build
 idf.py -B build/monturita  -D MOUNT_PROFILE=monturita  build
 ```
@@ -99,7 +99,7 @@ make -C test test-proto         # pure CSV protocol unit tests
 ## CDC integration tests (real hardware)
 
 ```sh
-make -C test test-cdc NRM_TEST_PROFILE=nrm_ha
+make -C test test-cdc NRM_TEST_PROFILE=H300
 make -C test test-cdc NRM_TEST_PROFILE=bft
 make -C test test-cdc NRM_TEST_PROFILE=monturita
 ```
@@ -112,7 +112,7 @@ rules (never redefines HOME; aborts on lost position certainty).
 Connect exactly one ESP32. The operator selects the board and the profile.
 
 ```sh
-idf.py -B build/nrm_ha     -D MOUNT_PROFILE=nrm_ha     flash
+idf.py -B build/H300     -D MOUNT_PROFILE=H300     flash
 idf.py -B build/bft        -D MOUNT_PROFILE=bft        flash
 idf.py -B build/monturita  -D MOUNT_PROFILE=monturita  flash
 # or, with the test wrapper that auto-detects the flash port:

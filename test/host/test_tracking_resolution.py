@@ -10,7 +10,7 @@ needs a coarser resolution on every profile, so the incompatible-rate path is ex
 only where the profile's resolution allows it.
 
 These tests drive the production motors/mount code and assert the observable resolution,
-so they stay correct for nrm_ha, bft and monturita.
+so they stay correct for H300, bft and monturita.
 """
 import unittest
 

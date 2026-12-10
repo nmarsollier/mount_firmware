@@ -3,7 +3,7 @@
 The selector picks the largest physical resolution (power of two within
 [min, max]) whose STEP rate fits the generator's normal pulse budget.  These
 tests validate the selection logic across profiles using the firmware's own
-exposed constants, so they stay correct for nrm_ha, bft and monturita.
+exposed constants, so they stay correct for H300, bft and monturita.
 """
 import unittest
 
