@@ -94,7 +94,7 @@ structure and how to run individual cases.
 - [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) — build/flash/test procedures.
 - [docs/VALIDATION.md](docs/VALIDATION.md) — validation summary.
 - [docs/PRODUCT_AND_ARCHITECTURE.md](docs/PRODUCT_AND_ARCHITECTURE.md) — product, domain and architecture.
-- [docs/ROADMAP.md](docs/ROADMAP.md) — global roadmap.
+- [Global roadmap](https://github.com/nmarsollier/mount_panel/blob/main/docs/ROADMAP.md) — authoritative in `mount_panel` (relocated from this repository).
 - [docs/adr/](docs/adr/) — architecture decision records (D01–D37).
 - [docs/specifications/PROTO01_SPECIFICATION.md](docs/specifications/PROTO01_SPECIFICATION.md) and [docs/specifications/PROTO01_COMMON.md](docs/specifications/PROTO01_COMMON.md) — the mount wire protocol.
 - [docs/audit/ASTRO01_AUDIT.md](docs/audit/ASTRO01_AUDIT.md) — historical audit.

@@ -145,22 +145,14 @@ MoveAxis renewal/expiry are the named CDC safety cases.
 
 ## Current development checkpoint
 
-- **ASTRO01.7.5.3** — closed as an owner-validated Go development checkpoint (not
-  integrated or physical validation).
-- **ASTRO01.7.5.4** — closed: the A3 session-lifecycle / authorization-renewal /
-  reconciliation architecture is implemented and owner-confirmed Go-validated (build,
-  vet, race-enabled regression, full regression). A race-enabled pass does not establish
-  exhaustive concurrency correctness, and a Go pass does not establish physical CDC
-  timing.
-- **ASTRO01.7.5.5** — integrated validation, in analysis
-  (`docs/analysis/ASTRO01_7_5_5_INTEGRATED_VALIDATION_ANALYSIS.md`); execution not
-  authorized.
-- Next: ASTRO01.7.6 (coordinated activation), ASTRO01.7.7 (obsolete C astronomy removal),
-  then ASTRO01.8 (equivalence/safety/regression validation) and ASTRO01.9 (consolidation
-  and closure).
+**ASTRO01 is complete and formally closed.** ASTRO01.8 (Stages A/B/C + qualitative Stage D) and
+ASTRO01.9 (documentation consolidation) are accepted and closed; see `docs/ASTRO01_CLOSURE_REPORT.md`
+and the ASTRO01 audit K.3.167. The historical ASTRO01.7.x development checkpoints (7.5.3 and 7.5.4
+closed as owner-validated Go checkpoints; 7.5.5 superseded by the ASTRO01.8 validation campaigns)
+are recorded in the audit. Quantitative physical characterization remains future work.
 
 ## References
 
 - `docs/audit/ASTRO01_AUDIT.md` — historical evidence, findings, K.3.x checkpoints.
-- `docs/ROADMAP.md` — initiative status and dependencies.
+- `mount_panel/docs/ROADMAP.md` — initiative status and dependencies (authoritative global roadmap).
 - `test/README.md` — suite structure and commands.

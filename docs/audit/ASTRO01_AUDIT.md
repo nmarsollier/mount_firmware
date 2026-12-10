@@ -8403,6 +8403,117 @@ Stress-validation (deliberate campaign, not an auto-retry):
 `go test -race -count=1 ./...` → ok (18 packages, no data races). Finite green repetitions are
 evidence, not a proof of the absence of every concurrency defect.
 
+### K.3.166 ASTRO01.9 — final consolidation, documentation and closure preparation [prepared; pending independent review and owner acceptance]
+
+**Status:** documentation-only closure preparation. The owner has completed and accepted the
+ASTRO01.8 validation campaigns, and the independent architectural reviewer approved proceeding to
+ASTRO01.9. No production code, test, firmware, protocol, database or NVS change was made; no Git,
+build, flash, hardware or movement operation was performed. ASTRO01.9 — and ASTRO01 overall — is
+**not** recorded as closed here.
+
+**Consolidated baseline (independently extracted from the reference ZIP archives).** Firmware
+`mount_firmware(20261210-205819).zip` commit `2fb709477886e291d1cf7d1149a7fb6a51dfcc44`; gateway
+`mount_panel(20261210-205819).zip` commit `66e01f6e2b0621f6a844fd695f19040399fcacc5`.
+
+**Stage A acceptance (owner-confirmed).** All seventeen hardware-free checks completed: Host
+H300/BFT/Monturita, PROTO C and Python, ESP-IDF H300/BFT/Monturita builds, Go build/vet/test/race,
+integration vet, CDC + Alpaca integration compile-only, frontend `npm test`/`npm build`, Wails
+production build. No detailed counts or logs are invented beyond what was supplied.
+
+**Stage B acceptance (owner-confirmed).** All three mounts validated. Go CDC: seven tests per mount
+(`TestHandshakeCaps`, `TestStateConfig`, `TestSessionReconnect`, `TestMoveAxisSustainedRenewal`,
+`TestStopClearsManual`, `TestMoveAxisIndependentAxes`, `TestMoveAxisDuringMaintainedTracking`) —
+twenty-one across the three profiles. Python CDC: three successful profile campaigns. An earlier
+incorrect test-name invocation produced `PASS [no tests to run]`; it was corrected using the actual
+test inventory and is not acceptance evidence.
+
+**Stage C acceptance (owner-confirmed).** Alpaca Telescope integration passed for H300, BFT and
+Monturita. The H300 campaign initially hit the Go runner's default ten-minute global timeout while
+`TestProlongedMixedSession` was ~9 s in (previously completed tests had passed or been skipped for
+documented reasons); the remainder was re-run with a thirty-minute global suite timeout and
+confirmed. This was an incomplete campaign from the global execution budget, not a product assertion
+failure; no individual timeout/assertion/tolerance/behavior changed. Accessories (`NRM - EAF`,
+`NRM - AMB`, `NRM - FAN`) confirmed satisfactory by owner-performed functional observation (not an
+independently recorded automated campaign).
+
+**Stage D acceptance (qualitative only).** Physical operation of the three mounts and accessories
+was confirmed satisfactory. No quantitative physical measurement dataset was supplied, no historical
+certified physical baseline exists, and no pointing-accuracy/tracking-error/backlash/periodic-error/
+loaded-performance certification was established — numerical accuracy is not inferred from Host/CDC/
+Alpaca success. Quantitative physical characterization is preserved as future work.
+
+**Historical observations (distinct, preserved).** (1) The unidentified intermittent firmware
+Host-suite failure (K.3.163/K.3.164) remains of unknown cause; not classified as pre-existing,
+resolved or harmless; the log-capture policy remains. (2) The gateway test-fixture ordering defect
+(`motion_intent_test.go`) was identified, independently reviewed, corrected, and stress-validated;
+it does not explain the firmware Host failure.
+
+**Final architectural consolidation.** Active documentation was verified to describe the accepted
+architecture: firmware C owns mechanical behavior (profiles, scaling, STEP generation, canonical
+position accounting, MRES, limits, safety admission, static effective manual capability); gateway Go
+owns astronomy (time/site, transforms, geometry, GOTO planning, pier-side, session, Alpaca, Wails);
+the protocol is MOUNT v5 (seventeen commands, sixteen-field CAPS, unified TRACKING id 6, retired id
+7, SLEW_AND_TRACK id 9, strict CSV, independent accessories, no v4 compatibility). Protected
+contracts (REF02, canonical position, profiles, `lim_H300`, NRM identities, SQLite schema, PERF01,
+K.3.151/K.3.152, E530/E534, lock ordering, rejected-operation preservation, motion safety) are
+preserved.
+
+**Post-ASTRO01 roadmap entries (proposed, not implemented).** Registered in
+`mount_panel/docs/ROADMAP.md` (the roadmap was relocated to `mount_panel` as part of ASTRO01.9):
+USB01 (persistent serial-port discovery), UI01–UI04/UI04.1 (disconnection confirmation, sidereal
+multiplier labels, compact identity/status, Mount+Movement tab merge, compact coordinate entry), and
+a bright-star catalog. **Identifier conflict:** the requested `AST02` label for the bright-star
+catalog conflicts with the existing "Multi-point alignment model" (`AST02` in the approved
+`ASTRO01 → AST01 → AST02 → AST04 → AST05` sequence); it is recorded with a non-conflicting
+placeholder pending owner confirmation.
+
+**Deliverables.** Closure report `docs/ASTRO01_CLOSURE_REPORT.md`; ROADMAP updated (and, per an
+additional owner decision, relocated to `mount_panel/docs/ROADMAP.md` together with
+`PRODUCT_AND_ARCHITECTURE.md`, the `docs/adr/` directory and `docs/specifications/PERF01.md`);
+this entry.
+
+### K.3.167 ASTRO01 — formal closure and release readiness [owner-accepted; final documentation increment approved]
+
+**Status:** ASTRO01 is **formally closed**. The owner accepted ASTRO01.9 and the complete ASTRO01
+initiative; the independent architectural reviewer approved the final documentation increment
+(shared-documentation relocation + R01–R06 corrections). All ASTRO01 implementation, cleanup,
+regression and functional acceptance milestones are complete; no ASTRO01 implementation increment
+remains.
+
+**Closure record.** ASTRO01.8 (equivalence, safety and regression validation) — accepted and closed.
+ASTRO01.9 (final consolidation, documentation and closure) — accepted and closed. ASTRO01 —
+completed and formally closed. Final independent review: approved. Final owner acceptance: approved.
+
+**Acceptance evidence preserved (unchanged).** Stage A: all seventeen hardware-free checks passed.
+Stage B: Go CDC (seven tests per mount × three profiles) and Python CDC accepted for H300, BFT and
+Monturita. Stage C: Alpaca Telescope accepted for all three mounts; EAF/AMB/FAN owner-accepted
+functional operation. Stage D: owner-accepted qualitative physical validation. The distinction
+between qualitative physical acceptance and quantitative physical certification is preserved.
+
+**Remaining limitations (not closed by this acceptance).** Quantitative physical characterization,
+the MA04 drift investigation, the MA05 loaded-performance characterization, and the unidentified
+intermittent firmware Host-suite failure (cause unknown) remain future work or historical
+observations per their existing dispositions — they are not blockers to the owner-approved
+functional closure. The H300 `lim_H300` customized-operational-limit verification requirement
+remains mandatory before physical movement.
+
+**Documentation ownership (accepted).** `mount_panel` is authoritative for the master ROADMAP,
+PRODUCT_AND_ARCHITECTURE, the shared WORKFLOW, the ADR registry, PERF01, gateway-owned astronomical/
+operational specifications and future gateway initiative records. `mount_firmware` is authoritative
+for mechanical/electromechanical specifications, firmware safety requirements, the firmware-owned
+protocol specifications, MA09, the historical ASTRO01 audit, this closure report, and firmware-specific
+development/validation procedures. One authoritative master ROADMAP covers the whole NRM project.
+
+**Future work (preserved, not begun).** USB01, UI01–UI04/UI04.1, MA06, MA08, MA09, AST01,
+AST02 (multi-point alignment), AST04, AST05, the bright-star catalog (provisional `AST06`), and
+quantitative physical characterization — with their complete agreed functional requirements, without
+changing priorities or execution order, and not implemented under ASTRO01.
+
+**Not performed here.** No Git commit, merge or push (the owner performs all Git operations and will
+commit the final documentation and merge the `extract_maths` branches into `main`); no build, test,
+flash, hardware or movement operation.
+
+
 ### K.4 Test impact and additions [Pending owner validation]
 
 - **Adapted (host):** `test_slew_completion.py` computes the expected destination on the

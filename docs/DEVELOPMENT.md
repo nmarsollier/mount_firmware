@@ -1,7 +1,8 @@
 # DEVELOPMENT — Firmware development guide
 
 Repository-specific development environment and procedures for `mount_firmware`.
-The canonical workflow is `docs/WORKFLOW.md`; test-suite structure and how to run
+The canonical workflow is `mount_panel/docs/WORKFLOW.md` (this repository's
+`docs/WORKFLOW.md` adopts it); test-suite structure and how to run
 individual cases are in `test/README.md` (referenced, not duplicated here).
 
 ## Supported development environments
@@ -136,13 +137,13 @@ make -C test flash
 
 ## Development restrictions
 
-See `CLAUDE.md` and `docs/WORKFLOW.md` §4/§10. In particular: never commit or push
-without authorization; never flash, move hardware, delete NVS, or run tests on the
-assistant's own initiative; the owner performs all execution and reviews patches.
+See `CLAUDE.md` and the canonical workflow (`mount_panel/docs/WORKFLOW.md` §4/§10). In particular:
+never commit or push without authorization; never flash, move hardware, delete NVS, or run tests on
+the assistant's own initiative; the owner performs all execution and reviews patches.
 
 ## References
 
 - `test/README.md` — suite structure and per-case commands.
-- `docs/PRODUCT_AND_ARCHITECTURE.md` — product/architecture contract.
+- `mount_panel/docs/PRODUCT_AND_ARCHITECTURE.md` — product/architecture contract.
 - `docs/specifications/PROTO01_SPECIFICATION.md` — wire contract.
 - `docs/reference/TMC.md`, `docs/reference/MOTOR_17HM19-1684S.md` — hardware reference.

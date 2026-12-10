@@ -26,9 +26,9 @@ según el componente que la posee, independientemente del directorio de trabajo 
 - `docs/WORKFLOW.md` — metodología de desarrollo compartida (canónica).
 - `docs/DEVELOPMENT.md` — procedimientos de build/flash/test del firmware.
 - `docs/VALIDATION.md` — resumen de validación.
-- `docs/PRODUCT_AND_ARCHITECTURE.md` — documento maestro de producto, dominio y arquitectura (normativo y obligatorio; consultar antes de modificar funcionalidades).
-- `docs/ROADMAP.md` — roadmap global (REF01/REF02, MA04–MA08, PROTO01, PERF01, ASTRO01/AST01/AST02/AST04/AST05).
-- `docs/adr/` — Architecture Decision Records D01–D37 (decisiones normativas vigentes; ver `docs/adr/README.md`).
+- Producto, dominio y arquitectura (documento maestro, normativo y obligatorio) — authoritative in `mount_panel/docs/PRODUCT_AND_ARCHITECTURE.md` (relocated from this repository as part of ASTRO01.9).
+- Roadmap global (REF01/REF02, MA04–MA08, PROTO01, PERF01, ASTRO01/AST01/AST02/AST04/AST05) — authoritative in `mount_panel/docs/ROADMAP.md` (relocated from this repository as part of ASTRO01.9).
+- Architecture Decision Records D01–D37 — authoritative in `mount_panel/docs/adr/` (relocated from this repository as part of ASTRO01.9).
 - `docs/specifications/` — especificaciones normativas (protocolo PROTO01, contrato PERF01).
 - `docs/audit/` — auditoría histórica ASTRO01 y análisis consolidados.
 - `docs/analysis/` — investigaciones activas (ASTRO01.7.5.4).
