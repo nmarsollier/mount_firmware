@@ -43,7 +43,7 @@ initiative out of order.
 | MA08    | External Tracking | MA07                        | Documented, not implemented                                                                                                                                                                      |
 | PROTO01 | Internal USB-CDC protocol simplification | —                           | Implemented and validated — CDC and Alpaca across all three mount profiles (owner-validated)                                                                                                                              |
 | PERF01  | Shared state cache (all devices) | after PROTO01, before MA06  | Contract in `docs/specifications/PERF01.md`; implemented in the gateway                                                                                                                          |
-| ASTRO01 | Astronomical/mechanical decoupling | —                           | In progress: MOUNT v4 firmware (CP1–CP6) and gateway (GO-CP1–GO-CP5) owner-validated; **7.7 CLEAN-CP0 + CLEAN-CP1.1 + CLEAN-CP1.2 + CLEAN-CP1.3 implemented** (obsolete astro modules, legacy motors, package/header organization), pending validation |
+| ASTRO01 | Astronomical/mechanical decoupling | —                           | In progress: MOUNT v4 firmware (CP1–CP6) and gateway (GO-CP1–GO-CP5) owner-validated; **7.7 CLEAN-CP0 + CLEAN-CP1.1 + CLEAN-CP1.2 + CLEAN-CP1.3 + CLEAN-CP2 + CLEAN-CP3 implemented** (obsolete astro modules, legacy motors, package/header organization, gateway Go cleanup, Wails/frontend cleanup), CLEAN-CP1.3/CLEAN-CP2 owner-accepted, CLEAN-CP3 pending validation |
 | MA09    | Fixed Motion Configurations | ASTRO01                        | Planned / Experimental — `docs/specifications/MA09_SPECIFICATION.md` (supersedes earlier MA09 proposals); not implemented during ASTRO01 cleanup                                                                                                                        |
 | AST01   | Sync and astronomical reference | geometry contracts          | Pending                                                                                                                                                                                          |
 | AST02   | Multi-point alignment model | AST01                       | Pending                                                                                                                                                                                          |
@@ -111,14 +111,14 @@ Remaining ASTRO01 increments (approved cleanup sequence, in order — not merged
   - **CLEAN-CP1.1** — firmware astronomy (`main/mount`, `main/geometry`, `slew_ramp`,
     `proto_query`) removed (audit K.3.154).
   - **CLEAN-CP1.2** — legacy motors machinery + the FW-07 guide-MRES correction (K.3.155).
-  - **CLEAN-CP1.3** — package and header organization (implemented, audit K.3.157).
-  - **CLEAN-CP2** — gateway Go cleanup.
-  - **CLEAN-CP3** — Wails/frontend cleanup.
+  - **CLEAN-CP1.3** — package and header organization (owner-accepted, audit K.3.157).
+  - **CLEAN-CP2** — gateway Go cleanup (owner-accepted, audit K.3.158).
+  - **CLEAN-CP3** — Wails/frontend cleanup (implemented, audit K.3.159).
   - **CLEAN-CP4** — coordinated H300 rename.
   - **CLEAN-CP5** — residual code and documentation audit.
   See [`docs/analysis/ASTRO01_7_7_CLEANUP_ANALYSIS.md`](analysis/ASTRO01_7_7_CLEANUP_ANALYSIS.md)
-  (K.3.153–K.3.157). CLEAN-CP1.1, CLEAN-CP1.2 (owner-accepted) and CLEAN-CP1.3 implemented,
-  pending owner validation.
+  (K.3.153–K.3.159). CLEAN-CP1.1, CLEAN-CP1.2, CLEAN-CP1.3 and CLEAN-CP2 are owner-accepted;
+  CLEAN-CP3 implemented, pending independent review and owner acceptance.
 - **ASTRO01.8** — equivalence, safety and regression validation.
 - **ASTRO01.9** — final consolidation.
 
@@ -130,8 +130,9 @@ authorization timing.
 
 **Next action.** The MOUNT v4 firmware (CP1–CP6) and gateway (GO-CP1–GO-CP5) are complete and
 owner-validated, and the CDC/Go CDC/Alpaca/Wails validation passed across all three profiles
-(audit K.3.141–K.3.152). ASTRO01.7.7 cleanup is implemented through CLEAN-CP1.3 (K.3.153–K.3.157),
-pending owner validation; CLEAN-CP2…CLEAN-CP5 and ASTRO01.8/ASTRO01.9 remain. ASTRO01.7.6
+(audit K.3.141–K.3.152). ASTRO01.7.7 cleanup is implemented through CLEAN-CP3 (K.3.153–K.3.159),
+with CLEAN-CP1.3 and CLEAN-CP2 owner-accepted and CLEAN-CP3 pending independent review and owner
+acceptance; CLEAN-CP4…CLEAN-CP5 and ASTRO01.8/ASTRO01.9 remain. ASTRO01.7.6
 (coordinated operational deployment) is not begun until the cleanup and the equivalence regression
 are complete.
 

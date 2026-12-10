@@ -7784,6 +7784,171 @@ LIMIT regression, continuous tracking/guiding, renewable MoveAxis, fine position
 STOP/LIMIT/FAULT behavior, and all mechanical/electrical profile parameters. CLEAN-CP2…CLEAN-CP5 and
 ASTRO01.8/ASTRO01.9 remain open; MA09 remains not-begun.
 
+### K.3.158 ASTRO01.7.7 — CLEAN-CP2 gateway Go cleanup implemented [implemented; pending owner validation]
+
+**Status:** CLEAN-CP2 implemented — a behavior-preserving cleanup of the Go gateway (`mount_panel`) only.
+No protocol, astronomical, motion, schema or firmware change. CLEAN-CP1.3 was owner-accepted. The agent
+ran the hardware-free Go validation below; owner acceptance remains mandatory for checkpoint closure.
+
+**GW-01 removed (each confirmed production-dead by whole-tree grep before removal).**
+- `axisCodes` (`internal/mountproto/cmd.go`) — no consumer (the wire uses `uint8`; Alpaca axis strings
+  live in `mountaplaca`).
+- `outOfRange` (`internal/mountproto/messages.go`) — no consumer (`slew.go` builds the OUT_OF_RANGE
+  error directly).
+- `Mount.Name()` (`internal/mount/mount.go`) — no consumer; the unexported `name` field is retained
+  (`captureSession` → `Status.Name`).
+- `Mount.MinMoveAxisSpeed()` / `Mount.MaxMoveAxisSpeed()` (`internal/mount/capabilities.go`) — no
+  consumer; `MoveAxisSpeeds()` and `MoveAxisMax()` are retained.
+- `Mount.Limits()` (`internal/mount/config.go`) and `Mount.config()` (`internal/mount/mount.go`) — no
+  production consumer; `readConfig` is retained (still used by `Status` and `DestinationSideOfPier`).
+- `config.configured()` (`internal/mount/config_file.go`) — test-only; duplicates `Mount.siteConfigured()`.
+- `textField` (`internal/mountproto/parse.go`) — test-only; removed with its test (the shared
+  `proto.EncodeText` grammar stays tested in `internal/proto/csvfield_test.go`).
+- Empty no-op `else if errors.Is(sErr, errNotConnected)` branch (`internal/mount/status.go`) — removed,
+  together with the now-unused `errors` import and the `sErr` binding.
+
+**GW-02 dispositions (no semantic change).**
+- `PulseGuide` defensive `!ok` branch (`guide.go`) — **retained.** `guideDirectionCorrection` is a pure
+  domain transform whose `ok` return rejects an invalid direction (exercised by
+  `tracking_guide_test.go` for direction 99); the caller's check correctly consumes that contract and is
+  not obsolete code.
+- `pierSideFromDecAxis` fork branch (`geometry.go`) — **retained.** A fork has no pier side; the
+  `GeometryFork → -1` mapping is a correct domain contract exercised by `tracking_guide_test.go`.
+  Removing it would narrow the function to German-only and weaken a valid mathematical test.
+- `TrackingModeSidereal`, `statecache` single-flight, and the SQLite `max_expected_dps` column —
+  **retained** (settled decisions; not reconsidered).
+- Ignored `speed` parameter on `SlewTo`/`MoveAxisBy` — **deferred to CLEAN-CP3** (spans Go wrappers, the
+  Wails binding and the frontend); no partial signature migration was performed in CLEAN-CP2.
+
+**GW-03 comment hygiene.** Stale "MOUNT v3"/"v2"/"deferred"/GO-CP-history narratives were corrected to
+the current contract in `internal/events/details.go`, `internal/events/schema.go`,
+`internal/events/events_test.go`, `internal/mountproto/config.go`, `internal/mountproto/parse_test.go`,
+`internal/mount/capabilities.go`, `internal/mount/limits.go`, `internal/mount/move_relative.go`,
+`internal/mount/motion_intent.go` and `internal/mount/geometry.go`. Non-obvious invariants (concurrency,
+lock order, session isolation, geometry) were retained; the audit and ADR documents were not rewritten.
+
+**Test migration (invariants preserved).**
+- CONFIG snapshot caching: `TestLimitsSharedAcrossConsumers` became `TestConfigSharedAcrossConsumers`
+  (two `Status` snapshots share one CONFIG_GET acquisition); `TestStopInvalidatesStateOnly` and
+  `TestTerminalClosureNotOperational` were re-pointed from `Limits()` to `Status()` / the white-box
+  `readConfig` (the file already uses `m.disconnect`/`m.invalidateState`/`m.stateCache` directly), so the
+  dead-transport CONFIG guard (`readConfig` → `errNotConnected`) remains asserted.
+- `config.configured()` → inline `SiteLat == nil || SiteLon == nil` (or the positive predicate in
+  `TestConfigIncompleteSite`); site-configuration semantics (both coordinates required, zero is valid,
+  elevation alone does not configure) are preserved.
+- `textField` test removed; the shared percent-encoding grammar coverage remains in `internal/proto`.
+
+**Preserved.** MOUNT v4 command IDs, grammar, admission and response semantics; signed mechanical
+tracking velocities; `TRACKING(0,0)`; `opMu` operation serialization; lock order `opMu → reqMu → mu`;
+E530 operation serialization and AbortSlew; PERF01 snapshot caching and the K.3.151 publication
+guarantee; cache hits independent of `opMu`; session isolation and generation-based invalidation;
+renewable MoveAxis authorization and renewal-worker lifecycle; local authorization invalidation only
+after successful replacement; rejected commands preserving previously valid operations; E534 centralized
+Slewing derivation; K.3.152 relative positioning preserving maintained tracking; FindHome via
+`SLEW_TO(0,0)`; existing astronomical calculations, arrival compensation, geometry and tracking rates;
+Alpaca public behavior; EAF/FAN/AMB behavior; SQLite schema and persisted data. No A3 infrastructure,
+`intentEpoch`, `stopPendingCount`, admission/motion hooks, `RequestHooks`, `closeContinuousForFinite`,
+`TRACKING_UPDATE`, `max_expected_velocity_dps` or compatibility aliases were introduced.
+
+**Out of scope (unchanged):** CLEAN-CP3 (Wails/frontend cleanup, `speed` removal, manual date/time button),
+CLEAN-CP4 (H300 rename), CLEAN-CP5 (residual audit), ASTRO01.8/9, MA09, AST01 Sync/alignment, satellite
+tracking, protocol/firmware changes, database migrations, and unrelated accessory changes.
+
+**Executed (hardware-free, agent-side).** `go build ./...` ✓; `go vet ./...` ✓;
+`go test -count=1 ./...` ✓ (all packages pass); `go test -race -count=1 ./...` ✓ (all pass);
+`test/alpaca` and `test/cdc` compile under `-tags integration` (compiled, not executed). No firmware
+build, no CDC/hardware/Alpaca execution, no Git operation, no database migration.
+
+**Independent-review corrections (CP2-R01…R03, addressed).** (1) `TestConfigValidZeroCoordinates` and
+`TestConfigIncompleteSite` had become tautological after `configured()` was inlined (they asserted the
+pointers the test itself assigned). They are now expressed against the production `siteConfigured()`
+predicate via `SetSite(0,0,0)` and the per-coordinate setters, so the predicate boundary behavior — zero
+coordinates are configured; latitude, longitude or elevation alone are not — is exercised through real
+production code (the "both coordinates establish a configured site" case remains covered by
+`TestConfigEffectiveSiteExposure`; "latitude alone" by `TestPartialSiteSurvivesReload`). (2)
+`TestConfigSharedAcrossStatusSnapshots` (renamed to reflect successive-snapshot behavior) and
+`TestStopInvalidatesStateOnly` now capture the `Status` snapshots and assert the CONFIG_GET fixture's
+operational limits (−100/100/−150/150) before and after STOP, restoring the explicit
+"acquisition-succeeded" assertion the discarded `_ = m.Status()` had removed; all STATE/CONFIG_GET
+acquisition-count assertions are preserved. (3) The `schema.go` version-3 comment now distinguishes its
+historical MOUNT v3 introduction from its deliberate retention under MOUNT v4 (the `max_expected_dps`
+column kept, never written, to preserve audit history). No production predicate, public API or
+infrastructure was added. Validation re-run: `go build ./...`, `go vet ./...`, `go test -count=1 ./...`,
+`go test -race -count=1 ./...` all pass.
+
+### K.3.159 ASTRO01.7.7 — CLEAN-CP3 Wails/frontend cleanup implemented [implemented; pending owner validation]
+
+**Status:** CLEAN-CP2 (K.3.158) was independently reviewed, owner-validated and accepted. CLEAN-CP3 is
+implemented — a focused Wails/frontend cleanup: removal of the obsolete manual time-update UI action and
+of the ignored positioning `speed` parameters, plus residual frontend comment hygiene. No protocol,
+astronomical, motion or schema change; no C production change.
+
+**UI-01 — manual astronomical time update removed.** The confirmed consumer chain was
+`Settings "Update" button → app.js updateTime() → App.SetTime() → Mount.SyncTimeToHost()`. Removed: the
+button (index.html), `updateTime()` (app.js), `App.SetTime` (ui/app.go) and `SyncTimeToHost`
+(mount/time.go — its only consumer was `App.SetTime`). Retained and unchanged: the `Date & time` display
+row (`mountTime`), `UTCDate`/`SetUTCDate` (Alpaca `GET`/`PUT /utcdate`), `nowUTC`/`unixSeconds`,
+`manualUTCOffset`, and every astronomical clock consumer. The removal of the manual action does not touch
+the astronomical clock subsystem; a manual UTC offset set via Alpaca `PUT /utcdate` now persists until the
+process restarts or another `PUT /utcdate` replaces it (the recorded GO-CP0/K.3.151 behavior), which is a
+UI-surface change, not a change to the internal astronomical clock.
+
+**UI-02 — ignored positioning speed parameters removed.** `Mount.SlewTo(ra, dec float64, speed int)` →
+`SlewTo(ra, dec float64)` and `Mount.MoveAxisBy(axis string, degrees float64, speed int)` →
+`MoveAxisBy(axis string, degrees float64)`. Consumers migrated in full: `SlewToCoordinates`/`SlewToTarget`
+(internal callers), the Alpaca handlers (via `SlewToCoordinates`/`SlewToTarget`), `App.SlewTo`/`App.MoveAxisBy`,
+the JS call sites (`doSlew`/`doSlewToCoordinates`), `parseSlewTarget`, the two HTML "Speed" selectors, the
+`slew.speed`/`slewTarget.speed` state fields, and the unit tests (`slew_test.go`, `app-logic.test.js`). No
+compatibility overloads, aliases, dummy arguments or transition wrappers. Preserved: `MoveAxis` signed
+velocity, `TRACKING` base velocities, `PulseGuide` correction velocity/duration, the joystick `joySpeed`
+ladder and `MoveAxisSpeed`, accessory speed parameters, and firmware positioning speed configuration. The
+removed parameters were already ignored (D14), so no positioning algorithm or admission rule changed:
+`SLEW_TO` vs `SLEW_AND_TRACK` selection, arrival compensation, K.3.152 maintained-tracking preservation,
+`SLEW_TO(0,0)` FindHome and rejected-operation semantics are unchanged.
+
+**UI-03 — residual frontend cleanup.** No dead handlers, unused bindings, obsolete fields or unused
+constants beyond the UI-01/UI-02 items were found (every remaining `App` method has a JS caller; the
+joystick/fan speed fields are legitimate velocity controls and were retained). One stale migration-era
+comment in `app-logic.js` ("a valid MoveAxis admission state in v3") was corrected to drop the obsolete
+version marker.
+
+**Wails binding consistency.** Bindings are generated at runtime from the `App` struct (`wails.Run(...
+Bind: []any{app})`); there is no committed `frontend/wailsjs/`. The removed `SetTime` method is therefore
+absent from the regenerated bindings, and the updated `SlewTo`/`MoveAxisBy` signatures match the JS
+callers. `frontend/dist/index.html` was regenerated (`cd frontend && npm run build` → `node build.js`)
+and verified free of the removed `updateTime`/`SetTime`/`slew.speed`/`slewTarget.speed` references.
+
+**Preserved.** `opMu` serialization, lock order `opMu → reqMu → mu`, PERF01/K.3.151 cache publication,
+cache hits independent of `opMu`, statecache single-flight, renewable MoveAxis authorization, session
+isolation, generation-based invalidation, E530 AbortSlew, E534 Slewing derivation, K.3.152 relative
+positioning, geometry and astronomical algorithms, mechanical admission/termination, Alpaca public
+behavior, SQLite schema, and all accessory protocols. No A3 infrastructure or removed-checkpoint machinery
+was reintroduced.
+
+**Executed (hardware-free, agent-side).** `go build ./...` ✓; `go vet ./...` ✓; `go test -count=1 ./...`
+✓ (17 packages pass); `go test -race -count=1 ./...` ✓ (17 packages pass); `go vet -tags integration
+./test/...` ✓ (integration tests compile, not executed); `cd frontend && npm test` (`node --test`) ✓
+(27 tests pass); `cd frontend && npm run build` ✓ (`dist/index.html` regenerated). No firmware build, no
+CDC/hardware/Alpaca execution, no Git operation, no database migration.
+
+**Independent-review correction CP3-R01 (addressed).** A **pre-existing** frontend generation defect
+(predating CLEAN-CP3) was found during independent verification of the generated HTML. `build.js` used
+`String.replace` replacement *strings* (`'<!--INLINE_ALPINE-->' → \`<script>${alpine}</script>\``); a
+replacement string interprets `$`-sequences, so the minified Alpine source's two `$${n}` template-literal
+dollar sequences were emitted as `${n}` — corrupting the embedded Alpine. Fixed by switching all three
+`.replace` calls to replacement *callbacks* (`() => \`...\``), which return the source verbatim.
+`dist/index.html` regenerated and verified: the generated Alpine now carries the same two `$$` sequences
+as the source. Regression coverage added in `frontend/test/build.test.js`, which builds the real artifact
+and asserts each of the four source inputs (Alpine, app-logic, app.js, style.css) is embedded verbatim
+(including `$` sequences). Validation re-run: `cd frontend && npm test` (28 tests pass), `cd frontend &&
+npm run build`, and the hardware-free Wails production build (`make build`) all pass.
+
+**Observation for CLEAN-CP5 (owner decision, no action taken).** The compiled desktop executable
+`mount_panel` (a ~39 MB macOS binary) is a **tracked** git artifact. `make build` overwrites it, so each
+production build dirties the working tree; it was restored to its committed state after validation. Its
+continued tracking is a residual-build-artifact concern deferred to CLEAN-CP5 (no binary tracking, git
+configuration or repository history was changed).
+
 ### K.4 Test impact and additions [Pending owner validation]
 
 - **Adapted (host):** `test_slew_completion.py` computes the expected destination on the
