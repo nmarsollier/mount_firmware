@@ -1,10 +1,10 @@
 # ASTRO01.7.7 — CLEAN-CP0 — Obsolete code inventory and cleanup plan
 
-**Status:** CLEAN-CP0 through **CLEAN-CP4** owner-accepted (audit K.3.153–K.3.160);
-**CLEAN-CP5 implemented** (residual audit and documentation reconciliation, audit K.3.161);
-**CLEAN-CP5.1 implemented** (repository hygiene + logical Alpaca identity + mechanical/CAPS analysis,
-audit K.3.162); **CLEAN-CP5.3 implemented** (mechanical capability authority + MOUNT v5, audit K.3.163).
-CLEAN-CP5/CP5.1/CP5.3 pending independent review and owner acceptance. ASTRO01.8/ASTRO01.9 remain open.
+**Status:** ASTRO01.7.7 **closed**. CLEAN-CP0 through **CLEAN-CP5.3** are owner-accepted (audit
+K.3.153–K.3.164): the residual audit (CP5, K.3.161), repository hygiene + logical Alpaca identity + mechanical/CAPS
+analysis (CP5.1, K.3.162) and mechanical capability authority + MOUNT v5 (CP5.3, K.3.163). Both repositories are
+owner-committed after successful software validation; the consolidated baseline is the ASTRO01.8 input. The active
+checkpoint is now **ASTRO01.8** (equivalence, safety and regression validation); ASTRO01.9 remains.
 
 **Date:** 2026-12-10.
 **Repositories:** `mount_firmware` (firmware C) and `mount_panel` (Go gateway).

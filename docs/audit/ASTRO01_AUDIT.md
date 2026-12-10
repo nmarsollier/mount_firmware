@@ -8266,6 +8266,143 @@ behavior-preserving (delegation to identical pure cores) and `motors_effective_m
 `test_effective_manual.py` (which passes), so the failure is assessed as pre-existing/timing-dependent rather than
 CLEAN-CP5.3-related. No timeout/tolerance/retry/skip was changed to obtain a passing suite.
 
+**Correction (K.3.164).** The preceding assessment — that the failure is "pre-existing/timing-dependent rather than
+CLEAN-CP5.3-related" — is withdrawn as unsupported. The established facts are only: one failure was observed, its
+test name and original traceback were not retained, three subsequent complete runs passed, and no
+timeout/tolerance/retry/skip was modified. The cause and any relationship to CLEAN-CP5.3 remain unknown.
+
+### K.3.164 ASTRO01.8 — owner acceptance, ASTRO01.7.7 closure and baseline transition [owner-accepted]
+
+**Status:** the owner confirms all requested firmware validation suites passed, and both repositories have been
+owner-committed after successful validation. **ASTRO01.7.7 — including CLEAN-CP5, CLEAN-CP5.1 and CLEAN-CP5.3 and
+the MOUNT v5 protocol — is formally owner-accepted and closed.** The committed contents of both repositories are
+the consolidated ASTRO01.8 baseline.
+
+**Acceptance record.** CLEAN-CP0…CLEAN-CP5.3 (K.3.153–K.3.163) are owner-accepted; the H300 identity, the `lim_H300`
+NVS namespace, the NRM Alpaca identities and UniqueIDs, the removed `moveAxisMaxDps` Go constant, the firmware-owned
+static effective manual capability and the MOUNT v5 sixteen-field CAPS are the accepted contract. The CP5.1
+repository-hygiene change (`git rm --cached mount_panel mount_panel.exe`, preserving `rsrc_windows_amd64.syso`) is
+owner-completed, and the customized-limit restore requirement under `lim_H300` remains an operator duty before
+physical use.
+
+**Carried observations.** (1) The Alpaca test-fixture robustness corrections — the coherent `MaxContinuousDps`
+fixture, the close-aware `blockPort` (no goroutine leak, no persistent global state) and the successful-response
+assertions in the `getAxisRates`/`getCanMoveAxis` tests — are part of the committed baseline. (2) One Host-suite
+failure was observed during CLEAN-CP5.3 validation; its test name and original traceback were not retained; three
+subsequent complete runs passed; and no timeout, tolerance, retry or skip was modified. The cause and any
+relationship to CLEAN-CP5.3 remain **unknown**. This replaces the earlier characterization of that failure as a
+"known timing-dependent characteristic of the host suite, not attributed to CLEAN-CP5.3" — that conclusion was
+unsupported and is withdrawn.
+
+**Validation-campaign distinction.** The CDC/Alpaca/Wails validation evidence recorded at K.3.141–K.3.152 belongs
+to the historical **MOUNT v4** campaigns. The accepted baseline is **MOUNT v5** (`proto = 5`, sixteen-field CAPS),
+introduced in CLEAN-CP5.3 (K.3.163) and validated only at the **software** level (firmware builds, Host, PROTO,
+Go build/vet/test/race, integration compile). **MOUNT v5 hardware integration and physical validation are not
+complete** — they are the pending ASTRO01.8 Stage B/C/D scope — and are not claimed here.
+
+**Software vs physical validation.** The owner's successful validation is **software** validation (Host, PROTO, CDC,
+Alpaca, Wails, Go race). Physical/bench validation remains outstanding and is the ASTRO01.8 scope: REF02 integral
+physical validation on all three mounts, MA04 physical drift diagnosis/closure, MA05 mechanical validation under
+load, and the experimental `max_continuous_dps` ceiling and 250 ms/100 ms authorization timing under real load.
+ASTRO01.8 is now the active checkpoint (inventory, traceability, validation planning and authorized test-fixture
+correction only — no production change); ASTRO01.9 remains. ASTRO01.7.6 (coordinated operational deployment) is not
+begun until the cleanup and the equivalence regression are complete.
+
+### K.3.165 ASTRO01.8 — Phase 2 regression consolidation [prepared; pending independent review]
+
+**Status:** Phase 2 preparatory work (defect correction, coverage review, documentation/audit
+reconciliation and Stage A/B/C/D campaign preparation). No Stage A/B/C/D, Git, flash, hardware or
+physical operation was performed; ASTRO01.8 is not accepted or closed.
+
+**CDC integration defect corrected.** `mount_panel/test/cdc/client_test.go` `TestHandshakeCaps` now
+asserts `ident.Proto == mountproto.ProtoVersion` (was the stale literal `want 4`), and extends the
+CAPS assertions with the effective manual capability (`0 ≤ max_manual_dps ≤ max_continuous_dps`
+plus `== 2.0` for the three current physical profiles — an independent profile-specific
+expectation, not a duplicated production parameter). No production protocol code changed.
+
+**Historical astronomical inventory.** The twelve `test/proto` files excluded by `collect_ignore`
+(`test_cfg.py`, `test_got*.py`, `test_mer.py`) were classified by reading their assertions: all
+still-valid astronomical requirements map to existing gateway Go/Alpaca coverage or firmware host
+admission; the historical `config_set`/`control(tracking)`/`STATE.pier_side`/`STATE.tracking`
+interfaces are superseded (D08/D32/D34) and were not reactivated; no astronomy was restored in C.
+**No genuine missing Go astronomical regression was found**, so none was added. Files remain
+preserved on disk for traceability.
+
+**Lock-ordering review.** Static review of `opMu → reqMu → mu` (with the documented extensions
+`opMu → limitsMu` and `configMu → mu`) found no reverse acquisition path: `reqMu`
+(`proto/csv.go` `roundTrip`) and `mu` are leaf locks with no callback into the other; `configMu`
+setters perform no firmware round-trip; `opMu` and `configMu` are never held together; `limitsMu`
+is acquired only under `opMu`. No lock-order defect. Distinguished static review from race
+detection (`go test -race -count=1 ./...` passes) and behavioral serialization tests
+(`TestStopSerializesBehindHeldOperation`, `TestAbortSlewSerializesBeforeGlobalStop`,
+`TestCacheHitIndependentOfOpMu`). No brittle mutex-name source-text test was added.
+
+**Numeric representation.** Added `mount_panel/internal/mountproto/precision_test.go`
+`TestFixedDecimalRepresentation`, pinning PROTO01 §11 (six-decimal positions/limits/accel,
+nine-decimal velocities incl. the effective manual capability) to independent literal wire strings
+with a non-round nine-decimal boundary. No serializer or grammar change.
+
+**Accepted coverage boundaries.** Zero-manual-capability, accessory-CDC and compound-operation
+coverage retained as-is; review of the safety-relevant tracking×manual×timed×finite×STOP×PARK×LIMIT
+combinations found no important invariant lacking coverage, so no additional test was added.
+
+**Executed (hardware-free, agent-side).** `go build ./...` ✓, `go vet ./...` ✓,
+`go test -count=1 ./...` ✓ (18 packages), `go test -race -count=1 ./...` ✓ (18 packages, no races),
+`go vet -tags integration ./test/...` ✓ (integration compiles, not executed). No hardware, no
+CDC/Alpaca execution, no Git, no firmware build/test.
+
+**Owner hardware availability.** The owner confirmed all three mount profiles (H300, BFT,
+Monturita) and all three accessory types (EAF, AMB, FAN) are physically available, and that no
+historical certified physical measurement baseline exists. Stage D must therefore *establish* an
+initial reproducible physical baseline (measurement methods, instruments, environmental
+conditions, firmware/profile configuration, uncertainties, observed results), distinguishing
+mathematical, functional and measured physical equivalence, without inventing arbitrary physical
+tolerances. Availability does not constitute authorization to execute hardware commands.
+
+**H300 prerequisite preserved.** The `lim_H300` customized-limits restoration and verification
+(`CONFIG_GET`), the mechanical-reference/position-certainty check and the physical-safety
+confirmation remain mandatory before any H300 hardware movement.
+
+**Deliverables.** The full Phase 2 record is
+`mount_panel/docs/analysis/ASTRO01_8_PHASE2_REGRESSION_CONSOLIDATION.md` (disposition matrix,
+lock-order evidence, log-preservation procedure, updated traceability matrix, Stage A/B/C/D
+commands and gates, outstanding owner decisions). The intermittent-Host-failure conclusions in
+K.3.163 and K.3.164 were corrected in this checkpoint to record only established facts.
+
+**Final-review corrections (independent review, applied).** (1) The numeric-representation
+regression was strengthened: `TestFixedDecimalRepresentation` now also asserts the production
+outbound `f64` formatter (minimal fixed point — no exponent, no trailing zeros) and a nine-decimal
+effective-manual-capability boundary with significant digits near the decimal limit
+(`0.010123457`), distinguishing firmware response precision (6/9 decimals) from gateway request
+formatting (minimal). (2) Stage A integration compilation was corrected from
+`go test -tags integration -run '^$'` to compile-only `go test -c -tags integration -o /tmp/...`
+(verified to compile without execution) — `test/alpaca` defines `TestMain` (preflight) that
+performs HTTP even under `-run '^$'`, so the old command was not hardware-free. (3) Hardware
+classification was corrected from fixtures, not test bodies: the Python CDC campaign is
+motion-capable end-to-end (`conftest.py` module-autouse `_home_each_module` → `home_to_origin` →
+`slew_to(0,0)`); `CDC_MOTION=1` gates only the Go CDC movement tests; the Alpaca `newTestClient`
+fixture issues `connected`/`tracking=false` on setup and `AbortSlew`/`tracking=false`/`UNPARK` on
+cleanup. (4) The log-capture procedure now propagates the test command's exit status via an
+immediate `rc=$?` and final `exit "$rc"` (requires `pipefail`), so a later `date`/`tee` cannot mask
+the result.
+
+**Renewal-fixture ordering defect (independently confirmed, corrected, stress-validated).**
+`go test -race -count=1 ./...` intermittently failed `internal/mount`
+`TestMoveAxisSpeedPartialSuccess{FirstAxis,SecondAxis}` (`motion_intent_test.go` "no renewal request
+observed"). The independent reviewer confirmed the defect in the committed baseline (it predates
+Phase 2). Root cause was a test-fixture ordering gap in `commandPort.Write`: `renewSeen` was
+signalled before `p.written` was appended, so `waitRenew` could return and `renewIDs(p.sent())` could
+read the sent log before the renewal line was recorded (a logical race, not a data race). The
+authorized minimal correction moves the non-blocking `renewSeen` notification to after the request
+history and response are appended and `p.mu` is released, so a consumer that observes `renewSeen` is
+guaranteed to see the renewal request in the recorded history. Production code, production locks,
+renewal timing, test deadlines, retries, sleeps, tolerances and assertions were not changed.
+Stress-validation (deliberate campaign, not an auto-retry):
+`go test -race -count=50 -run '^TestMoveAxisSpeedPartialSuccess(FirstAxis|SecondAxis)$'
+./internal/mount/` → ok; `go test -race -count=1 ./internal/mount/` → ok; the full
+`go test -race -count=1 ./...` → ok (18 packages, no data races). Finite green repetitions are
+evidence, not a proof of the absence of every concurrency defect.
+
 ### K.4 Test impact and additions [Pending owner validation]
 
 - **Adapted (host):** `test_slew_completion.py` computes the expected destination on the

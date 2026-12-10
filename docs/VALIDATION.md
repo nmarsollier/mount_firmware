@@ -92,7 +92,7 @@ suite, not a larger number of direct CDC tests.
 
 ## CDC integration validation
 
-- Scope: the seven mechanical CDC modules migrated to MOUNT v3, plus tracking/
+- Scope: the seven mechanical CDC modules (now on MOUNT v5), plus tracking/
   authorization/limits scenarios; HOME-preservation rules apply throughout.
 - Commands: `make -C test test-cdc NRM_TEST_PROFILE=…` per profile.
 - Status: **CDC-functional-validated** for the migrated mechanical suite (collection
@@ -114,7 +114,7 @@ suite, not a larger number of direct CDC tests.
 
 ## Cross-component validation
 
-- Gateway ↔ firmware CDC communication against the MOUNT v3 client is the
+- Gateway ↔ firmware CDC communication against the MOUNT v5 client is the
   ASTRO01.7.5.5 integrated-validation increment (pending). Alpaca H300/BFT were
   exercised against the earlier protocol; Monturita Alpaca integration is pending.
 
