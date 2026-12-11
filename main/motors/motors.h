@@ -241,8 +241,8 @@ typedef enum {
  * transaction id (D33).  Refused unless REST and with a valid reference. */
 MotorResultCode motors_slew_to(float ra_axis_deg, float dec_axis_deg, uint32_t operation_id);
 
-/* Composite finite positioning + maintained tracking (SLEW_AND_TRACK, D17).  The continuous
- * dimensioning is firmware-owned (mount_profile.continuous_mres_dps). */
+/* Composite finite positioning + maintained tracking (SLEW_AND_TRACK, D17).  The fixed
+ * Fine/Dynamic configuration selection is firmware-owned. */
 MotorResultCode motors_slew_and_track(float ra_axis_deg, float dec_axis_deg,
                                       float tracking_ra_dps, float tracking_dec_dps,
                                       uint32_t operation_id);
@@ -250,8 +250,8 @@ MotorResultCode motors_slew_and_track(float ra_axis_deg, float dec_axis_deg,
 /* Establish/update a maintained continuous tracking session (unified TRACKING, D29).  From
  * REST it establishes a new maintained session; from TRACKING it establishes/updates the base
  * velocities while preserving the admitted manual and timed components.  The complete
- * candidate (signed base velocities) is validated before any side effect.  The continuous
- * dimensioning is firmware-owned. */
+ * candidate (signed base velocities) is validated before any side effect.  The fixed
+ * configuration selection is firmware-owned. */
 MotorResultCode motors_tracking_start(float ra_dps, float dec_dps, uint32_t operation_id);
 
 /* Terminate the active tracking session (TRACKING_STOP, D20): stop, confirm rest, close the

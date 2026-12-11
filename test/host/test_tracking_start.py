@@ -2,9 +2,9 @@
 
 `motors_tracking_start(ra_vel, dec_vel)` establishes maintained tracking from REST and
 establishes/updates the base velocities from TRACKING while preserving the admitted manual
-and timed components.  The continuous dimensioning is firmware-owned (profile-owned
-continuous_mres_dps), and a zero base velocity is a valid maintained tracking request, not
-an implicit STOP.  These tests drive the production entry point directly.
+and timed components.  The fixed configuration selection is firmware-owned (Fine/Dynamic),
+and a zero base velocity is a valid maintained tracking request, not an implicit STOP.
+These tests drive the production entry point directly.
 """
 import time
 import unittest
@@ -55,7 +55,7 @@ class TrackingStartTests(unittest.TestCase):
         self.assertEqual(h.lib.host_status(), STATUS_TRACKING)
         self.assertEqual(h.lib.host_tracking_maintained(), 1,
                          "unified TRACKING knows velocities, not astronomical modes")
-        self.assertEqual(h.lib.host_microsteps_active(), h.continuous_mres())
+        self.assertEqual(h.lib.host_microsteps_active(), h.dynamic_mres())
         self._wait_move(0)
 
     def test_zero_base_velocity_is_valid_tracking(self):
@@ -153,15 +153,17 @@ class TrackingStartTests(unittest.TestCase):
         self.assertEqual(h.lib.host_tracking_maintained(), 0, "still non-maintained")
         self.assertEqual(h.lib.host_move_axis_auth_id(0), 42, "manual authorization preserved")
 
-    def test_rejects_individually_valid_base_over_combined_limit(self):
-        # A base velocity that is individually valid (≤ ceiling) is rejected when its
-        # combination with the existing manual or timed component exceeds the effective
-        # continuous ceiling (D22): base 1.5 + manual 1.5 = 3.0 > 2.5.
+    def test_base_update_saturates_existing_manual(self):
+        # A base velocity that is individually valid is saturated when its combination with the
+        # existing manual exceeds the ceiling (D-MA09-01 §8): base 1.5 + manual 1.5 -> manual
+        # re-saturated to 1.0, effective 2.5 (the base is never reduced).  The session is
+        # promoted to maintained and the authorization is preserved.
         h = self.h
         self.assertEqual(h.lib.host_move_axis_authorize(0, 1.5, 42), MOTOR_OK)
-        self.assertEqual(self._tracking(1.5, 0.0), MOTOR_ERR_OUT_OF_RANGE)
-        self.assertEqual(h.lib.host_tracking_maintained(), 0, "still non-maintained")
+        self.assertEqual(self._tracking(1.5, 0.0), MOTOR_OK)
+        self.assertEqual(h.lib.host_tracking_maintained(), 1, "session promoted to maintained")
         self.assertEqual(h.lib.host_move_axis_auth_id(0), 42, "manual authorization preserved")
+        self.assertAlmostEqual(h.lib.host_ra_velocity_dps(), 2.5, places=6)
 
     # ── admission preconditions ─────────────────────────────────────────────
 

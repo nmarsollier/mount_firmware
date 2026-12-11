@@ -209,8 +209,7 @@ class SlewCompletionTests(unittest.TestCase):
         # canonical target sits in the upper half of the primary grid.  Not
         # applicable when the primary grid is already the finest (primary_q == 2).
         h = self.h
-        speed = self.h.lib.host_max_slew_dps()
-        primary_q = self.h.canonical_microsteps() // self.h.microsteps_select(speed)
+        primary_q = self.h.canonical_microsteps() // self.h.slew_mres()
         if primary_q == 2:
             self.skipTest("double-rounding divergence requires a coarse primary grid "
                           "(primary_q > 2); this profile's primary is already finest")

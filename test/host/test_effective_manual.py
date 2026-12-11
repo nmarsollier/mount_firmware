@@ -1,12 +1,12 @@
 """Host tests — firmware-owned static effective manual (MoveAxis) capability (MOUNT v5).
 
 The firmware derives the effective manual-only capability as
-min(max_manual_dps, max_continuous_dps, pulse-budget ceiling at the continuous MRES),
+min(max_manual_dps, max_continuous_dps, pulse-budget ceiling at the fixed Dynamic MRES),
 so the gateway consumes a static capability instead of mirroring a mechanical rule.
 These tests verify the production computation against independent expected values and
-exercise synthetic scenarios (nominal/continuous/pulse-dominated, infeasible, invalid,
-non-finite, boundary and wire round-trip) through the parameterized core, without
-mutating the real profile.
+exercise synthetic scenarios (nominal/continuous/pulse-dominated, invalid, non-finite,
+boundary and wire round-trip) through the parameterized core, without mutating the real
+profile.
 """
 import math
 import struct
@@ -26,6 +26,14 @@ EXPECTED_MANUAL = {
     "H300": 2.0,
     "bft": 2.0,
     "monturita": 2.0,
+}
+
+# Independent per-profile fixed Dynamic resolution (microsteps), matching the profile
+# contract so the Dynamic-derived calculation can be verified per profile.
+DYNAMIC_MRES = {
+    "H300": 16,
+    "bft": 8,
+    "monturita": 128,
 }
 
 # Generator pulse budget (Hz), independent of the firmware constant.
@@ -50,22 +58,38 @@ class EffectiveManualTests(unittest.TestCase):
         self.assertAlmostEqual(self.h.effective_manual_dps(),
                                EXPECTED_MANUAL[PROFILE], places=6)
 
+    def test_compiled_profile_capability_derived_from_dynamic_mres(self):
+        # The published capability is the Dynamic-derived static value, not the active
+        # Fine ceiling: reproduce it from the independent Dynamic resolution and the
+        # profile's manual/continuous ceilings.
+        dynamic_mres = DYNAMIC_MRES[PROFILE]
+        steps_per_dps = (self.h.lib.host_gear_ratio()
+                         / self.h.lib.host_full_step_deg())
+        pulse = PULSE_BUDGET_HZ / (steps_per_dps * dynamic_mres)
+        expected = min(self.h.lib.host_max_manual_dps(),
+                       self.h.lib.host_max_continuous_dps(), pulse)
+        self.assertAlmostEqual(self.h.effective_manual_dps(), expected, places=6)
+        self.assertEqual(self.h.effective_manual_dps(),
+                         EXPECTED_MANUAL[PROFILE],
+                         f"profile={PROFILE} effective manual capability")
+
     def test_nominal_manual_ceiling_dominates(self):
         # max_manual (2.0) below max_continuous (5.0) and the pulse ceiling.
-        got = self.h.effective_manual_dps_for(2.0, 5.0, 3.0, 300.0, 0.9)
+        got = self.h.effective_manual_dps_for(2.0, 5.0, 16, 300.0, 0.9)
         self.assertAlmostEqual(got, 2.0, places=6)
 
     def test_continuous_ceiling_dominates(self):
         # max_continuous (2.0) below max_manual (5.0).
-        got = self.h.effective_manual_dps_for(5.0, 2.0, 3.0, 300.0, 0.9)
+        got = self.h.effective_manual_dps_for(5.0, 2.0, 16, 300.0, 0.9)
         self.assertAlmostEqual(got, 2.0, places=6)
 
     def test_pulse_budget_dominates(self):
-        # High reduction and a low dimensioning speed select the finest continuous MRES
-        # (128), so the pulse-budget ceiling (20000 / (gear/full_step * 128)) binds.
+        # High reduction and a coarse Dynamic MRES make the pulse-budget ceiling bind:
+        # 20000 / (gear/full_step * dynamic_mres).
         gear, full_step = 1000.0, 0.9
-        expected = PULSE_BUDGET_HZ / ((gear / full_step) * 128.0)
-        got = self.h.effective_manual_dps_for(5.0, 5.0, 0.01, gear, full_step)
+        dynamic_mres = 128
+        expected = PULSE_BUDGET_HZ / ((gear / full_step) * dynamic_mres)
+        got = self.h.effective_manual_dps_for(5.0, 5.0, dynamic_mres, gear, full_step)
         self.assertAlmostEqual(got, expected, places=6)
         # The advertised capability must never exceed the admissible pulse ceiling.
         self.assertLessEqual(got, expected + 1e-9)
@@ -75,9 +99,9 @@ class EffectiveManualTests(unittest.TestCase):
         # adverse 9-decimal serialization rounding: the wire form must stay admissible.
         gear, full_step = 299.0, 0.9
         steps_per_dps = gear / full_step
-        mres = 128  # continuous_mres_dps = 0.01 selects the finest resolution
+        mres = 128
         ceiling = PULSE_BUDGET_HZ / (steps_per_dps * mres)
-        got = self.h.effective_manual_dps_for(5.0, 5.0, 0.01, gear, full_step)
+        got = self.h.effective_manual_dps_for(5.0, 5.0, mres, gear, full_step)
         self.assertGreater(got, 0.0)
         wire = self._wire_round9(got)
         self.assertGreater(wire, 0.0)
@@ -90,59 +114,53 @@ class EffectiveManualTests(unittest.TestCase):
     def test_boundary_is_conservative(self):
         # For a range of synthetic scales, the returned value (and its 9-decimal wire
         # form) must stay within the static envelope when max_manual/max_continuous are
-        # set high, so the pulse budget is the binding constraint.
-        for gear, full_step in ((300.0, 0.9), (500.0, 0.9), (4.0, 1.8)):
+        # set high, so the pulse budget is the binding constraint at the Dynamic MRES.
+        for gear, full_step, dynamic_mres in ((300.0, 0.9, 16),
+                                              (500.0, 0.9, 8),
+                                              (4.0, 1.8, 128)):
             steps_per_dps = gear / full_step
-            # Independently select the continuous MRES at continuous_mres_dps=3.0.
-            mres = 128
-            while mres > 2 and 3.0 * steps_per_dps * mres > PULSE_BUDGET_HZ:
-                mres //= 2
-            got = self.h.effective_manual_dps_for(99.0, 99.0, 3.0, gear, full_step)
+            got = self.h.effective_manual_dps_for(99.0, 99.0, dynamic_mres, gear, full_step)
             self.assertGreater(got, 0.0, f"a positive capability is expected for gear={gear}")
-            self.assertTrue(self._admissible(got, 99.0, 99.0, steps_per_dps, mres),
+            self.assertTrue(self._admissible(got, 99.0, 99.0, steps_per_dps, dynamic_mres),
                             f"got {got} not admissible for gear={gear}")
             wire = self._wire_round9(got)
-            self.assertTrue(self._admissible(wire, 99.0, 99.0, steps_per_dps, mres),
+            self.assertTrue(self._admissible(wire, 99.0, 99.0, steps_per_dps, dynamic_mres),
                             f"wire {wire} not admissible for gear={gear}")
 
-    def test_infeasible_continuous_resolution(self):
-        # A dimensioning speed so high that even the minimum resolution exceeds the
-        # pulse budget: no continuous session is possible, so the capability is zero.
-        got = self.h.effective_manual_dps_for(5.0, 5.0, 100.0, 1000.0, 0.9)
+    def test_zero_dynamic_mres_yields_zero(self):
+        # An unset Dynamic resolution yields no positive manual capability.
+        got = self.h.effective_manual_dps_for(5.0, 5.0, 0, 1000.0, 0.9)
         self.assertEqual(got, 0.0)
 
     def test_invalid_inputs_yield_zero(self):
-        self.assertEqual(self.h.effective_manual_dps_for(-1.0, 2.5, 3.0, 300.0, 0.9), 0.0)
-        self.assertEqual(self.h.effective_manual_dps_for(0.0, 2.5, 3.0, 300.0, 0.9), 0.0)
-        self.assertEqual(self.h.effective_manual_dps_for(2.0, 0.0, 3.0, 300.0, 0.9), 0.0)
-        self.assertEqual(self.h.effective_manual_dps_for(2.0, 2.5, 0.0, 300.0, 0.9), 0.0)
-        self.assertEqual(self.h.effective_manual_dps_for(2.0, 2.5, 3.0, 0.0, 0.9), 0.0)
-        self.assertEqual(self.h.effective_manual_dps_for(2.0, 2.5, 3.0, 300.0, 0.0), 0.0)
+        self.assertEqual(self.h.effective_manual_dps_for(-1.0, 2.5, 16, 300.0, 0.9), 0.0)
+        self.assertEqual(self.h.effective_manual_dps_for(0.0, 2.5, 16, 300.0, 0.9), 0.0)
+        self.assertEqual(self.h.effective_manual_dps_for(2.0, 0.0, 16, 300.0, 0.9), 0.0)
+        self.assertEqual(self.h.effective_manual_dps_for(2.0, 2.5, 0, 300.0, 0.9), 0.0)
+        self.assertEqual(self.h.effective_manual_dps_for(2.0, 2.5, 16, 0.0, 0.9), 0.0)
+        self.assertEqual(self.h.effective_manual_dps_for(2.0, 2.5, 16, 300.0, 0.0), 0.0)
 
     def test_non_finite_inputs_yield_zero(self):
         nan, inf = float("nan"), float("inf")
-        self.assertEqual(self.h.effective_manual_dps_for(nan, 2.5, 3.0, 300.0, 0.9), 0.0)
-        self.assertEqual(self.h.effective_manual_dps_for(inf, 2.5, 3.0, 300.0, 0.9), 0.0)
-        self.assertEqual(self.h.effective_manual_dps_for(-inf, 2.5, 3.0, 300.0, 0.9), 0.0)
-        self.assertEqual(self.h.effective_manual_dps_for(2.0, nan, 3.0, 300.0, 0.9), 0.0)
-        self.assertEqual(self.h.effective_manual_dps_for(2.0, inf, 3.0, 300.0, 0.9), 0.0)
-        self.assertEqual(self.h.effective_manual_dps_for(2.0, -inf, 3.0, 300.0, 0.9), 0.0)
-        self.assertEqual(self.h.effective_manual_dps_for(2.0, 2.5, nan, 300.0, 0.9), 0.0)
-        self.assertEqual(self.h.effective_manual_dps_for(2.0, 2.5, inf, 300.0, 0.9), 0.0)
-        self.assertEqual(self.h.effective_manual_dps_for(2.0, 2.5, -inf, 300.0, 0.9), 0.0)
+        self.assertEqual(self.h.effective_manual_dps_for(nan, 2.5, 16, 300.0, 0.9), 0.0)
+        self.assertEqual(self.h.effective_manual_dps_for(inf, 2.5, 16, 300.0, 0.9), 0.0)
+        self.assertEqual(self.h.effective_manual_dps_for(-inf, 2.5, 16, 300.0, 0.9), 0.0)
+        self.assertEqual(self.h.effective_manual_dps_for(2.0, nan, 16, 300.0, 0.9), 0.0)
+        self.assertEqual(self.h.effective_manual_dps_for(2.0, inf, 16, 300.0, 0.9), 0.0)
+        self.assertEqual(self.h.effective_manual_dps_for(2.0, -inf, 16, 300.0, 0.9), 0.0)
 
     def test_invalid_conversion_params_yield_zero(self):
         nan, inf = float("nan"), float("inf")
-        self.assertEqual(self.h.effective_manual_dps_for(2.0, 2.5, 3.0, nan, 0.9), 0.0)
-        self.assertEqual(self.h.effective_manual_dps_for(2.0, 2.5, 3.0, inf, 0.9), 0.0)
-        self.assertEqual(self.h.effective_manual_dps_for(2.0, 2.5, 3.0, -inf, 0.9), 0.0)
-        self.assertEqual(self.h.effective_manual_dps_for(2.0, 2.5, 3.0, 300.0, nan), 0.0)
-        self.assertEqual(self.h.effective_manual_dps_for(2.0, 2.5, 3.0, 300.0, inf), 0.0)
-        self.assertEqual(self.h.effective_manual_dps_for(2.0, 2.5, 3.0, 300.0, -inf), 0.0)
+        self.assertEqual(self.h.effective_manual_dps_for(2.0, 2.5, 16, nan, 0.9), 0.0)
+        self.assertEqual(self.h.effective_manual_dps_for(2.0, 2.5, 16, inf, 0.9), 0.0)
+        self.assertEqual(self.h.effective_manual_dps_for(2.0, 2.5, 16, -inf, 0.9), 0.0)
+        self.assertEqual(self.h.effective_manual_dps_for(2.0, 2.5, 16, 300.0, nan), 0.0)
+        self.assertEqual(self.h.effective_manual_dps_for(2.0, 2.5, 16, 300.0, inf), 0.0)
+        self.assertEqual(self.h.effective_manual_dps_for(2.0, 2.5, 16, 300.0, -inf), 0.0)
 
     def test_boundary_equality(self):
         # A manual ceiling exactly at the continuous ceiling is admissible at that value.
-        got = self.h.effective_manual_dps_for(2.0, 2.0, 3.0, 300.0, 0.9)
+        got = self.h.effective_manual_dps_for(2.0, 2.0, 16, 300.0, 0.9)
         self.assertAlmostEqual(got, 2.0, places=6)
 
     def test_boundary_maximality(self):
@@ -150,8 +168,8 @@ class EffectiveManualTests(unittest.TestCase):
         # still satisfies the binding constraint: the next float32 fails it.
         gear, full_step = 299.0, 0.9
         steps_per_dps = gear / full_step
-        mres = 128  # continuous_mres_dps=0.01 selects the finest resolution
-        got = self.h.effective_manual_dps_for(5.0, 5.0, 0.01, gear, full_step)
+        mres = 128
+        got = self.h.effective_manual_dps_for(5.0, 5.0, mres, gear, full_step)
         self.assertGreater(got, 0.0)
         self.assertTrue(self._admissible(got, 5.0, 5.0, steps_per_dps, mres),
                         f"got {got} not admissible")

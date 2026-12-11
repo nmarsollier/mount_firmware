@@ -206,18 +206,17 @@ static FineResult fine_correction_publish(void) {
         return FINE_NONE;
     }
 
-    const uint16_t fine_m = MOTORS_MAX_MICROSTEPS;                 /* 128 */
-    const int64_t  fine_q = (int64_t)(MOTORS_AXIS_CANONICAL_MICROSTEPS / fine_m);  /* 2 */
+    /* Fixed Fine configuration (MA09 CP5): the profile Fine MRES and StealthChop. */
+    const uint16_t fine_m = mount_profile.fine_mres;
+    const int64_t  fine_q = (int64_t)(MOTORS_AXIS_CANONICAL_MICROSTEPS / fine_m);
 
-    /* Size the correction velocity from the normal pulse budget with the same
-     * ~10% headroom the refined HOME used, then cap it at the profile's mechanical
-     * slew ceiling: the finest resolution has the highest pulse rate per deg/s, so
-     * the correction never runs at the absolute budget nor above max_slew_dps. */
+    /* Size the correction velocity from the normal pulse budget with the same ~10% headroom the
+     * refined HOME used, then cap it at the Fine velocity ceiling (fine_max_dps). */
     float fine_v = (float)(0.9 * (double) GEN_NORMAL_PULSE_HZ
                            * (double) mount_profile.full_step_deg
                            / ((double) mount_profile.gear_ratio * (double) fine_m));
-    if (fine_v > mount_profile.max_slew_dps) {
-        fine_v = mount_profile.max_slew_dps;
+    if (fine_v > mount_profile.fine_max_dps) {
+        fine_v = mount_profile.fine_max_dps;
     }
 
     curve_trajectory_t ra_traj, dec_traj;
@@ -240,7 +239,8 @@ static FineResult fine_correction_publish(void) {
     if (!planned) {
         return FINE_FAILED;
     }
-    if (!motors_microsteps_apply(fine_m)) {
+    if (!motors_microsteps_apply(fine_m)
+        || !motors_chop_apply(TMC_CHOP_STEALTH)) {
         return FINE_FAILED;
     }
     if ((ra_res != 0 && !gen_hw_load_trajectory(AXIS_RA, &ra_traj, (uint32_t) fine_q))
@@ -269,6 +269,7 @@ static float s_base_ra_dps, s_base_dec_dps;      /* admitted base velocities (de
 static float s_manual_ra_dps, s_manual_dec_dps;  /* admitted manual corrections (deg/s) */
 static bool  s_continuous_active;                 /* a continuous session is admitted */
 static bool  s_continuous_maintained;             /* D23: true = maintained, false = MoveAxis-initiated */
+static continuous_config_t s_continuous_config;   /* MA09: fixed configuration of the session */
 
 /* Renewable MoveAxis authorization (D24/D30), per axis.  Guarded by motors_state_lock, like
  * the admitted manual components.  `id == 0` means no renewable authorization. */
@@ -318,12 +319,60 @@ static double continuous_timed_dps(const gen_axis_snapshot_t *snap) {
     return steps_per_s * motors_axis_deg_per_step();
 }
 
+/* MRES and maximum effective velocity of a continuous configuration.  The Dynamic ceiling
+ * reuses mount_profile.max_continuous_dps (single source of truth); only the Fine ceiling has
+ * its own field. */
+static uint16_t continuous_config_mres(continuous_config_t config) {
+    return config == CONTINUOUS_CONFIG_FINE
+           ? mount_profile.fine_mres : mount_profile.dynamic_mres;
+}
+static float continuous_config_ceiling(continuous_config_t config) {
+    return config == CONTINUOUS_CONFIG_FINE
+           ? mount_profile.fine_max_dps : mount_profile.max_continuous_dps;
+}
+
+/* Saturate a requested manual velocity to the available composition capacity of the active
+ * configuration (D-MA09-01): M_applied = clamp(M_requested, -L - B, L - B).  The magnitude is
+ * never increased beyond the request; the result is zero only when the requested direction has
+ * no remaining capacity (B is at the ceiling in that direction).
+ *
+ * The interval bounds are computed in double so the returned float stays inside the admissible
+ * interval when the double-precision composition validator re-evaluates base + manual (R02): the
+ * float cast may round outward, so the result is walked back with nextafterf to the nearest
+ * representable value inside the interval. */
+static float manual_saturate(float requested, float base, float ceiling) {
+    const double lo = -(double) ceiling - (double) base;
+    const double hi = (double) ceiling - (double) base;
+
+    if ((double) requested < lo) {
+        float m = (float) lo;
+        while ((double) m < lo) {
+            m = nextafterf(m, INFINITY);
+        }
+        return m;
+    }
+    if ((double) requested > hi) {
+        float m = (float) hi;
+        while ((double) m > hi) {
+            m = nextafterf(m, -INFINITY);
+        }
+        return m;
+    }
+    return requested;
+}
+
+/* True when a (base, manual, zero-timed) candidate fits a configuration on both axes.  The
+ * timed component is always zero before a session is established. */
+static bool continuous_candidate_fits(float base_ra, float base_dec,
+                                      float manual_ra, float manual_dec,
+                                      continuous_config_t config);
+
 /* True when the four reachable combinations (B, B+M, B+P, B+M+P) all fit the given
- * resolution's pulse budget, using actual signed velocities (no sum-of-absolute-values).
- * The sums are computed in double so a boundary combination is not rounded through a
- * float into an unsafe acceptance. */
+ * resolution's pulse budget and stay within `ceiling`, using actual signed velocities (no
+ * sum-of-absolute-values).  The sums are computed in double so a boundary combination is not
+ * rounded through a float into an unsafe acceptance. */
 static bool continuous_combinations_fit(float base, float manual, double timed,
-                                        uint16_t mres) {
+                                        uint16_t mres, float ceiling) {
     if (mres == 0) {
         return false;
     }
@@ -336,10 +385,10 @@ static bool continuous_combinations_fit(float base, float manual, double timed,
         b + m + timed,
     };
     for (int i = 0; i < 4; i++) {
-        /* Mechanical continuous ceiling (E488): every combination's absolute velocity must
-         * not exceed the profile's admitted continuous ceiling, independently of the pulse
-         * budget. */
-        if (fabs(combos[i]) > (double) mount_profile.max_continuous_dps) {
+        /* Active configuration velocity ceiling (E488): every combination's absolute
+         * velocity must not exceed the selected configuration's ceiling, independently of
+         * the pulse budget. */
+        if (fabs(combos[i]) > (double) ceiling) {
             return false;
         }
         if (!motors_microsteps_fits(fabs(combos[i]), mres)) {
@@ -349,14 +398,20 @@ static bool continuous_combinations_fit(float base, float manual, double timed,
     return true;
 }
 
-bool motors_continuous_begin(bool maintained) {
-    /* Profile-owned dimensioning: the MRES is selected from mount_profile.continuous_mres_dps. */
-    uint16_t m = motors_microsteps_select(mount_profile.continuous_mres_dps);
-    if (m == 0) {
-        ESP_LOGE(TAG, "continuous resolution infeasible");
-        return false;
-    }
-    if (!motors_microsteps_apply(m) || !motors_chop_apply(TMC_CHOP_STEALTH)) {
+static bool continuous_candidate_fits(float base_ra, float base_dec,
+                                      float manual_ra, float manual_dec,
+                                      continuous_config_t config) {
+    const uint16_t mres = continuous_config_mres(config);
+    const float ceiling = continuous_config_ceiling(config);
+    return continuous_combinations_fit(base_ra, manual_ra, 0.0, mres, ceiling)
+           && continuous_combinations_fit(base_dec, manual_dec, 0.0, mres, ceiling);
+}
+
+bool motors_continuous_begin(bool maintained, continuous_config_t config) {
+    /* Apply the fixed configuration's resolution (the CP1 validation guarantees it is a
+     * supported MRES) and StealthChop. */
+    if (!motors_microsteps_apply(continuous_config_mres(config))
+        || !motors_chop_apply(TMC_CHOP_STEALTH)) {
         return false;
     }
     apply_generator_limits();
@@ -374,6 +429,7 @@ bool motors_continuous_begin(bool maintained) {
     s_manual_dec_dps = 0.0f;
     s_continuous_active = true;
     s_continuous_maintained = maintained;
+    s_continuous_config = config;
     portEXIT_CRITICAL(&motors_state_lock);
     return true;
 }
@@ -383,8 +439,10 @@ MotorResultCode motors_continuous_apply(float base_ra, float base_dec,
     /* Refuse to publish a continuous velocity outside an admitted session (E483: read under
      * the state lock so the check is coherent with a concurrent fault cleanup). */
     bool active;
+    continuous_config_t config;
     portENTER_CRITICAL(&motors_state_lock);
     active = s_continuous_active;
+    config = s_continuous_config;
     portEXIT_CRITICAL(&motors_state_lock);
     if (!active) {
         return MOTOR_ERR_NOT_READY;
@@ -398,9 +456,10 @@ MotorResultCode motors_continuous_apply(float base_ra, float base_dec,
     gen_hw_axis_snapshots(&ra_snap, &dec_snap);
 
     uint16_t mres = motors_microsteps_active();
+    const float ceiling = continuous_config_ceiling(config);
     /* Validate the complete candidate before changing any accepted component. */
-    if (!continuous_combinations_fit(base_ra, manual_ra, continuous_timed_dps(&ra_snap), mres)
-        || !continuous_combinations_fit(base_dec, manual_dec, continuous_timed_dps(&dec_snap), mres)) {
+    if (!continuous_combinations_fit(base_ra, manual_ra, continuous_timed_dps(&ra_snap), mres, ceiling)
+        || !continuous_combinations_fit(base_dec, manual_dec, continuous_timed_dps(&dec_snap), mres, ceiling)) {
         return MOTOR_ERR_OUT_OF_RANGE;
     }
 
@@ -440,14 +499,56 @@ MotorResultCode motors_continuous_apply(float base_ra, float base_dec,
     return MOTOR_OK;
 }
 
-/* Update the base velocity, preserving the admitted manual correction (D16). */
+/* Update the base velocity, re-saturating the already-applied manual component against the new
+ * base (D-MA09-01 §8).  The applied manual is re-clamped to the new available capacity; it is
+ * never automatically restored toward an earlier unsaturated value.  A component that saturates
+ * to zero is cancelled and its authorization invalidated (D-MA09-02). */
 MotorResultCode motors_continuous_set_base(float base_ra, float base_dec) {
     float manual_ra, manual_dec;
+    continuous_config_t config;
     portENTER_CRITICAL(&motors_state_lock);
     manual_ra = s_manual_ra_dps;
     manual_dec = s_manual_dec_dps;
+    config = s_continuous_config;
     portEXIT_CRITICAL(&motors_state_lock);
-    return motors_continuous_apply(base_ra, base_dec, manual_ra, manual_dec);
+    const float ceiling = continuous_config_ceiling(config);
+
+    float m_ra = manual_ra;
+    float m_dec = manual_dec;
+    /* Re-saturate only when the new base still fits the active ceiling; a base that exceeds it
+     * is left for motors_continuous_apply to reject (promotion is CP4). */
+    if (base_ra >= -ceiling && base_ra <= ceiling) {
+        m_ra = manual_saturate(manual_ra, base_ra, ceiling);
+    }
+    if (base_dec >= -ceiling && base_dec <= ceiling) {
+        m_dec = manual_saturate(manual_dec, base_dec, ceiling);
+    }
+
+    /* Validate and apply the complete candidate (including any active timed component) before
+     * any authorization change, so a rejected update preserves every authorization and its
+     * original deadline (R01). */
+    MotorResultCode rc = motors_continuous_apply(base_ra, base_dec, m_ra, m_dec);
+    if (rc != MOTOR_OK) {
+        return rc;
+    }
+
+    /* Only after a successful admission does a component saturated to zero have its
+     * authorization invalidated (D-MA09-02). */
+    if ((manual_ra != 0.0f && m_ra == 0.0f)
+        || (manual_dec != 0.0f && m_dec == 0.0f)) {
+        portENTER_CRITICAL(&motors_state_lock);
+        if (manual_ra != 0.0f && m_ra == 0.0f) {
+            s_auth[AXIS_RA].id = 0;
+            s_auth[AXIS_RA].deadline_us = 0;
+        }
+        if (manual_dec != 0.0f && m_dec == 0.0f) {
+            s_auth[AXIS_DEC].id = 0;
+            s_auth[AXIS_DEC].deadline_us = 0;
+        }
+        portEXIT_CRITICAL(&motors_state_lock);
+    }
+
+    return MOTOR_OK;
 }
 
 /* Update the manual correction, preserving the admitted base velocity (D16). */
@@ -470,6 +571,7 @@ void motors_continuous_reset_locked(void) {
     s_manual_dec_dps = 0.0f;
     s_continuous_active = false;
     s_continuous_maintained = false;
+    s_continuous_config = CONTINUOUS_CONFIG_FINE;
     /* Session termination invalidates any renewable manual authorization (D24). */
     s_auth[AXIS_RA].id = 0;
     s_auth[AXIS_RA].deadline_us = 0;
@@ -483,6 +585,18 @@ void motors_continuous_reset(void) {
     portENTER_CRITICAL(&motors_state_lock);
     motors_continuous_reset_locked();
     portEXIT_CRITICAL(&motors_state_lock);
+}
+
+/* Read-only configuration observability (tests/diagnostics): the active continuous
+ * configuration, or -1 when no session is admitted. */
+int motors_continuous_config(void) {
+    int config = -1;
+    portENTER_CRITICAL(&motors_state_lock);
+    if (s_continuous_active) {
+        config = (int) s_continuous_config;
+    }
+    portEXIT_CRITICAL(&motors_state_lock);
+    return config;
 }
 
 /* ── Renewable MoveAxis authorization (D24/D30) ──────────────────────────── */
@@ -504,9 +618,8 @@ MotorResultCode motors_move_axis_authorize(int axis, float velocity_dps, uint32_
     }
     /* E522: enforce the MoveAxis functional ceiling (mount_profile.max_manual_dps) before any
      * admission or publication side effect.  It is distinct from the profile's mechanical
-     * continuous ceiling (max_continuous_dps) and the MRES dimensioning speed
-     * (mount_profile.continuous_mres_dps); a manual correction above the ceiling is rejected, never
-     * silently clamped, and never replaces an already-admitted correction or authorization.
+     * continuous ceiling (max_continuous_dps); a manual correction above the ceiling is rejected,
+     * never silently clamped, and never replaces an already-admitted correction or authorization.
      * The boundary is inclusive (±mount_profile.max_manual_dps admitted); cancellation
      * (velocity 0) is always admissible. */
     if (!isfinite(velocity_dps)
@@ -573,22 +686,61 @@ MotorResultCode motors_move_axis_authorize(int axis, float velocity_dps, uint32_
                                      manual_ra, manual_dec, auth_id);
     } else {
         /* MoveAxis priority: a valid nonzero manual correction cancels all active PulseGuide
-         * components on both axes.  Validate the complete post-cancellation candidate
-         * (timed == 0) BEFORE any side effect, so a rejected request preserves the guides. */
+         * components on both axes.  Saturate the manual component against the active
+         * configuration ceiling (D-MA09-01), then cancel guides and apply the saturated
+         * component. */
         float base_ra, base_dec;
+        continuous_config_t config;
         portENTER_CRITICAL(&motors_state_lock);
         base_ra = s_base_ra_dps;
         base_dec = s_base_dec_dps;
+        config = s_continuous_config;
         portEXIT_CRITICAL(&motors_state_lock);
+        const float ceiling = continuous_config_ceiling(config);
+
+        /* M_applied = clamp(M_requested, -L - B, L - B), per axis.  The other axis's preserved
+         * component is already saturated and passes through unchanged. */
+        float m_ra = manual_saturate(manual_ra, base_ra, ceiling);
+        float m_dec = manual_saturate(manual_dec, base_dec, ceiling);
+
+        if ((manual_ra != 0.0f && m_ra == 0.0f)
+            || (manual_dec != 0.0f && m_dec == 0.0f)) {
+            /* Saturation to zero (D-MA09-02): a nonzero request whose direction has no remaining
+             * capacity cancels that axis's manual component and invalidates its authorization —
+             * the observable of an explicit zero request, without cancelling a timed correction
+             * and without automatic restoration. */
+            rc = motors_continuous_set_manual(m_ra, m_dec);
+            if (rc != MOTOR_OK) {
+                motors_control_unlock();
+                return rc;
+            }
+            portENTER_CRITICAL(&motors_state_lock);
+            if (manual_ra != 0.0f && m_ra == 0.0f) {
+                s_auth[AXIS_RA].id = 0;
+                s_auth[AXIS_RA].deadline_us = 0;
+            }
+            if (manual_dec != 0.0f && m_dec == 0.0f) {
+                s_auth[AXIS_DEC].id = 0;
+                s_auth[AXIS_DEC].deadline_us = 0;
+            }
+            portEXIT_CRITICAL(&motors_state_lock);
+            motors_control_unlock();
+            return MOTOR_OK;
+        }
+
+        /* Validate the complete post-cancellation candidate (saturated manual, timed == 0)
+         * BEFORE cancelling the guides, so an inadmissible candidate preserves the active timed
+         * corrections (R03).  The saturation already bounds base+manual by the ceiling, but this
+         * keeps the guide-cancellation guard independent of that guarantee. */
         uint16_t mres = motors_microsteps_active();
-        if (mres == 0
-            || !continuous_combinations_fit(base_ra, manual_ra, 0.0, mres)
-            || !continuous_combinations_fit(base_dec, manual_dec, 0.0, mres)) {
+        if (!continuous_combinations_fit(base_ra, m_ra, 0.0, mres, ceiling)
+            || !continuous_combinations_fit(base_dec, m_dec, 0.0, mres, ceiling)) {
             motors_control_unlock();
             return MOTOR_ERR_OUT_OF_RANGE;
         }
+
         gen_hw_guide_cancel_all();
-        rc = motors_continuous_set_manual(manual_ra, manual_dec);
+        rc = motors_continuous_set_manual(m_ra, m_dec);
     }
     if (rc != MOTOR_OK) {
         motors_control_unlock();
@@ -808,13 +960,15 @@ void motors_move_axis_auth_expire_now(int axis) {
 }
 #endif
 
-/* Admit a continuous session: wait for safe rest, select the profile-owned resolution and
+/* Admit a continuous session: wait for safe rest, select the fixed configuration and
  * publish the complete initial candidate (base + manual) in one atomic step — no intermediate
- * zero-base session (E478/E479).  `maintained` selects the D23 lifecycle.  The complete
- * initial candidate is validated against the dimensioning-selected resolution before any
- * configuration or movement side effect, so an ordinary rejected initial request leaves the
- * motor configuration, movement state and previously admitted components untouched.  The
- * caller holds the control mutex. */
+ * zero-base session (E478/E479).  `maintained` selects the D23 lifecycle and the initial
+ * selection policy: a maintained (TRACKING) session selects Fine when the base velocities fit
+ * Fine, else Dynamic when they fit Dynamic; a MoveAxis-initiated session always selects
+ * Dynamic.  The complete initial candidate is validated against the selected configuration
+ * before any configuration or movement side effect, so an ordinary rejected initial request
+ * leaves the motor configuration, movement state and previously admitted components
+ * untouched.  The caller holds the control mutex. */
 MotorResultCode motors_continuous_start(bool maintained,
                                         float base_ra, float base_dec,
                                         float manual_ra, float manual_dec,
@@ -822,18 +976,38 @@ MotorResultCode motors_continuous_start(bool maintained,
     if (motors_status_is_error(motors_state.status)) {
         return MOTOR_ERR_HARDWARE_ERROR;
     }
-    uint16_t m = motors_microsteps_select(mount_profile.continuous_mres_dps);
-    if (m == 0) {
+    if (!isfinite(base_ra) || !isfinite(base_dec)
+        || !isfinite(manual_ra) || !isfinite(manual_dec)) {
         return MOTOR_ERR_OUT_OF_RANGE;
     }
-    /* Validate the complete initial candidate (base + manual) against the
-     * dimensioning-selected resolution BEFORE any configuration or movement side
-     * effect (E456).  A rejected initial request preserves the motor configuration, the
-     * movement state and any previously admitted components. */
-    if (!isfinite(base_ra) || !isfinite(base_dec)
-        || !isfinite(manual_ra) || !isfinite(manual_dec)
-        || !continuous_combinations_fit(base_ra, manual_ra, 0.0, m)
-        || !continuous_combinations_fit(base_dec, manual_dec, 0.0, m)) {
+
+    /* Initial configuration selection.  A maintained session chooses the finest fixed
+     * configuration that admits the signed base velocities on both axes; the manual
+     * component is zero at establishment, so the timed component is always zero here. */
+    continuous_config_t config;
+    if (maintained) {
+        if (continuous_candidate_fits(base_ra, base_dec, 0.0f, 0.0f,
+                                      CONTINUOUS_CONFIG_FINE)) {
+            config = CONTINUOUS_CONFIG_FINE;
+        } else if (continuous_candidate_fits(base_ra, base_dec, 0.0f, 0.0f,
+                                             CONTINUOUS_CONFIG_DYNAMIC)) {
+            config = CONTINUOUS_CONFIG_DYNAMIC;
+        } else {
+            return MOTOR_ERR_OUT_OF_RANGE;
+        }
+    } else {
+        /* Standalone MoveAxis: the fixed Dynamic configuration (manual saturation is CP3). */
+        config = CONTINUOUS_CONFIG_DYNAMIC;
+    }
+
+    /* Validate the complete initial candidate (base + manual) against the selected
+     * configuration BEFORE any configuration or movement side effect (E456).  A rejected
+     * initial request preserves the motor configuration, the movement state and any
+     * previously admitted components. */
+    const uint16_t m = continuous_config_mres(config);
+    const float ceiling = continuous_config_ceiling(config);
+    if (!continuous_combinations_fit(base_ra, manual_ra, 0.0, m, ceiling)
+        || !continuous_combinations_fit(base_dec, manual_dec, 0.0, m, ceiling)) {
         return MOTOR_ERR_OUT_OF_RANGE;
     }
     /* Do not replace an already-admitted continuous session or an active operation. */
@@ -852,7 +1026,7 @@ MotorResultCode motors_continuous_start(bool maintained,
         motors_enter_hardware_fault("continuous rest timeout");
         return MOTOR_ERR_HARDWARE_ERROR;
     }
-    if (!motors_continuous_begin(maintained)) {
+    if (!motors_continuous_begin(maintained, config)) {
         return MOTOR_ERR_HARDWARE_ERROR;
     }
     /* Publish the complete initial candidate (base + manual) in one step; it was already
@@ -1001,82 +1175,36 @@ static MotorResultCode slew_body(float ra_target_deg, float dec_target_deg,
         return MOTOR_ERR_OUT_OF_RANGE;
     }
 
-    int64_t ra_abs = (ra_dist_raw < 0) ? -ra_dist_raw : ra_dist_raw;
-    int64_t dec_abs = (dec_dist_raw < 0) ? -dec_dist_raw : dec_dist_raw;
+    /* Fixed Slew configuration (MA09 CP5): SpreadCycle at the profile-defined Slew MRES,
+     * independent of displacement or trajectory peak. */
+    const float speed_cap = mount_profile.max_slew_dps;
+    const float ra_v = fminf(ra_speed, speed_cap);
+    const float dec_v = fminf(dec_speed, speed_cap);
+    const uint16_t m = mount_profile.slew_mres;
+    const uint32_t quantum = (uint32_t) MOTORS_AXIS_CANONICAL_MICROSTEPS / (uint32_t) m;
 
-    /* Chopper mode follows the mechanical policy (SpreadCycle for large slews,
-     * StealthChop otherwise), independently of the resolution.  HOME shares this
-     * policy with every other Slew move. */
-    bool spread = (fmaxf(motors_steps_to_deg(ra_abs),
-                         motors_steps_to_deg(dec_abs))
-                   > mount_profile.slew.gentle_distance_deg);
-
-    /* The resolution is selected from the peak velocity each axis actually
-     * reaches, common to both axes: a short triangular move peaks below the
-     * cruise ceiling, so it can use a finer resolution.  Exact positioning is
-     * completed afterwards by the internal fine correction, not by refining the
-     * primary move's resolution. */
-    float speed_cap = mount_profile.max_slew_dps;
-    float ra_v = fminf(ra_speed, speed_cap);
-    float dec_v = fminf(dec_speed, speed_cap);
-
-    const double steps_per_deg = (double) MOTORS_AXIS_CANONICAL_MICROSTEPS
-                                 * (double) mount_profile.gear_ratio
-                                 / (double) mount_profile.full_step_deg;
-    const double accel = motors_dps_to_steps_per_s(mount_profile.slew.accel_dps2);
-    const double decel = motors_dps_to_steps_per_s(mount_profile.slew.decel_dps2);
-    const double ra_peak = curve_peak_velocity(ra_dist_raw,
-                                               motors_dps_to_steps_per_s(ra_v),
-                                               accel, decel);
-    const double dec_peak = curve_peak_velocity(dec_dist_raw,
-                                                motors_dps_to_steps_per_s(dec_v),
-                                                accel, decel);
-    uint16_t m = motors_microsteps_select((float) (fmax(ra_peak, dec_peak) / steps_per_deg));
-    if (m == 0) {
-        ESP_LOGE(TAG, "slew resolution infeasible at minimum microsteps");
+    /* Plan both definitive trajectories (after destination quantization) at the fixed Slew
+     * resolution.  The CP1 validation guarantees the Slew MRES fits the pulse budget at
+     * max_slew_dps, so the planned peak is always within budget. */
+    curve_trajectory_t ra_traj, dec_traj;
+    const int64_t ra_dist = reachable_distance(ra_dist_raw, (int64_t) quantum,
+                                               ra_lo, ra_hi, ra_start);
+    const int64_t dec_dist = reachable_distance(dec_dist_raw, (int64_t) quantum,
+                                                dec_lo, dec_hi, dec_start);
+    if (!plan_finite_axis(ra_dist, ra_v, &ra_traj)
+        || !plan_finite_axis(dec_dist, dec_v, &dec_traj)) {
         slew_reject_cleanup();
         return MOTOR_ERR_OUT_OF_RANGE;
     }
-
-    /* Plan both definitive trajectories (after destination quantization) and
-     * verify the peak pulse rate fits the budget before publishing either.  A
-     * coarser resolution is retried when the definitive peak exceeds the budget. */
-    curve_trajectory_t ra_traj, dec_traj;
-    uint32_t quantum = 0;
-    int64_t ra_dist = 0, dec_dist = 0;
-    bool planned = false;
-    int attempts = 0;
-    while (m >= MOTORS_MIN_MICROSTEPS && attempts++ < 8) {
-        quantum = (uint32_t) MOTORS_AXIS_CANONICAL_MICROSTEPS / (uint32_t) m;
-        ra_dist = reachable_distance(ra_dist_raw, (int64_t) quantum,
-                                     ra_lo, ra_hi, ra_start);
-        dec_dist = reachable_distance(dec_dist_raw, (int64_t) quantum,
-                                      dec_lo, dec_hi, dec_start);
-        if (!plan_finite_axis(ra_dist, ra_v, &ra_traj)
-            || !plan_finite_axis(dec_dist, dec_v, &dec_traj)) {
-            break;
-        }
-        if (traj_peak_hz(&ra_traj, quantum) <= (double) GEN_NORMAL_PULSE_HZ
-            && traj_peak_hz(&dec_traj, quantum) <= (double) GEN_NORMAL_PULSE_HZ) {
-            planned = true;
-            break;
-        }
-        if (m > MOTORS_MIN_MICROSTEPS) {
-            m /= 2;          /* coarser resolution to fit the definitive peak */
-        } else {
-            break;
-        }
-    }
-    if (!planned) {
-        /* A mathematical impossibility detected before touching the drivers or
-         * publishing any trajectory is a rejected request, not a hardware fault. */
-        ESP_LOGE(TAG, "slew plan/verification failed at minimum microsteps");
+    if (traj_peak_hz(&ra_traj, quantum) > (double) GEN_NORMAL_PULSE_HZ
+        || traj_peak_hz(&dec_traj, quantum) > (double) GEN_NORMAL_PULSE_HZ) {
+        ESP_LOGE(TAG, "slew plan/verification failed at the fixed Slew resolution");
         slew_reject_cleanup();
         return MOTOR_ERR_OUT_OF_RANGE;
     }
 
     if (!motors_microsteps_apply(m)
-        || !motors_chop_apply(spread ? TMC_CHOP_SPREAD : TMC_CHOP_STEALTH)) {
+        || !motors_chop_apply(TMC_CHOP_SPREAD)) {
         return MOTOR_ERR_HARDWARE_ERROR;
     }
     apply_generator_limits();
@@ -1116,18 +1244,15 @@ static MotorResultCode slew_body(float ra_target_deg, float dec_target_deg,
     return MOTOR_OK;
 }
 
-/* Validate the SlewAndTrack/tracking candidate (D29/D22) against the firmware-owned
- * dimensioning-selected resolution, before any movement or configuration side effect. */
+/* Validate the SlewAndTrack/tracking candidate (D29/D22) against the fixed configurations,
+ * before any movement or configuration side effect.  A candidate is admissible when it fits
+ * Fine or Dynamic on both axes. */
 static bool tracking_params_valid(float ra_dps, float dec_dps) {
-    uint16_t m = motors_microsteps_select(mount_profile.continuous_mres_dps);
-    if (m == 0) {
-        return false;
-    }
     if (!isfinite(ra_dps) || !isfinite(dec_dps)) {
         return false;
     }
-    return continuous_combinations_fit(ra_dps, 0.0f, 0.0, m)
-           && continuous_combinations_fit(dec_dps, 0.0f, 0.0, m);
+    return continuous_candidate_fits(ra_dps, dec_dps, 0.0f, 0.0f, CONTINUOUS_CONFIG_FINE)
+           || continuous_candidate_fits(ra_dps, dec_dps, 0.0f, 0.0f, CONTINUOUS_CONFIG_DYNAMIC);
 }
 
 /* Admit the complete SlewAndTrack operation (D17): validate the mechanical destination and
@@ -1199,7 +1324,7 @@ MotorResultCode motors_slew_and_track(float ra_axis_deg, float dec_axis_deg,
     }
 
     /* Establish the pending tracking intent atomically with the successful admission (only
-     * when no fault intervened).  The dimensioning velocity is profile-owned. */
+     * when no fault intervened).  The fixed configuration selection is firmware-owned. */
     portENTER_CRITICAL(&motors_admission_lock);
     motors_slew_and_track_pending = true;
     motors_slew_and_track_ra_dps = tracking_ra_dps;
@@ -1261,8 +1386,101 @@ MotorResultCode motors_slew_to(float ra_axis_deg, float dec_axis_deg, uint32_t o
     return MOTOR_OK;
 }
 
+/* Perform a safe Fine-to-Dynamic promotion (D-MA09-01 §11).  The complete Dynamic candidate is
+ * validated before any side effect; an active timed correction blocks promotion (D-MA09-03).  The
+ * generator is quiesced only when the MRES actually changes (Monturita promotes logically without
+ * an electrical reconfiguration), preserving the executed canonical position; StealthChop is
+ * preserved.  The caller holds the control mutex and has verified the base fits Dynamic but not
+ * Fine. */
+MotorResultCode motors_continuous_promote(float base_ra, float base_dec) {
+    /* D-MA09-03: an active timed correction blocks promotion (reject before any side effect). */
+    gen_axis_snapshot_t ra_snap, dec_snap;
+    gen_hw_axis_snapshots(&ra_snap, &dec_snap);
+    if (ra_snap.guide_active || dec_snap.guide_active) {
+        return MOTOR_ERR_OUT_OF_RANGE;
+    }
+
+    /* Re-saturate the already-applied manual component against the Dynamic configuration,
+     * never restoring a previously saturated magnitude. */
+    float manual_ra, manual_dec;
+    portENTER_CRITICAL(&motors_state_lock);
+    manual_ra = s_manual_ra_dps;
+    manual_dec = s_manual_dec_dps;
+    portEXIT_CRITICAL(&motors_state_lock);
+
+    const float ceiling = mount_profile.max_continuous_dps;
+    const uint16_t mres = mount_profile.dynamic_mres;
+    float m_ra = manual_saturate(manual_ra, base_ra, ceiling);
+    float m_dec = manual_saturate(manual_dec, base_dec, ceiling);
+
+    /* Validate the complete Dynamic candidate before any side effect (CP3-R atomicity). */
+    if (!continuous_combinations_fit(base_ra, m_ra, 0.0, mres, ceiling)
+        || !continuous_combinations_fit(base_dec, m_dec, 0.0, mres, ceiling)) {
+        return MOTOR_ERR_OUT_OF_RANGE;
+    }
+
+    /* Quiesce the generator only when the MRES changes (the executed canonical position is
+     * preserved; the sub-quantum fractional residual is dropped — the documented transition
+     * interruption).  Use the limit-preserving stop so a pending LIMIT termination recorded by
+     * the ISR is never erased by the reconfiguration; when a limit is pending, defer to the
+     * coordinator's limit branch rather than resume over a session that must terminate. */
+    if (mres != motors_microsteps_active()) {
+        if (gen_hw_stop_check_limit()) {
+            return MOTOR_ERR_BUSY;
+        }
+        if (!motors_wait_generator_rest()) {
+            motors_enter_hardware_fault("promotion rest timeout");
+            return MOTOR_ERR_HARDWARE_ERROR;
+        }
+        if (!motors_microsteps_apply(mres)) {
+            return MOTOR_ERR_HARDWARE_ERROR;
+        }
+    }
+
+    /* Mark the session Dynamic, atomically re-checking validity (a fault or STOP during the
+     * transition must never resume motion over a terminated session). */
+    portENTER_CRITICAL(&motors_state_lock);
+    if (motors_status_is_error(motors_state.status)) {
+        portEXIT_CRITICAL(&motors_state_lock);
+        return MOTOR_ERR_HARDWARE_ERROR;
+    }
+    if (!s_continuous_active || s_continuous_config != CONTINUOUS_CONFIG_FINE) {
+        portEXIT_CRITICAL(&motors_state_lock);
+        return MOTOR_ERR_NOT_READY;
+    }
+    s_continuous_config = CONTINUOUS_CONFIG_DYNAMIC;
+    portEXIT_CRITICAL(&motors_state_lock);
+
+    /* Before resuming, remove any manual component that either re-saturated to zero or whose
+     * renewable authorization expired during the transition (R01): the coordinator's expiry path
+     * is serialized behind this control mutex, so the expiry is applied inline here, and a
+     * deadline is never extended because reconfiguration consumed time. */
+    {
+        const int64_t now = esp_timer_get_time();
+        portENTER_CRITICAL(&motors_state_lock);
+        if (manual_ra != 0.0f
+            && (m_ra == 0.0f
+                || (s_auth[AXIS_RA].id != 0 && s_auth[AXIS_RA].deadline_us <= now))) {
+            m_ra = 0.0f;
+            s_auth[AXIS_RA].id = 0;
+            s_auth[AXIS_RA].deadline_us = 0;
+        }
+        if (manual_dec != 0.0f
+            && (m_dec == 0.0f
+                || (s_auth[AXIS_DEC].id != 0 && s_auth[AXIS_DEC].deadline_us <= now))) {
+            m_dec = 0.0f;
+            s_auth[AXIS_DEC].id = 0;
+            s_auth[AXIS_DEC].deadline_us = 0;
+        }
+        portEXIT_CRITICAL(&motors_state_lock);
+    }
+
+    /* Resume with the admitted Dynamic base + (possibly expiry-adjusted) manual. */
+    return motors_continuous_apply(base_ra, base_dec, m_ra, m_dec);
+}
+
 /* Admit or update a maintained continuous tracking session (unified TRACKING): the complete
- * candidate (dimensioning + signed base velocities) is validated before any side effect.  From
+ * candidate (signed base velocities) is validated before any side effect.  From
  * REST it establishes a new maintained session; from TRACKING it establishes/updates the base
  * velocities while preserving the admitted manual and timed components.  `operation_id` is the
  * originating transaction id (D33). */
@@ -1296,8 +1514,21 @@ MotorResultCode motors_tracking_start(float ra_dps, float dec_dps,
     MotorResultCode rc;
     if (motors_state.status == MOTORS_STATUS_TRACKING) {
         /* Update the base velocities, preserving the manual and timed components; the complete
-         * candidate is validated atomically before any committed change. */
-        rc = motors_continuous_set_base(ra_dps, dec_dps);
+         * candidate is validated atomically before any committed change.  A base that no longer
+         * fits Fine triggers a safe Fine-to-Dynamic promotion (D-MA09-01 §11); manual composition
+         * pressure alone never promotes. */
+        continuous_config_t config;
+        portENTER_CRITICAL(&motors_state_lock);
+        config = s_continuous_config;
+        portEXIT_CRITICAL(&motors_state_lock);
+
+        if (config == CONTINUOUS_CONFIG_FINE
+            && !continuous_candidate_fits(ra_dps, dec_dps, 0.0f, 0.0f,
+                                          CONTINUOUS_CONFIG_FINE)) {
+            rc = motors_continuous_promote(ra_dps, dec_dps);
+        } else {
+            rc = motors_continuous_set_base(ra_dps, dec_dps);
+        }
         if (rc == MOTOR_OK) {
             /* Promote a MoveAxis-initiated session to maintained atomically with a final
              * validity check (E483): the fault path takes only motors_state_lock, so a fault
@@ -1523,9 +1754,11 @@ MotorResultCode motors_motion_guide(int axis, float offset_dps, uint32_t duratio
      * axis (D28/§12): rejected with INVALID_STATE, never deferred or queued, and the
      * rejection preserves every existing motion component. */
     bool maintained;
+    continuous_config_t config;
     float manual_ra, manual_dec;
     portENTER_CRITICAL(&motors_state_lock);
     maintained = s_continuous_maintained;
+    config = s_continuous_config;
     manual_ra = s_manual_ra_dps;
     manual_dec = s_manual_dec_dps;
     portEXIT_CRITICAL(&motors_state_lock);
@@ -1553,13 +1786,14 @@ MotorResultCode motors_motion_guide(int axis, float offset_dps, uint32_t duratio
     int64_t duration_ticks = (int64_t) llround((double) duration_ms / 1000.0 / h);
 
     /* The guide runs inside the established continuous session (PulseGuide requires
-     * maintained tracking), whose MRES was selected once from
-     * mount_profile.continuous_mres_dps and stays fixed for the whole session
-     * (MRES-002).  Reuse the active session resolution; never re-select from stored
-     * guide rates or the incoming guide velocity. */
+     * maintained tracking), whose configuration and MRES were selected once at session
+     * establishment and stay fixed for the whole session (MRES-002).  Reuse the active
+     * session resolution and ceiling; never re-select from stored guide rates or the
+     * incoming guide velocity. */
     gen_axis_snapshot_t snap;
     gen_hw_axis_snapshot(axis, &snap);
     uint16_t guide_mres = motors_microsteps_active();
+    const float guide_ceiling = continuous_config_ceiling(config);
 
     /* Budget check BEFORE publishing anything: validate the four reachable
      * combinations (B, B+M, B+P, B+M+P) with the candidate timed correction.  A rejected
@@ -1567,7 +1801,7 @@ MotorResultCode motors_motion_guide(int axis, float offset_dps, uint32_t duratio
     {
         float base = (axis == AXIS_RA) ? s_base_ra_dps : s_base_dec_dps;
         float manual = (axis == AXIS_RA) ? s_manual_ra_dps : s_manual_dec_dps;
-        if (!continuous_combinations_fit(base, manual, timed_dps, guide_mres)) {
+        if (!continuous_combinations_fit(base, manual, timed_dps, guide_mres, guide_ceiling)) {
             motors_control_unlock();
             return MOTOR_ERR_OUT_OF_RANGE;
         }

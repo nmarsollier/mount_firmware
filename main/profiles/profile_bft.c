@@ -16,7 +16,11 @@ const MountProfile mount_profile = {
     .max_slew_dps = 4.0f,
     .max_continuous_dps = 2.5f,
     .max_manual_dps = 2.0f,
-    .continuous_mres_dps = 3.0f,
+
+    .fine_mres = 128,
+    .fine_max_dps = 0.26f,
+    .dynamic_mres = 8,
+    .slew_mres = 8,
 
     .axes = {
         [AXIS_RA] = {
@@ -36,7 +40,6 @@ const MountProfile mount_profile = {
     },
 
     .slew = {
-        .gentle_distance_deg = 8.0f,
         .accel_dps2 = 2.0f,
         .decel_dps2 = 2.0f,
     },

@@ -73,9 +73,9 @@ bool curve_plan_finite(int64_t distance, double v_max, double a_accel,
 
 /* Peak velocity (steps/s) a finite move actually reaches: the cruise ceiling for
  * a trapezoid, or the triangular apex for a short move.  This is the same
- * trapezoid/triangle decision the planner makes internally, so callers that need
- * the effective peak (microstep selection) reuse it instead of duplicating the
- * formula.  Returns 0.0 for a zero distance or invalid input. */
+ * trapezoid/triangle decision the planner makes internally, so the planner reuses
+ * it instead of duplicating the formula.  Returns 0.0 for a zero distance or
+ * invalid input. */
 double curve_peak_velocity(int64_t distance, double v_max, double a_accel,
                            double a_decel);
 
@@ -228,8 +228,8 @@ static inline void gen_axis_falling(gen_axis_t *ax) {
 /* Emission-opportunity period (µs) and the normal per-axis pulse budget the
  * planner targets.  The timer alternates emission and cleanup phases, so an
  * opportunity occurs every 2× the timer period; the normal budget is half that
- * opportunity rate, leaving headroom for recovery.  The microstep selector
- * derives the pulse budget from GEN_EMIT_US so the value is never duplicated. */
+ * opportunity rate, leaving headroom for recovery.  The pulse-budget predicate
+ * derives the budget from GEN_EMIT_US so the value is never duplicated. */
 #define GEN_EMIT_US          25u
 #define GEN_NORMAL_PULSE_HZ  (1000000u / (2u * GEN_EMIT_US))
 
@@ -439,18 +439,36 @@ MotorResultCode motors_motion_guide(int axis, float offset_dps, uint32_t duratio
 
 /* ── Unified continuous session ──────────────────────────────────────────── */
 
-/* Select and apply the continuous-session resolution (from the dimensioning speed) and
- * StealthChop, apply the generator limits, and mark the session admitted.  `maintained`
- * selects the D23 lifecycle: a maintained session survives a temporary zero effective
- * velocity, a MoveAxis-initiated session ends once its last correction ends.  The
- * resolution is fixed for the session; the authoritative base and manual components are
- * reset.  The caller holds the control mutex. */
-bool motors_continuous_begin(bool maintained);
+/* Internal continuous-motion configuration (MA09).  Fine and Dynamic are internal
+ * mechanical configurations of the existing TRACKING state, not additional public mount
+ * states.  Each pins a fixed MRES and a fixed maximum effective velocity; the Dynamic
+ * velocity ceiling reuses mount_profile.max_continuous_dps. */
+typedef enum {
+    CONTINUOUS_CONFIG_FINE = 0,     /* finest resolution, low-speed tracking   */
+    CONTINUOUS_CONFIG_DYNAMIC = 1,  /* high-speed continuous tracking          */
+} continuous_config_t;
 
-/* Admit a continuous session: wait for safe rest, select the profile-owned resolution and
+/* Select and apply the fixed configuration's resolution and StealthChop, apply the
+ * generator limits, and mark the session admitted with `config`.  `maintained` selects the
+ * D23 lifecycle: a maintained session survives a temporary zero effective velocity, a
+ * MoveAxis-initiated session ends once its last correction ends.  The resolution and
+ * configuration are fixed for the session; the authoritative base and manual components are
+ * reset.  The caller holds the control mutex. */
+bool motors_continuous_begin(bool maintained, continuous_config_t config);
+
+/* Read-only observability (tests/diagnostics): the active continuous configuration, or -1
+ * when no continuous session is admitted. */
+int motors_continuous_config(void);
+
+/* Perform a safe Fine-to-Dynamic promotion (D-MA09-01 §11).  The caller holds the control mutex
+ * and has verified the base fits Dynamic but not Fine.  Exposed for the host test harness's
+ * deterministic limit-injection coverage. */
+MotorResultCode motors_continuous_promote(float base_ra, float base_dec);
+
+/* Admit a continuous session: wait for safe rest, select the fixed configuration resolution and
  * publish the complete initial candidate (base + manual) in one atomic step.  `maintained`
  * selects the D23 lifecycle.  The complete initial candidate is validated against the
- * dimensioning-selected resolution before any configuration or movement side effect, so an
+ * selected configuration before any configuration or movement side effect, so an
  * ordinary rejected initial request leaves the motor configuration, movement state and
  * previously admitted components untouched.  Refused while another session or a discrete
  * operation is active.  The caller holds the control mutex. */
@@ -554,15 +572,10 @@ static inline double motors_dps_to_steps_per_s(double dps) {
 /* Canonical steps represented by one emitted pulse at the active resolution. */
 uint32_t motors_steps_per_pulse(void);
 
-/* Select the largest physical resolution whose STEP rate fits the generator's
- * normal pulse budget for `max_speed_dps` (deg/s).  Returns 0 when even the
- * minimum resolution is infeasible.  Pure and called outside the ISR. */
-uint16_t motors_microsteps_select(float max_speed_dps);
-
 /* True when the physical STEP rate for `max_speed_dps` (deg/s) at `microsteps` stays
  * within the generator's normal pulse budget.  Double-precision so an admission boundary
  * comparison is never shifted by float rounding of a composed velocity.  The single
- * source of truth for the pulse-budget formula, shared with motors_microsteps_select. */
+ * source of truth for the pulse-budget formula. */
 bool motors_microsteps_fits(double max_speed_dps, uint16_t microsteps);
 
 /* ── Pure mechanical-capability cores (parameterized by scale) ─────────────
@@ -585,15 +598,27 @@ bool motors_microsteps_fits_for(double max_speed_dps, double steps_per_dps,
  * motors_microsteps_fits_for so it is always admissible).  0 for an invalid scale/resolution. */
 double motors_pulse_budget_dps(double steps_per_dps, uint16_t microsteps);
 
-/* Select the largest resolution whose STEP rate fits at `max_speed_dps` for an explicit
- * scale; 0 when infeasible. */
-uint16_t motors_microsteps_select_for(double steps_per_dps, float max_speed_dps);
-
 /* Effective manual capability for explicit static mechanical parameters (pure; host-testable).
- * The public query motors_effective_manual_dps() passes the live mount_profile. */
+ * `dynamic_mres` is the fixed Dynamic resolution; the pulse-budget term is evaluated at that
+ * resolution.  The public query motors_effective_manual_dps() passes the live mount_profile. */
 float motors_effective_manual_dps_for(float max_manual_dps, float max_continuous_dps,
-                                      float continuous_mres_dps,
+                                      uint16_t dynamic_mres,
                                       double gear_ratio, double full_step_deg);
+
+/* ── Fixed mechanical configurations (MA09) ───────────────────────────────── */
+
+/* Validate a fixed-configuration tuple against the supported-resolution, pulse-budget and
+ * consistency constraints (pure; host-testable with synthetic values).  `dynamic_max_dps` and
+ * `slew_max_dps` are the existing max_continuous_dps and max_slew_dps ceilings. */
+bool motors_fixed_config_validate_for(uint16_t fine_mres, float fine_max_dps,
+                                      uint16_t dynamic_mres, uint16_t slew_mres,
+                                      float dynamic_max_dps, float slew_max_dps,
+                                      float max_manual_dps,
+                                      double gear_ratio, double full_step_deg);
+
+/* Validate the compiled profile's fixed configurations.  Returns false when the profile is
+ * infeasible (motors_init refuses to operate). */
+bool motors_fixed_config_validate(void);
 
 /* Apply a microstep resolution to both drivers (no-op when already verified). */
 bool motors_microsteps_apply(uint16_t microsteps);

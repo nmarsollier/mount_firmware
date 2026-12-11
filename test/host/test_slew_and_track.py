@@ -123,8 +123,8 @@ class SlewAndTrackTests(unittest.TestCase):
     def test_invalid_tracking_params_rejected(self):
         h = self.h
         # A non-finite or ceiling-exceeding tracking velocity is rejected before any
-        # side effect (the continuous dimensioning is firmware-owned, so there is no
-        # caller-owned dimensioning input to reject).
+        # side effect (the fixed configuration selection is firmware-owned, so there is no
+        # caller-owned selection input to reject).
         self.assertEqual(self._sat(5.0, 0.0, float("nan"), 0.0, 1), MOTOR_ERR_OUT_OF_RANGE)
         self.assertEqual(self._sat(5.0, 0.0, float("inf"), 0.0, 1), MOTOR_ERR_OUT_OF_RANGE)
         self.assertEqual(self._sat(5.0, 0.0, 5.0, 0.0, 1), MOTOR_ERR_OUT_OF_RANGE)
@@ -200,21 +200,25 @@ class SlewAndTrackTests(unittest.TestCase):
         # MRES switch) leaves positioning_completed false and records FAULT.  The fixture
         # targets the transition itself, not the fine correction: the destination lands
         # directly on the primary grid (so the fine correction is a no-op and no earlier MRES
-        # switch consumes the injected failure), and the firmware-owned continuous MRES
-        # differs from the primary MRES so the tracking establishment performs a real (and
+        # switch consumes the injected failure), and the fixed Dynamic MRES differs from the
+        # fixed Slew MRES so the tracking establishment performs a real (and
         # failable) MRES switch after the injection is armed.
         h = self.h
         max_slew = h.lib.host_max_slew_dps()
         accel = h.lib.host_slew_accel_dps2()
-        primary_mres = h.lib.host_microsteps_select(max_slew)
-        track_mres = h.continuous_mres()
+        primary_mres = h.slew_mres()
+        track_mres = h.dynamic_mres()
         if track_mres == primary_mres:
             self.skipTest("continuous MRES equals the primary MRES: no transition switch")
         primary_q = h.canonical_microsteps() // primary_mres
 
-        # A trapezoid destination (peak velocity == max_slew_dps), snapped onto the primary
-        # grid so the primary reaches the definitive destination directly (no fine correction).
-        base = max_slew * max_slew / accel + 5.0
+        # A destination large enough to reach the cruise where the limits allow it (trapezoid),
+        # snapped onto the primary grid so the primary reaches the definitive destination
+        # directly (no fine correction).  A fast profile whose trapezoid distance
+        # (max_slew_dps² / accel) exceeds the RA operational limit is clamped to the limit: the
+        # resulting triangle is still a long, well-observed primary phase that reaches the same
+        # tracking-establishment switch.
+        base = min(max_slew * max_slew / accel + 5.0, RA_HI_DEG - 5.0)
         target_deg = self._target_on_grid(primary_q, base)
         t = self._canonical(target_deg)
         lo = self._canonical(RA_LO_DEG)

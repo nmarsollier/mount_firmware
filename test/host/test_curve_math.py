@@ -411,9 +411,9 @@ class CurveMathTests(unittest.TestCase):
 
     # ── synthetic mathematical scenarios ──
     # Independent curve-math parameter sets, NOT mount profiles.  The tuple is
-    # (full_step_deg, gear_ratio, canonical_microsteps, max_slew_dps,
-    # gentle_distance_deg); the label encodes the step angle and reduction so the
-    # parameter distinctions are self-evident.  No test selects a mount profile.
+    # (full_step_deg, gear_ratio, canonical_microsteps, max_slew_dps, reserved);
+    # the label encodes the step angle and reduction so the parameter distinctions
+    # are self-evident.  No test selects a mount profile.
     PROFILES = {
         "step18_gear300": (1.8, 300.0, 64, 6.0, 1.0),
         "step18_gear500": (1.8, 500.0, 64, 4.0, 1.0),

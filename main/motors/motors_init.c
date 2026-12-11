@@ -33,6 +33,15 @@ portMUX_TYPE motors_state_lock = portMUX_INITIALIZER_UNLOCKED;
 esp_err_t motors_init(void) {
     esp_err_t err;
 
+    /* A fixed motion configuration that fails validation is a non-recoverable
+     * initialization failure, not a recoverable power-loss condition: latch the
+     * hardware fault (which the power-restoration path never clears) and refuse to
+     * operate rather than run an infeasible profile. */
+    if (!motors_fixed_config_validate()) {
+        motors_enter_hardware_fault("invalid fixed motion configuration");
+        return ESP_FAIL;
+    }
+
     /* Create the control serializer first, before any control operation can
      * run. */
     err = motors_control_init();

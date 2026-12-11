@@ -18,8 +18,8 @@ import pytest
 from conftest import axis_position, wait_not_moving
 
 TRACK_DPS = 0.004        # a maintained-tracking base velocity small vs the guide (deg/s)
-GUIDE_VELOCITY = 0.5     # signed correction velocity (deg/s), within the ceiling
-PULSE_MS = 500
+GUIDE_VELOCITY = 0.2     # signed correction velocity (deg/s), Fine-compatible (ceiling 0.26)
+PULSE_MS = 1000          # a duration large enough to measure the Fine-compatible correction
 
 
 def _pulse(proto, axis, velocity, duration_ms):

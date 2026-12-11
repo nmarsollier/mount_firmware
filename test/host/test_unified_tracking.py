@@ -5,11 +5,13 @@ The production motors layer composes one continuous velocity per axis as
 MOUNT v2 entry points preserve their legacy behavior; these tests exercise the internal
 additive mechanism directly through the host-only surface.
 
-The continuous resolution is firmware-owned (sized from mount_profile.continuous_mres_dps,
-so the pulse budget always has headroom above the continuous ceiling).  Direction and
-magnitude are verified through the generator's authoritative executed position; rejection
-fixtures are derived from the continuous ceiling and the *active* pulse-budget capacity,
-never from a caller-owned dimensioning input.
+These tests target the **Dynamic** configuration (the full `max_continuous_dps` ceiling):
+the composition ceiling is configuration-owned, and the 2.5 °/s Dynamic ceiling is the
+binding rejection for the fixtures here.  Fine-configuration selection and its 0.26 °/s
+ceiling are covered in `test_tracking_resolution.py` / `test_tracking_start.py`.  Direction
+and magnitude are verified through the generator's authoritative executed position;
+rejection fixtures are derived from the continuous ceiling and the *active* pulse-budget
+capacity, never from a caller-owned selection input.
 """
 import time
 import unittest
@@ -39,7 +41,11 @@ class UnifiedTrackingTests(unittest.TestCase):
     # ── helpers ─────────────────────────────────────────────────────────────
 
     def _begin(self):
-        self.assertEqual(self.h.lib.host_continuous_begin(), 1)
+        # Establish a Dynamic maintained continuous session (test-only low-level entry that
+        # bypasses the TRACKING state/position-uncertainty gate), so the composition tests
+        # below exercise the full Dynamic ceiling (max_continuous_dps).  Each test's first
+        # _apply re-sets the base/manual.
+        self.assertEqual(self.h.lib.host_continuous_begin_dynamic(), 1)
 
     def _begin_moveaxis(self, manual_ra, manual_dec):
         return self.h.lib.host_continuous_begin_moveaxis(manual_ra, manual_dec)
@@ -69,11 +75,10 @@ class UnifiedTrackingTests(unittest.TestCase):
         return self.h.pulse_budget_hz() / (steps_per_dps * mres)
 
     def _effective_capacity(self):
-        """The binding admissible capacity: min(pulse budget, continuous ceiling).
+        """The binding admissible capacity: min(pulse budget, configuration ceiling).
 
-        The continuous resolution is sized from the firmware-owned dimensioning speed
-        (continuous_mres_dps, above the ceiling), so the pulse budget always has
-        headroom above the continuous ceiling — the ceiling is the binding rejection."""
+        In the Dynamic configuration the pulse budget has headroom above the continuous
+        ceiling (max_continuous_dps), so the ceiling is the binding rejection."""
         return min(self._capacity(), self.h.lib.host_max_continuous_dps())
 
     def _rejecting_velocity(self):
@@ -112,10 +117,8 @@ class UnifiedTrackingTests(unittest.TestCase):
 
     def test_continuous_ceiling_bounds_base_velocity(self):
         # The continuous ceiling (max_continuous_dps) is the binding hard limit.  The
-        # dimensioning velocity (continuous_mres_dps) is a firmware-owned sizing value
-        # that may exceed the ceiling — it is never a caller-owned limit, and the
-        # resolution is fixed at the approved per-profile value.  A velocity at the
-        # ceiling is admitted; one above it is rejected before any side effect.
+        # resolution is fixed at the approved per-profile value (dynamic_mres).  A velocity
+        # at the ceiling is admitted; one above it is rejected before any side effect.
         h = self.h
         self._begin()
         ceiling = h.lib.host_max_continuous_dps()
@@ -375,10 +378,9 @@ class UnifiedTrackingTests(unittest.TestCase):
     def test_rejected_initial_moveaxis_candidate_has_no_side_effects(self):
         # E456: a rejected initial manual candidate must preserve the motor configuration
         # (MRES/chopper), the movement state, the previously admitted components and the
-        # generator state — the rejection happens before any side effect.  The continuous
-        # dimensioning is firmware-owned (continuous_mres_dps); the stimulus is a manual
-        # velocity above the continuous ceiling (max_continuous_dps), which is genuinely
-        # invalid under the approved contract (not a caller-owned dimensioning input).
+        # generator state — the rejection happens before any side effect.  The stimulus is a
+        # manual velocity above the continuous ceiling (max_continuous_dps), which is genuinely
+        # invalid under the approved contract.
         h = self.h
         self.assertEqual(h.lib.host_status(), STATUS_READY)
         mres_before = h.lib.host_microsteps_active()

@@ -1,13 +1,14 @@
-"""Host tests — MRES selection uses the effective peak velocity, not the cruise.
+"""Host tests — finite trajectory peak velocity (`curve_peak_velocity`).
 
-For a short triangular move the effective peak sits below the requested cruise, so
-the selector may pick a finer resolution than a long trapezoidal move at the same
-requested speed.  These tests check the shared peak-velocity helper and the
-resulting resolution choice across profiles.
+The planner decides trapezoid vs triangle internally: a move much longer than the two
+ramp legs reaches the cruise ceiling, a shorter move peaks below it (sqrt(D*a) for
+symmetric accel/decel).  `curve_peak_velocity` is the shared helper that makes that
+decision; it is retained for finite trajectory planning (MA09 CP6).  These tests check
+the helper against independent analytic values.
 """
 import unittest
 
-from harness import Harness, STATUS_READY, STATUS_SLEWING
+from harness import Harness
 
 
 class PeakVelocityTests(unittest.TestCase):
@@ -56,33 +57,6 @@ class PeakVelocityTests(unittest.TestCase):
 
     def test_zero_distance_has_no_peak(self):
         self.assertEqual(self.h.lib.host_curve_peak_velocity(0, 100000.0, 50000.0, 50000.0), 0.0)
-
-
-class PeakSelectionTests(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        cls.h = Harness()
-
-    def setUp(self):
-        self.h.reset()
-
-    def _slew_resolution(self, degrees):
-        h = self.h
-        self.assertEqual(h.lib.host_slew_to(degrees, 0.0, 1), 0)
-        h.wait_status(STATUS_SLEWING)
-        h.wait_status(STATUS_READY, timeout=30.0)
-        h.lib.host_wait_idle()
-        return h.lib.host_microsteps_active()
-
-    def test_short_triangular_slew_selects_finer_resolution(self):
-        # A 20° move is trapezoidal (reaches the cruise); a 0.5° move is triangular
-        # and peaks below it, so it must select a finer-or-equal resolution.
-        m_long = self._slew_resolution(20.0)
-        m_short = self._slew_resolution(0.5)
-        self.assertGreaterEqual(
-            m_short, m_long,
-            f"short triangular slew ({m_short}) must use a finer-or-equal resolution "
-            f"than a long trapezoid ({m_long})")
 
 
 if __name__ == "__main__":

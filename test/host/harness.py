@@ -25,18 +25,6 @@ STATUS_ERROR = 4
 SIDEREAL_DPS = 0.004178074
 GUIDE_DPS = SIDEREAL_DPS * 0.5            # 0.002089037 — NOT 0.5 deg/s
 
-# Approved per-profile continuous-motion MRES, the result of the firmware-owned
-# dimensioning at mount_profile.continuous_mres_dps (3 deg/s).  These are
-# INDEPENDENT expected values (not read from the firmware): H300 16, BFT 8,
-# Monturita 128.  A session test asserts its active resolution against the
-# literal below rather than re-deriving it from the production selector, so a
-# wrong dimensioning speed cannot silently shift the expectation.
-CONTINUOUS_MRES = {
-    "H300": 16,
-    "bft": 8,
-    "monturita": 128,
-}
-
 
 class HostStep(C.Structure):
     _fields_ = [
@@ -58,6 +46,7 @@ class Harness:
         self._bind("host_guide_truncated", C.c_int, [])
         self._bind("host_position_uncertain", C.c_int, [])
         self._bind("host_tracking_maintained", C.c_int, [])
+        self._bind("host_continuous_config", C.c_int, [])
         self._bind("host_ra_velocity_dps", C.c_float, [])
         self._bind("host_dec_velocity_dps", C.c_float, [])
         self._bind("host_move_axis_ra_active", C.c_int, [])
@@ -69,6 +58,7 @@ class Harness:
         self._bind("host_ra_speed", C.c_float, [])
         self._bind("host_dec_speed", C.c_float, [])
         self._bind("host_continuous_begin", C.c_int, [])
+        self._bind("host_continuous_begin_dynamic", C.c_int, [])
         self._bind("host_continuous_begin_moveaxis", C.c_int,
                    [C.c_float, C.c_float])
         self._bind("host_continuous_apply", C.c_int,
@@ -124,6 +114,7 @@ class Harness:
         self._bind("host_force_limit_and_set_base", C.c_int, [C.c_int, C.c_float, C.c_float])
         self._bind("host_force_limit_and_stop_and_wait", C.c_int, [C.c_int])
         self._bind("host_force_limit_and_tracking_stop", C.c_int, [C.c_int])
+        self._bind("host_force_limit_and_promote", C.c_int, [C.c_int])
         self._bind("host_step_count", C.c_int, [])
         self._bind("host_step_get", None, [C.c_int, C.POINTER(HostStep)])
         self._bind("host_dir_positive_level", C.c_int, [C.c_int])
@@ -132,24 +123,29 @@ class Harness:
         self._bind("host_max_slew_dps", C.c_float, [])
         self._bind("host_max_continuous_dps", C.c_float, [])
         self._bind("host_max_manual_dps", C.c_float, [])
-        self._bind("host_continuous_mres_dps", C.c_float, [])
         self._bind("host_effective_manual_dps", C.c_float, [])
         self._bind("host_effective_manual_dps_for", C.c_float,
-                   [C.c_float, C.c_float, C.c_float, C.c_double, C.c_double])
+                   [C.c_float, C.c_float, C.c_uint16, C.c_double, C.c_double])
+        self._bind("host_fine_mres", C.c_int, [])
+        self._bind("host_fine_max_dps", C.c_float, [])
+        self._bind("host_dynamic_mres", C.c_int, [])
+        self._bind("host_slew_mres", C.c_int, [])
+        self._bind("host_fixed_config_validate", C.c_int, [])
+        self._bind("host_fixed_config_validate_for", C.c_int,
+                   [C.c_uint16, C.c_float, C.c_uint16, C.c_uint16,
+                    C.c_float, C.c_float, C.c_float, C.c_double, C.c_double])
         self._bind("host_slew_accel_dps2", C.c_float, [])
         self._bind("host_slew_decel_dps2", C.c_float, [])
         self._bind("host_deg_per_step", C.c_float, [])
         self._bind("host_deg_to_steps", C.c_int64, [C.c_float])
         self._bind("host_geometry", C.c_int, [])
         self._bind("host_canonical_microsteps", C.c_int, [])
-        self._bind("host_microsteps_select", C.c_int, [C.c_float])
         self._bind("host_curve_peak_velocity", C.c_double, [C.c_int64, C.c_double, C.c_double, C.c_double])
         self._bind("host_microsteps_min", C.c_int, [])
         self._bind("host_microsteps_max", C.c_int, [])
         self._bind("host_pulse_budget_hz", C.c_int, [])
         self._bind("host_gear_ratio", C.c_float, [])
         self._bind("host_full_step_deg", C.c_float, [])
-        self._bind("host_slew_gentle_distance_deg", C.c_float, [])
         self.lib.host_init()
 
     def _bind(self, name, restype, argtypes):
@@ -172,10 +168,6 @@ class Harness:
         """Canonical internal resolution (firmware-wide constant)."""
         return self.lib.host_canonical_microsteps()
 
-    def microsteps_select(self, max_speed_dps):
-        """Selected physical resolution for a max speed (deg/s), from the firmware."""
-        return self.lib.host_microsteps_select(max_speed_dps)
-
     def microsteps_min(self):
         return self.lib.host_microsteps_min()
 
@@ -189,23 +181,43 @@ class Harness:
         """Profile-owned MoveAxis functional ceiling (deg/s)."""
         return self.lib.host_max_manual_dps()
 
-    def continuous_mres_dps(self):
-        """Profile-owned continuous-motion dimensioning velocity (deg/s)."""
-        return self.lib.host_continuous_mres_dps()
-
     def effective_manual_dps(self):
         """Firmware-owned static effective manual (MoveAxis) capability (deg/s)."""
         return self.lib.host_effective_manual_dps()
 
-    def effective_manual_dps_for(self, max_manual, max_continuous, continuous_mres,
+    def effective_manual_dps_for(self, max_manual, max_continuous, dynamic_mres,
                                  gear, full_step):
         """Parameterized effective-manual capability core (synthetic scenarios)."""
         return self.lib.host_effective_manual_dps_for(
-            max_manual, max_continuous, continuous_mres, gear, full_step)
+            max_manual, max_continuous, dynamic_mres, gear, full_step)
 
-    def continuous_mres(self):
-        """Approved continuous-motion MRES for the compiled profile (explicit)."""
-        return CONTINUOUS_MRES[PROFILE]
+    def fine_mres(self):
+        """Fine configuration resolution (MA09)."""
+        return self.lib.host_fine_mres()
+
+    def fine_max_dps(self):
+        """Fine configuration maximum effective velocity (deg/s, MA09)."""
+        return self.lib.host_fine_max_dps()
+
+    def dynamic_mres(self):
+        """Dynamic configuration resolution (MA09)."""
+        return self.lib.host_dynamic_mres()
+
+    def slew_mres(self):
+        """Slew configuration resolution (MA09)."""
+        return self.lib.host_slew_mres()
+
+    def fixed_config_validate(self):
+        """Whether the compiled profile's fixed configurations are feasible."""
+        return bool(self.lib.host_fixed_config_validate())
+
+    def fixed_config_validate_for(self, fine_mres, fine_max_dps, dynamic_mres, slew_mres,
+                                  dynamic_max_dps, slew_max_dps, max_manual_dps,
+                                  gear, full_step):
+        """Parameterized fixed-configuration validation core (synthetic scenarios)."""
+        return bool(self.lib.host_fixed_config_validate_for(
+            fine_mres, fine_max_dps, dynamic_mres, slew_mres,
+            dynamic_max_dps, slew_max_dps, max_manual_dps, gear, full_step))
 
     def steps_per_pulse(self):
         """Canonical counter steps advanced by one STEP pulse at the active resolution."""

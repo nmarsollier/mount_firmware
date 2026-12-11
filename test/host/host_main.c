@@ -140,11 +140,6 @@ int host_geometry(void) {
     return (int) mount_profile.geometry;
 }
 
-/* Microstep selector — expose the pure selection function for unit tests. */
-int host_microsteps_select(float max_speed_dps) {
-    return (int) motors_microsteps_select(max_speed_dps);
-}
-
 /* Peak-velocity helper — expose curve_peak_velocity for unit tests. */
 double host_curve_peak_velocity(int64_t distance, double v_max, double a, double d) {
     return curve_peak_velocity(distance, v_max, a, d);
@@ -168,17 +163,33 @@ int host_canonical_microsteps(void) {
 float host_max_slew_dps(void) { return mount_profile.max_slew_dps; }
 float host_max_continuous_dps(void) { return mount_profile.max_continuous_dps; }
 float host_max_manual_dps(void) { return mount_profile.max_manual_dps; }
-float host_continuous_mres_dps(void) { return mount_profile.continuous_mres_dps; }
 
 /* Static effective manual capability — the production query (reads the compiled profile). */
 float host_effective_manual_dps(void) { return motors_effective_manual_dps(); }
 
 /* Parameterized effective-manual capability core (synthetic-profile regression tests). */
 float host_effective_manual_dps_for(float max_manual_dps, float max_continuous_dps,
-                                    float continuous_mres_dps, double gear_ratio,
+                                    uint16_t dynamic_mres, double gear_ratio,
                                     double full_step_deg) {
     return motors_effective_manual_dps_for(max_manual_dps, max_continuous_dps,
-                                           continuous_mres_dps, gear_ratio, full_step_deg);
+                                           dynamic_mres, gear_ratio, full_step_deg);
+}
+
+/* Fixed mechanical configurations (MA09) — profile values + the pure validation core. */
+int host_fine_mres(void) { return (int) mount_profile.fine_mres; }
+float host_fine_max_dps(void) { return mount_profile.fine_max_dps; }
+int host_dynamic_mres(void) { return (int) mount_profile.dynamic_mres; }
+int host_slew_mres(void) { return (int) mount_profile.slew_mres; }
+int host_fixed_config_validate(void) { return motors_fixed_config_validate() ? 1 : 0; }
+int host_fixed_config_validate_for(uint16_t fine_mres, float fine_max_dps,
+                                   uint16_t dynamic_mres, uint16_t slew_mres,
+                                   float dynamic_max_dps, float slew_max_dps,
+                                   float max_manual_dps, double gear_ratio,
+                                   double full_step_deg) {
+    return motors_fixed_config_validate_for(fine_mres, fine_max_dps, dynamic_mres,
+                                            slew_mres, dynamic_max_dps, slew_max_dps,
+                                            max_manual_dps, gear_ratio, full_step_deg)
+               ? 1 : 0;
 }
 
 /* Mechanical scale floats — for tests that must reproduce the selector's STEP
@@ -207,7 +218,6 @@ int host_dir_positive_level(int axis) {
 /* Slew acceleration/deceleration for the selected profile. */
 float host_slew_accel_dps2(void) { return mount_profile.slew.accel_dps2; }
 float host_slew_decel_dps2(void) { return mount_profile.slew.decel_dps2; }
-float host_slew_gentle_distance_deg(void) { return mount_profile.slew.gentle_distance_deg; }
 
 /* Flat snapshot of the compiled mount profile, so the profile-invariant tests
  * read every field they check through one ctypes Structure (no nested structs,
@@ -223,7 +233,6 @@ typedef struct {
     float max_continuous_dps;
     float slew_accel_dps2;
     float slew_decel_dps2;
-    float slew_gentle_distance_deg;
     float ra_hard_min_deg, ra_hard_max_deg;
     float ra_default_min_deg, ra_default_max_deg;
     float dec_hard_min_deg, dec_hard_max_deg;
@@ -247,7 +256,6 @@ const ProfileSnapshot *host_profile_snapshot(void) {
     s.max_continuous_dps = p->max_continuous_dps;
     s.slew_accel_dps2 = p->slew.accel_dps2;
     s.slew_decel_dps2 = p->slew.decel_dps2;
-    s.slew_gentle_distance_deg = p->slew.gentle_distance_deg;
     s.ra_hard_min_deg = p->axes[AXIS_RA].hard_min_deg;
     s.ra_hard_max_deg = p->axes[AXIS_RA].hard_max_deg;
     s.ra_default_min_deg = p->axes[AXIS_RA].default_min_deg;
@@ -289,6 +297,11 @@ int host_tracking_maintained(void) {
     return snap.tracking_maintained ? 1 : 0;
 }
 
+/* Active continuous configuration (MA09): 0 = Fine, 1 = Dynamic, -1 = no session. */
+int host_continuous_config(void) {
+    return motors_continuous_config();
+}
+
 /* Per-axis observability from the coherent snapshot: the admitted effective velocity
  * (base + manual + timed) and the manual-component active flag. */
 float host_ra_velocity_dps(void) {
@@ -324,13 +337,29 @@ float host_dec_speed(void) { return motors_current_state().dec_speed; }
 
 /* ── Unified continuous-motion test surface (E450/E451/D22/D23) ──────────── */
 
-/* Begin a maintained continuous session (profile-owned dimensioning), using the
+/* Begin a maintained continuous session (fixed Fine/Dynamic selection), using the
  * production session admission (resolution, chopper, state). */
 int host_continuous_begin(void) {
     if (!motors_control_lock()) {
         return 0;
     }
     MotorResultCode rc = motors_continuous_start(true, 0.0f, 0.0f, 0.0f, 0.0f, 0);
+    motors_control_unlock();
+    return rc == MOTOR_OK ? 1 : 0;
+}
+
+/* Begin a Dynamic maintained session with zero base velocity (test-only): a 1.0 deg/s base
+ * selects Dynamic, then the base is re-zeroed so the session is idle but stays Dynamic (no
+ * downgrade).  Bypasses the TRACKING state/position-uncertainty gate so composition tests
+ * can establish a session after power/fault manipulation. */
+int host_continuous_begin_dynamic(void) {
+    if (!motors_control_lock()) {
+        return 0;
+    }
+    MotorResultCode rc = motors_continuous_start(true, 1.0f, 0.0f, 0.0f, 0.0f, 0);
+    if (rc == MOTOR_OK) {
+        rc = motors_continuous_apply(0.0f, 0.0f, 0.0f, 0.0f);
+    }
     motors_control_unlock();
     return rc == MOTOR_OK ? 1 : 0;
 }
@@ -470,6 +499,19 @@ int host_force_limit_and_tracking_stop(int axis) {
     return pending ? (int) MOTOR_ERR_BUSY : (int) MOTOR_OK;
 }
 
+/* Test-only: atomically (under the control mutex) force a limit finish and run the Fine-to-Dynamic
+ * promotion, so the coordinator cannot process the injected limit between the injection and the
+ * promotion.  Returns the promotion result (BUSY when the limit-preserving stop defers). */
+int host_force_limit_and_promote(int axis) {
+    if (!motors_control_lock()) {
+        return (int) MOTOR_ERR_HARDWARE_ERROR;
+    }
+    gen_hw_force_limit_finish(axis);
+    MotorResultCode rc = motors_continuous_promote(1.0f, 0.0f);
+    motors_control_unlock();
+    return (int) rc;
+}
+
 /* Read the monotonic time source used by the authorization deadline (test observability). */
 int64_t host_time_now_us(void) {
     return esp_timer_get_time();
@@ -478,8 +520,8 @@ int64_t host_time_now_us(void) {
 /* ── SlewAndTrack composite test surface (D17) ────────────────────────────── */
 
 /* Admit the complete SlewAndTrack operation (absolute mechanical destination + explicit
- * maintained tracking parameters), with an originating operation id.  The continuous
- * dimensioning is profile-owned. */
+ * maintained tracking parameters), with an originating operation id.  The fixed
+ * Fine/Dynamic configuration selection is profile-owned. */
 int host_slew_and_track(float ra_deg, float dec_deg,
                         float track_ra, float track_dec,
                         unsigned int operation_id) {
@@ -589,7 +631,7 @@ int host_set_home(void) {
 }
 
 /* Establish/update a maintained tracking session through the production entry point
- * (unified TRACKING).  The continuous dimensioning is profile-owned. */
+ * (unified TRACKING).  The fixed Fine/Dynamic configuration selection is profile-owned. */
 int host_tracking_start(float ra_dps, float dec_dps, unsigned int operation_id) {
     return (int) motors_tracking_start(ra_dps, dec_dps, (uint32_t) operation_id);
 }

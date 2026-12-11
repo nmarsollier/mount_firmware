@@ -28,6 +28,8 @@ PERF01 contract — is authoritative in `mount_panel`.
 - **Historical audit** — [`audit/ASTRO01_AUDIT.md`](audit/ASTRO01_AUDIT.md).
 - **Hardware reference** — [`reference/TMC.md`](reference/TMC.md),
   [`reference/MOTOR_17HM19-1684S.md`](reference/MOTOR_17HM19-1684S.md).
+- **Profile dimensioning** — [`reference/PROFILE_DIMENSIONING.md`](reference/PROFILE_DIMENSIONING.md)
+  (how to choose the fixed Fine/Dynamic/Slew configuration values for a new mount profile).
 - **Development rules** — [`../CLAUDE.md`](../CLAUDE.md).
 - **Workflow** — [`WORKFLOW.md`](WORKFLOW.md) (adopts the canonical in `mount_panel`).
 - **Development** — [`DEVELOPMENT.md`](DEVELOPMENT.md).

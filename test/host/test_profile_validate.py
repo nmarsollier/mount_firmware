@@ -24,7 +24,6 @@ class ProfileSnapshot(C.Structure):
         ("max_continuous_dps", C.c_float),
         ("slew_accel_dps2", C.c_float),
         ("slew_decel_dps2", C.c_float),
-        ("slew_gentle_distance_deg", C.c_float),
         ("ra_hard_min_deg", C.c_float),
         ("ra_hard_max_deg", C.c_float),
         ("ra_default_min_deg", C.c_float),
@@ -93,10 +92,6 @@ class ProfileInvariantTests(unittest.TestCase):
         self.assertTrue(
             math.isfinite(self.p.slew_decel_dps2) and self.p.slew_decel_dps2 > 0,
             "slew.decel_dps2 must be positive and finite")
-        self.assertTrue(
-            math.isfinite(self.p.slew_gentle_distance_deg)
-            and self.p.slew_gentle_distance_deg >= 0,
-            "slew.gentle_distance_deg must be non-negative and finite")
 
     def test_mechanical_limits_ordered(self):
         self.assertTrue(

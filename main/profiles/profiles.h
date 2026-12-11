@@ -33,11 +33,9 @@ typedef struct {
 
 /* Time-based slew profile.  A finite slew is a trapezoid (a triangle for short
  * moves) that starts and ends at zero velocity; the acceleration and
- * deceleration magnitudes are constant.  A move longer than
- * `gentle_distance_deg` drives the motors in SpreadCycle, shorter ones in
- * StealthChop — the microstep resolution is chosen independently from speed. */
+ * deceleration magnitudes are constant.  The driver mode follows the fixed Slew
+ * configuration (SpreadCycle), independent of distance. */
 typedef struct {
-    float gentle_distance_deg;  /* chopper threshold: above → SpreadCycle       */
     float accel_dps2;           /* slew acceleration magnitude (deg/s^2)       */
     float decel_dps2;           /* slew deceleration magnitude (deg/s^2)       */
 } SlewProfile;
@@ -71,7 +69,7 @@ typedef struct {
 
     /* Mechanical scale — shared by both axes (same motor, same reduction).  The
      * full-step angle is a physical motor characteristic; the microstep
-     * resolution is NOT stored here — it is selected per motion from speed. */
+     * resolution is fixed per configuration (Fine/Dynamic/Slew, below). */
     float full_step_deg;           /* motor full-step angle                     */
     float gear_ratio;              /* total reduction, motor shaft : axis      */
 
@@ -90,12 +88,16 @@ typedef struct {
      * continuous ceiling above. */
     float max_manual_dps;
 
-    /* Continuous-motion MRES dimensioning velocity (deg/s), profile-owned.  The firmware
-     * selects the finest physical MRES that still fits the pulse-generation budget at this
-     * reference speed; it may exceed max_continuous_dps to reserve pulse-capacity margin.
-     * The operating limit (max_continuous_dps) is enforced on the admitted velocity, not on
-     * this dimensioning reference. */
-    float continuous_mres_dps;
+    /* Fixed mechanical configurations (MA09).  Each configuration pins a physical
+     * microstep resolution and a maximum effective angular velocity for the whole
+     * session.  The Dynamic and Slew velocity ceilings reuse max_continuous_dps and
+     * max_slew_dps respectively (single source of truth); only the Fine ceiling has
+     * its own field because it is finer than the continuous ceiling.  Driver mode
+     * follows the configuration: StealthChop for Fine/Dynamic, SpreadCycle for Slew. */
+    uint16_t fine_mres;            /* Fine resolution (tracking)                  */
+    float fine_max_dps;            /* Fine maximum effective velocity             */
+    uint16_t dynamic_mres;         /* Dynamic resolution (high-speed tracking)    */
+    uint16_t slew_mres;            /* Slew resolution (positioning)               */
 
     AxisProfile axes[2];           /* per-axis mechanics, indexed by AxisId    */
     SlewProfile slew;              /* acceleration / deceleration profile      */

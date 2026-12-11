@@ -29,9 +29,8 @@ test/host/           host harness (no hardware): compiles the production
   test_curve_math.py       Q28.36 math + finite-difference/trajectory oracle
   test_step_generator.py   per-axis generator (finite/velocity/guide)
   test_home_exact.py       HOME exactness (microstep refinement)
-  test_microsteps_select.py  selector (pulse budget, powers of two)
-  test_peak_selection.py   peak-velocity selection for short/trapezoidal slews
-  test_tracking_resolution.py  tracking/guiding resolution selection
+  test_peak_selection.py   curve_peak_velocity trajectory math (trapezoid/triangle)
+  test_tracking_resolution.py  tracking/guiding configuration selection
   test_tracking_start.py   unified TRACKING command (v4 contract)
   test_move_axis_guide_interaction.py  MoveAxis/PulseGuide interaction (checkpoint 2)
   test_finite_positioning.py  finite-positioning transitions + D18 (checkpoint 3)

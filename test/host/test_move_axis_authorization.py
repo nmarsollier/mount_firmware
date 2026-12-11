@@ -315,7 +315,7 @@ class MoveAxisAuthorizationTests(unittest.TestCase):
 
     def test_maintained_survives_manual_expiry(self):
         h = self.h
-        self.assertEqual(h.lib.host_continuous_begin(), 1)
+        self.assertEqual(h.lib.host_continuous_begin_dynamic(), 1)
         self.assertEqual(h.lib.host_continuous_set_base(1.0, 0.0), MOTOR_OK)
         self.assertEqual(self._authorize(0, 0.5, 42), MOTOR_OK)
         self.assertEqual(h.lib.host_status(), STATUS_TRACKING)
@@ -454,7 +454,7 @@ class MoveAxisAuthorizationTests(unittest.TestCase):
     def test_session_replacement_noop_without_auth(self):
         # E467: with no renewable authorization, the invalidation is a no-operation.
         h = self.h
-        self.assertEqual(h.lib.host_continuous_begin(), 1)
+        self.assertEqual(h.lib.host_continuous_begin_dynamic(), 1)
         self.assertEqual(h.lib.host_continuous_set_base(1.0, 0.0), MOTOR_OK)
         h.lib.host_move_axis_invalidate_auths()
         self._wait_move(0)  # base tracking unaffected

@@ -54,6 +54,7 @@ idf_component_register(
         "motors/motors_enter_error_state.c"
         "motors/motors_microsteps.c"
         "motors/motors_effective_manual.c"
+        "motors/motors_fixed_config.c"
         "motors/motors_init.c"
         "motors/motors_park.c"
         "motors/motors_unpark.c"

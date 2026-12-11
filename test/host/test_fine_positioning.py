@@ -164,8 +164,7 @@ class FinePositioningTests(unittest.TestCase):
         # grid is already the finest (primary_q == 2), no fine correction can ever
         # be required.
         h = self.h
-        speed = self.h.lib.host_max_slew_dps()
-        mres = self.h.microsteps_select(speed)   # expected primary MRES (trapezoid peak == max_slew_dps)
+        mres = self.h.slew_mres()   # fixed Slew MRES (MA09 CP5)
         primary_q = self.h.canonical_microsteps() // mres
 
         if primary_q > 2:
@@ -202,8 +201,7 @@ class FinePositioningTests(unittest.TestCase):
         # directly by the primary: no fine correction runs, so the resolution stays
         # at the primary MRES.
         h = self.h
-        speed = self.h.lib.host_max_slew_dps()
-        mres = self.h.microsteps_select(speed)
+        mres = self.h.slew_mres()
         primary_q = self.h.canonical_microsteps() // mres
         target_deg = self._target_on_grid(primary_q)
         target = self._canonical(target_deg)
@@ -253,8 +251,7 @@ class FinePositioningTests(unittest.TestCase):
         # forced to fail after the primary resolution is committed.  The failed
         # correction must be reported as a fault, never as success.
         h = self.h
-        speed = self.h.lib.host_max_slew_dps()
-        primary_q = self.h.canonical_microsteps() // self.h.microsteps_select(speed)
+        primary_q = self.h.canonical_microsteps() // self.h.slew_mres()
         if primary_q == 2:
             self.skipTest("fine correction cannot be exercised on a profile whose "
                           "primary grid is already the finest (primary_q == 2)")

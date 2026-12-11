@@ -1,10 +1,15 @@
 # MA09 — Fixed Motion Configurations
 
-**Status:** Planned / Experimental  
+**Status:** CP0 and CP0-R accepted by the owner (all seven decisions D-MA09-01 … D-MA09-07
+approved). **CP1 (fixed profile configurations + validation), CP2 (initial Fine/Dynamic
+configuration selection), CP3 (manual velocity saturation), CP4 (safe Fine-to-Dynamic promotion),
+CP5 (fixed Slew + Fine final positioning), CP6 (definitive legacy removal and architectural
+consolidation) and CP7 (comprehensive software regression and compatibility validation)
+implemented**; pending independent review and owner validation. Experimental.
 **Prerequisite:** ASTRO01 completion  
 **Proposed sequence:** Before AST01  
-**Protocol target:** Preserve MOUNT v4  
-**Acceptance:** Subject to owner approval and physical validation.
+**Protocol target:** Preserve MOUNT v5 (the accepted baseline; earlier MA09 drafts referenced v4)  
+**Acceptance:** Subject to owner approval and physical validation (CP8).
 
 ## 1. Objective
 
@@ -73,9 +78,9 @@ Existing motor, reduction, current, acceleration, deceleration, GPIO and mechani
 
 | Mount | Fine MRES | Fine °/s | Dynamic MRES | Dynamic °/s | Slew MRES | Slew °/s |
 |---|---:|---:|---:|---:|---:|---:|
-| H300 | 128 | 0.2 | 16 | 2.5 | 8 | 6.0 |
-| BFT | 128 | 0.2 | 8 | 2.5 | 8 | 4.0 |
-| Monturita | 128 | 0.2 | 128 | 2.5 | 128 | 10.0 |
+| H300 | 128 | 0.26 | 16 | 2.5 | 8 | 6.0 |
+| BFT | 128 | 0.26 | 8 | 2.5 | 8 | 4.0 |
+| Monturita | 128 | 0.26 | 128 | 2.5 | 16 | 20.0 |
 
 These values are experimental starting points.
 
@@ -83,17 +88,21 @@ They shall be independently adjustable without modifying motion algorithms.
 
 No increase in the previously approved continuous-motion physical ceiling is authorized by this specification.
 
+The Fine maximum of 0.26 °/s was approved by the owner (CP0-R) so that the current default gateway
+guide correction of 0.25 °/s fits Fine combined with ordinary sidereal tracking, while preserving
+Fine MRES 128 (see §10).
+
 ### 3.2 Initial pulse-budget verification
 
 | Mount | Fine pulses/s | Dynamic pulses/s | Slew pulses/s |
 |---|---:|---:|---:|
-| H300 | 8,533 | 13,333 | 16,000 |
-| BFT | 14,222 | 11,111 | 17,778 |
-| Monturita | 57 | 711 | 2,844 |
+| H300 | 11,093 | 13,333 | 16,000 |
+| BFT | 18,489 | 11,111 | 17,778 |
+| Monturita | 74 | 711 | 711 |
 
 All proposed configurations fit within the existing theoretical budget of 20,000 STEP pulses per second per axis.
-
-Physical suitability remains subject to experimental validation.
+BFT Fine (18,489 pulses/s) uses ≈ 92 % of that theoretical budget; physical suitability remains
+subject to experimental validation and is not inferred from mathematical feasibility.
 
 ## 4. Architectural responsibilities
 
@@ -218,6 +227,14 @@ MoveAxis and PulseGuide shall never trigger configuration promotion.
 
 A request must not promote the configuration solely to accommodate a manual correction that can be saturated.
 
+When a TRACKING request requires Fine-to-Dynamic promotion while any timed guiding component is
+active on either axis, the request is **rejected immediately and non-destructively** with
+`OUT_OF_RANGE` (10): the previously admitted base velocities, the active PulseGuide corrections and
+their deadlines, the manual components and their authorization deadlines, the existing continuous
+session and the current MRES/driver configuration are all preserved. No blocking wait, no deferred
+promotion, no automatic retry and no gateway change are authorized (D-MA09-03). A subsequent valid
+TRACKING request may promote once no timed guiding component remains active.
+
 ## 8. Continuous velocity composition
 
 For each axis:
@@ -316,7 +333,11 @@ It shall never:
 - Promote Fine to Dynamic.
 - Establish an independent continuous session.
 
-Fine shall be dimensioned to support the complete approved range of normal astronomical guiding velocities in combination with base tracking.
+Fine shall be dimensioned to support the normal astronomical guiding velocities (sidereal-fraction
+rates) in combination with base tracking. The approved Fine maximum of 0.26 °/s admits the current
+default gateway guide correction of 0.25 °/s combined with ordinary sidereal tracking; it does **not**
+guarantee the complete configurable gateway guide-rate range (0–1 °/s) fits Fine (owner-accepted
+trade-off, CP0-R).
 
 A timed correction shall be admitted only when the complete requested correction fits within the active configuration.
 
@@ -578,6 +599,11 @@ The controller shall not search for an alternative MRES when a configured combin
 Profile configuration shall replace optimization mathematics, not execution or safety mathematics.
 
 ## 19. Profile validation
+
+The step-by-step procedure for **dimensioning** a new mount profile — the formulas, worked examples
+and a new-mount checklist — is the permanent reference
+[`../reference/PROFILE_DIMENSIONING.md`](../reference/PROFILE_DIMENSIONING.md). This section states the
+validation requirements that procedure must satisfy.
 
 For each fixed configuration and each axis, verify:
 

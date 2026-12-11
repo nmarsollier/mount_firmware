@@ -136,16 +136,15 @@ Response (success): `1,<id>,0,` then, in order:
 - `accel_dps2`, `decel_dps2` — slew acceleration/deceleration, float, 6 decimals.
 - `max_manual_dps` — **static effective manual (MoveAxis) capability**, float, 9 decimals.
   It is the firmware-computed manual-only ceiling `min(max_manual_dps, max_continuous_dps,
-  pulse-budget ceiling at the continuous MRES)`, not the raw nominal manual profile
+  pulse-budget ceiling at the fixed Dynamic MRES)`, not the raw nominal manual profile
   parameter and not a movement-admission guarantee. `0` means manual capability is
   unavailable. Dynamic admission (state, authorization, limit proximity, fault) remains
   authoritative in firmware and is not encoded here.
 
 **Excluded (internal, D31):** gear ratio, full-step angle, canonical microsteps, MRES,
-chopper, pulse frequency/budget, quantization rules, slew/move speed tables and
-`gentle_distance_deg`. The firmware owns mechanical capabilities; the gateway must not
-duplicate them. Identity (`device_type`, `device_id`, `firmware_version`, `boot_id`) is
-carried by the handshake, not CAPS.
+chopper, pulse frequency/budget, quantization rules, slew/move speed tables. The firmware
+owns mechanical capabilities; the gateway must not duplicate them. Identity (`device_type`,
+`device_id`, `firmware_version`, `boot_id`) is carried by the handshake, not CAPS.
 
 ### 5.3 `2 STATE` (read) — 18 fields
 

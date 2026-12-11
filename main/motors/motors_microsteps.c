@@ -1,10 +1,9 @@
 /* Motors - motors_microsteps.c
  *
- * Physical microstep resolution selection and application, and the chopper mode
- * application — two independent concerns.  The resolution is selected from the
- * maximum speed a motion/session anticipates, never from distance; the chopper
- * mode follows the existing mechanical policy (SpreadCycle for large slews,
- * StealthChop otherwise) and is applied independently of the resolution.
+ * Physical microstep resolution application and the chopper mode application —
+ * two independent concerns.  The resolution is fixed per mechanical configuration
+ * (Fine/Dynamic/Slew); the chopper mode follows the configuration (StealthChop for
+ * Fine/Dynamic, SpreadCycle for Slew) and is applied independently of the resolution.
  *
  * The step counters stay in canonical units (MOTORS_AXIS_CANONICAL_MICROSTEPS); the
  * generator emits physical pulses through motors_steps_per_pulse().  The active
@@ -79,37 +78,6 @@ bool motors_microsteps_fits(double max_speed_dps, uint16_t microsteps) {
         motors_steps_per_dps((double) mount_profile.gear_ratio,
                              (double) mount_profile.full_step_deg),
         microsteps);
-}
-
-/*
- * Select the largest physical resolution (from the allowed 2..128 range) whose
- * STEP rate for `max_speed_dps` stays within the generator's normal pulse
- * budget.  Halves the resolution until the rate fits; returns 0 when even the
- * minimum resolution is infeasible, so the caller rejects the motion or reduces
- * the speed — the budget is never exceeded silently.
- */
-uint16_t motors_microsteps_select_for(double steps_per_dps, float max_speed_dps) {
-    if (!(max_speed_dps > 0.0f)) {
-        return MOTORS_MAX_MICROSTEPS;   /* zero / non-finite → finest resolution */
-    }
-
-    uint16_t m = MOTORS_MAX_MICROSTEPS;
-    while (m > MOTORS_MIN_MICROSTEPS
-           && !motors_microsteps_fits_for((double) max_speed_dps, steps_per_dps, m)) {
-        m /= 2;
-    }
-
-    if (!motors_microsteps_fits_for((double) max_speed_dps, steps_per_dps, m)) {
-        return 0;   /* minimum resolution still exceeds the budget */
-    }
-    return m;
-}
-
-uint16_t motors_microsteps_select(float max_speed_dps) {
-    return motors_microsteps_select_for(
-        motors_steps_per_dps((double) mount_profile.gear_ratio,
-                             (double) mount_profile.full_step_deg),
-        max_speed_dps);
 }
 
 /* Apply `microsteps` to both drivers; a no-op when already active.  A failed

@@ -13,9 +13,9 @@ over the CDC-ACM protocol:
 
 The maximum manual velocity is the **normative MoveAxis functional ceiling** (2.0 deg/s,
 ``MOTORS_MOVE_AXIS_MAX_DPS``), which is distinct from the profile's mechanical continuous
-ceiling (``max_continuous_dps`` = 2.5 deg/s, the D22 B+M+P bound) and the experimental MRES
-dimensioning speed (3.0 deg/s).  The three are not interchangeable; a MoveAxis setpoint above
-2.0 deg/s is inadmissible.  Positions are asserted in executed degrees (D32) — canonical steps
+ceiling (``max_continuous_dps`` = 2.5 deg/s, the Dynamic configuration ceiling and the D22
+B+M+P bound).  The two are not interchangeable; a MoveAxis setpoint above 2.0 deg/s is
+inadmissible.  Positions are asserted in executed degrees (D32) — canonical steps
 and the internal microstep resolution are no longer on the wire, so the sub-step fractional
 accumulation and step-period STOP-promptness properties are covered by the host step-generator
 suite instead of the protocol.

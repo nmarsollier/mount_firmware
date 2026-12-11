@@ -73,10 +73,9 @@ class HomeExactTests(unittest.TestCase):
         self.assertEqual(h.lib.host_status(), STATUS_READY, "mount must return to READY after rejection")
 
     def test_home_large_distance_uses_slew_chopper_and_lands_exact(self):
-        # A HOME whose displacement exceeds gentle_distance_deg shares the Slew
-        # chopper policy, so it runs in SpreadCycle (1), and still lands exactly
-        # on the origin.  The position is quantized to the even canonical grid so
-        # every profile can represent it.
+        # A large HOME displacement uses the fixed Slew chopper policy (SpreadCycle), and
+        # still lands exactly on the origin.  The position is quantized to the even
+        # canonical grid so every profile can represent it.
         h = self.h
         steps = round(12.0 / h.deg_per_step())
         if steps % 2 != 0:
@@ -90,12 +89,13 @@ class HomeExactTests(unittest.TestCase):
         self.assertEqual(h.lib.host_dec_steps(), 0, "DEC must return exactly to HOME")
         self.assertEqual(h.lib.host_position_uncertain(), 0)
 
-    def test_home_short_distance_uses_stealth_and_lands_exact(self):
-        # A short HOME (below gentle_distance_deg) keeps StealthChop (0).
+    def test_home_short_distance_uses_slew_chopper_and_lands_exact(self):
+        # MA09 CP5: the Slew configuration is always SpreadCycle, independent of distance; a
+        # short HOME still lands exactly on the origin via the final Fine correction.
         h = self.h
         h.lib.host_set_ra_steps(2)   # a couple of canonical steps
         self.assertEqual(h.lib.host_slew_to(0.0, 0.0, 1), 0)
-        self.assertEqual(h.lib.host_chop_mode(), 0, "short HOME must keep StealthChop")
+        self.assertEqual(h.lib.host_chop_mode(), 1, "Slew must use SpreadCycle")
         h.wait_status(STATUS_READY, timeout=30.0)
         h.lib.host_wait_idle()
         self.assertEqual(h.lib.host_ra_steps(), 0)

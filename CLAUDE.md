@@ -87,7 +87,7 @@ project rules and development guidelines.
 - Montura Monturita con poleas GT2 reduccion total 4:1
 - Utiliza una placa ESP32-S3 44 pines
 - Utiliza 2 motores Nema 17 controlados por drivers TMC2209 (microstepping dinámico: la resolución se selecciona por la velocidad máxima prevista de cada trayectoria/sesión)
-- Los motores se alimentan directo de fuente 12V (VM de los TMC2209), la placa ESP32-S3 via LM2596 (12V→5.5V)
+- Los motores se alimentan directo de fuente 12V (VM de los TMC2209); la placa ESP32-S3 se alimenta exclusivamente por USB (5V)
 
 ### Harmonic Drives
 
@@ -124,7 +124,7 @@ En las monturas que lo poseen :
 ### Especificaciones tecnicas
 
 - **CPU**: Tensilica Xtensa 32-bit LX7, doble nucleo, hasta 240 MHz
-- **Alimentacion**: 5.5V via LM2596
+- **Alimentacion**: 5V via USB (exclusivamente; los 12V alimentan solo el VM de los motores)
 - **Logica I/O**: 3.3V (no tolera 5V, LED y buzzer directos a GPIO 5 y 4)
 - **GPIO digitales**: 45 (configurables)
 - **ADC**: 2 conversores SAR ADC de 12 bits, hasta 20 canales
@@ -162,7 +162,8 @@ no se usan en esta revision.
 **Alimentacion:**
 | Pin  | Funcion           |
 |------|-------------------|
-| 12V  | Alimentacion de potencia (VM de los TMC2209) y logica VCC_IO (3.3V de la placa) |
+| USB  | 5V — alimentacion exclusiva de la logica de la placa ESP32-S3 |
+| 12V  | Alimentacion de potencia (VM de los TMC2209) — no alimenta la logica de la placa |
 | GND  | Tierra comun (placa y drivers comparten la misma tierra) |
 
 **Uso futuro:**

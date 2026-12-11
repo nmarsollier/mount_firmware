@@ -4,6 +4,10 @@ The mechanical displacement of a PULSE_GUIDE is asserted in degrees.  Celestial 
 (which signed velocity a north/south/east/west correction maps to), the default guide rate and
 the pier-side/limit geometry moved to the gateway (D34); the firmware executes an explicit
 signed velocity and reports the executed degree displacement.
+
+MA09 CP2: ordinary sidereal tracking selects the Fine configuration (ceiling 0.26 deg/s), so the
+measurable guide velocity is Fine-compatible (0.2 deg/s) with a longer duration to keep the
+displacement large enough to measure precisely.
 """
 import time
 
@@ -11,8 +15,8 @@ import pytest
 
 from conftest import axis_position
 
-GUIDE_VELOCITY = 0.5            # deg/s — large enough to measure, within the ceiling
-SLOW_GUIDE_VELOCITY = 0.02      # deg/s — a real (slow) guide speed that must still move
+GUIDE_VELOCITY = 0.2        # deg/s — Fine-compatible and large enough to measure
+SLOW_GUIDE_VELOCITY = 0.02  # deg/s — a real (slow) guide speed that must still move
 
 
 @pytest.fixture(autouse=True)
@@ -36,9 +40,9 @@ def _measure_pulse(proto, axis, velocity, duration_ms):
 @pytest.mark.parametrize("axis,key", [("ra", "ra_deg"), ("dec", "dec_deg")])
 def test_pulse_effect_magnitude(proto, axis, key):
     """A signed correction moves the axis by velocity × duration (±tolerance)."""
-    delta = _measure_pulse(proto, axis, GUIDE_VELOCITY, 500)
-    expected = GUIDE_VELOCITY * 0.5
-    assert abs(abs(delta) - expected) <= 0.05 + 0.004 * 0.5, \
+    delta = _measure_pulse(proto, axis, GUIDE_VELOCITY, 2000)
+    expected = GUIDE_VELOCITY * 2.0
+    assert abs(abs(delta) - expected) <= 0.05 + 0.004 * 2.0, \
         f"{axis} displaced {delta:.6f}°, expected ~±{expected:.6f}°"
 
 
@@ -55,7 +59,7 @@ def test_pulse_slow_velocity_moves(proto, axis):
 ])
 def test_pulse_sign_moves_signed_direction(proto, axis, sign):
     """A positive velocity increases the axis; a negative velocity decreases it."""
-    delta = _measure_pulse(proto, axis, sign * GUIDE_VELOCITY, 500)
+    delta = _measure_pulse(proto, axis, sign * GUIDE_VELOCITY, 1000)
     assert delta * sign > 0.005, \
         f"{axis} velocity {sign * GUIDE_VELOCITY:+} deg/s moved {delta:+.6f}° (wrong sign)"
 
@@ -63,7 +67,7 @@ def test_pulse_sign_moves_signed_direction(proto, axis, sign):
 def test_pulse_preserves_position_exact(proto):
     """A signed correction does not lose the executed position reference."""
     proto.tracking(0.004, 0.0)
-    proto.pulse_guide("ra", 0.5, 200)
+    proto.pulse_guide("ra", GUIDE_VELOCITY, 200)
     time.sleep(0.7)
     st = proto.state()
     assert st["position_uncertain"] is False

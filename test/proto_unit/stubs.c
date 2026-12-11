@@ -40,7 +40,7 @@ const MountProfile mount_profile = {
             .default_min_deg = -150.0f, .default_max_deg = 150.0f,
         },
     },
-    .slew = { .gentle_distance_deg = 8.0f, .accel_dps2 = 2.0f, .decel_dps2 = 2.0f },
+    .slew = { .accel_dps2 = 2.0f, .decel_dps2 = 2.0f },
 };
 
 /* ── call counters (asserted by the test driver) ────────────────── */
