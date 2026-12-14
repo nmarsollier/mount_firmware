@@ -1,8 +1,10 @@
 # Fine/High Motion Architecture (MA10) — CP0 Implementation Planning
 
-**Status:** CP0 closed; CP1 (foundation checkpoint — physical profile parameters + centralized
-capability calculation) and CP2 (TMC hybrid chopper + High-throughout finite positioning) implemented
-and focused-validated. No Git/flash/hardware operation performed.
+**Status:** **MA10 closed.** CP0–CP7 implemented, focused-validated and owner-accepted (final
+regression and integration testing completed by the owner). This document is retained as the
+implementation-planning record; the authoritative implementation is the current working tree, and the
+normative documentation is `FINE_HIGH_DESIGN_SPECIFICATION.md`, `PROTO01_SPECIFICATION.md` and
+`PROFILE_DIMENSIONING.md`.
 **Reference date:** 2026-12-14.
 **Scope:** `mount_firmware` (firmware C + tests + protocol) and `mount_panel` (Go gateway + Alpaca
 adapter). `mount_panel` is documentation-only during CP1 (roadmap + ADR registration).
@@ -287,6 +289,9 @@ The following are **owner-approved** and distinct from the supervisor proposals 
   any final adjustment — with no separate final correction resolution.  The displacement is quantized
   onto the High grid and the executed counter reports the actual reached position, never an unexecuted
   destination.  (Supersedes the earlier CP0/CP1 decision to retain a 128-microstep final correction.)
+  **Superseded at CP7:** the final architecture restored a residual **Fine** correction after the
+  principal High trajectory (see §7 and `FINE_HIGH_DESIGN_SPECIFICATION.md` §10) — this CP0 "High
+  throughout" decision is retained only as the historical record of an intermediate decision.
 - **Mechanical configurations.** Fine = fixed profile MRES + StealthChop; High = fixed profile MRES +
   hardware-controlled hybrid StealthChop/SpreadCycle; the main finite slew trajectory shares High.
   Dynamic and automatic MRES promotion during active continuous movement are obsolete.
@@ -727,11 +732,11 @@ identifiers (§9.4), and owner approval of CP1 scope. Proposed sequence (identif
 | **CP0** | Design: approve the Fine/High specification, resolve REF02 and protocol surface; assign MA10/D38. | **Closed** |
 | **CP1** | Profiles + centralized capabilities; formula/validation tests. | **Closed** |
 | **CP2** | Driver configuration (TPWMTHRS hybrid chopper) + finite positioning in High. | **Closed** |
-| **CP3** | Continuous motion: startup policy, configuration immutability, velocity saturation, acceleration limiter, preventive braking; remove Dynamic/promotion. | **Implemented** |
-| **CP4** | MOUNT protocol revision (v6): capabilities, selection, telemetry, idempotency. | **Implemented** |
-| **CP5** | Comprehensive code cleanup + documentation consistency audit (transitional fields, obsolete interfaces, tests, dimensioning, ADRs, roadmap). | **Implemented** |
-| **CP6** | Panel, UI and Alpaca integration. | Pending |
-| **CP7** | Full regression + final validation. | Pending |
+| **CP3** | Continuous motion: startup policy, configuration immutability, velocity saturation, acceleration limiter, preventive braking; remove Dynamic/promotion. | **Closed** |
+| **CP4** | MOUNT protocol revision (v6): capabilities, selection, telemetry, idempotency. | **Closed** |
+| **CP5** | Comprehensive code cleanup + documentation consistency audit (transitional fields, obsolete interfaces, tests, dimensioning, ADRs, roadmap). | **Closed** |
+| **CP6** | Panel, UI and Alpaca integration. | **Closed** |
+| **CP7** | Full regression + final validation. | **Closed** |
 
 **CP4 completion.** MOUNT v6 is implemented (firmware `main/proto/`): 16-field CAPS (effective
 Fine/High velocity + resolution, derived symmetric acceleration; the MA09 `max_slew_dps`/

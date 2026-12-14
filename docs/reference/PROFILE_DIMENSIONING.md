@@ -121,9 +121,10 @@ authoritative hard protection.
 - `HardwareProfile` (per-axis `AxisHardwareProfile` STEP/DIR/UART/polarity/physical+default limits;
   board LED/buzzer/IRUN/IHOLD).
 
-There is **no** independent Slew/Dynamic/manual velocity field.  The finite slew uses High; the
-derived acceleration uses the effective High velocity.  `max_transition_time_s` is the sole
-parameter governing derived acceleration and deceleration.
+There is **no** independent Slew/Dynamic/manual velocity field.  The finite slew uses a principal
+High trajectory plus, when necessary, a residual Fine correction (see §7); the derived acceleration
+uses the effective High velocity.  `max_transition_time_s` is the sole parameter governing derived
+acceleration and deceleration.
 
 ## 4. Configuration selection procedure (new mount profile)
 

@@ -50,8 +50,8 @@ branch and is not
 operationally deployed until the coordinated activation increment (ASTRO01.7.6) — no
 intermediate deployment removes GOTO/HOME/tracking/DestinationSideOfPier functionality,
 and the firmware C astronomy is preserved (AST-000) until its validated Go replacement is
-operational. The `mount_panel` production integration (CP6) is pending; until then the gateway
-(v5) is temporarily incompatible with this firmware (v6).
+operational. The `mount_panel` production integration (CP6) is implemented and the gateway speaks
+v6; the MOUNT v5 gateway is historical.
 
 ## 3. Unified message grammar
 
@@ -143,7 +143,8 @@ Response (success): `1,<id>,0,` then, in order:
   Fine and High configurations, float, 9 decimals (the MA10 centralized capability `V_eff`, the
   minimum of the configured motor RPM and the STEP-generation budget). MoveAxis auto-selects High
   for fast motion, so `high_velocity_dps` is the effective maximum MoveAxis velocity; it is also the
-  finite-slew velocity (the finite trajectory uses High throughout).
+  principal finite-slew velocity (the finite trajectory runs its principal phase at High, then a
+  residual Fine correction when necessary).
 - `fine_resolution_arcsec`, `high_resolution_arcsec` — the nominal angular resolution (arcsec/pulse)
   of each configuration, float, 6 decimals.
 - `accel_dps2` — the derived symmetric acceleration magnitude (deg/s²), float, 6 decimals

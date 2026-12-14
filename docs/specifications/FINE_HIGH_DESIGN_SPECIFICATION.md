@@ -270,8 +270,11 @@ transition status. The existing coherent STATE snapshot is extended with the ins
 reference distinct from the commanded reference; the panel invalidates its cache on reboot/profile
 change and refreshes state/capabilities after selection.
 
-The current MOUNT v5 surface cannot represent this without a breaking change, so a protocol revision
-(MOUNT v6) is required; the wire details are defined at the dedicated protocol checkpoint.
+This required a breaking protocol revision, delivered as **MOUNT v6** (see
+`PROTO01_SPECIFICATION.md`): a 16-field CAPS, a 24-field STATE (selected policy, active configuration,
+limited target and instantaneous executed velocity) and the `SELECT_CONFIG` command.  The active
+configuration reports Fine during the residual finite-positioning correction and High during the
+principal finite trajectory.
 
 ## 14. Alpaca integration
 
