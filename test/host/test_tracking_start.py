@@ -55,7 +55,8 @@ class TrackingStartTests(unittest.TestCase):
         self.assertEqual(h.lib.host_status(), STATUS_TRACKING)
         self.assertEqual(h.lib.host_tracking_maintained(), 1,
                          "unified TRACKING knows velocities, not astronomical modes")
-        self.assertEqual(h.lib.host_microsteps_active(), h.dynamic_mres())
+        # 0.5 deg/s fits the Fine configuration, so Fine is selected.
+        self.assertEqual(h.lib.host_microsteps_active(), h.fine_mres())
         self._wait_move(0)
 
     def test_zero_base_velocity_is_valid_tracking(self):
@@ -114,56 +115,53 @@ class TrackingStartTests(unittest.TestCase):
 
     # ── maintained-tracking atomicity ───────────────────────────────────────
 
-    def test_rejected_update_preserves_base_and_maintained(self):
-        # A rejected base update (above the continuous ceiling) preserves the previous base
-        # velocity and the maintained flag — no partial update.
+    def test_saturated_update_preserves_maintained(self):
+        # A base update above the active ceiling is saturated (never rejected), and the
+        # maintained flag is preserved.
         h = self.h
         self.assertEqual(self._tracking(0.5, 0.0), MOTOR_OK)
-        self.assertEqual(self._tracking(5.0, 0.0), MOTOR_ERR_OUT_OF_RANGE)
+        self.assertEqual(self._tracking(h.high_velocity_dps() * 1.5, 0.0), MOTOR_OK)
         self.assertEqual(h.lib.host_status(), STATUS_TRACKING, "session survives")
         self.assertEqual(h.lib.host_tracking_maintained(), 1, "maintained flag preserved")
         self._wait_move(0)
 
-    def test_rejected_update_preserves_base_velocity(self):
-        # A rejected base update preserves the exact admitted base velocity, not merely
-        # continued movement: measure the displacement over a deterministic timed correction
-        # and verify it matches the admitted 0.5 deg/s base (a wrongly published 5.0 deg/s
-        # would move ~8x further).
+    def test_saturated_update_bounds_base_velocity(self):
+        # A base above the active (Fine) ceiling is saturated to the Fine ceiling; the active
+        # configuration is immutable (stays Fine).
         h = self.h
         self.assertEqual(self._tracking(0.5, 0.0), MOTOR_OK)
-        self.assertEqual(self._tracking(5.0, 0.0), MOTOR_ERR_OUT_OF_RANGE)
-        self.assertEqual(h.lib.host_status(), STATUS_TRACKING)
-        self.assertEqual(h.lib.host_tracking_maintained(), 1)
-        P, duration_ms = 0.1, 1000
-        ra0 = h.lib.host_ra_steps()
-        self.assertEqual(h.lib.host_motors_guide(0, P, duration_ms), MOTOR_OK)
-        self.assertEqual(h.lib.host_guiding(), 1)
-        h.wait_not_guiding(timeout=5.0)
-        ra1 = h.lib.host_ra_steps()
-        expected = (0.5 + P) * (duration_ms / 1000.0) * self._steps_per_deg()
-        self.assertAlmostEqual(ra1 - ra0, expected, delta=expected * 0.10)
+        above = h.high_velocity_dps() * 1.5
+        self.assertEqual(self._tracking(above, 0.0), MOTOR_OK)
+        self.assertEqual(h.lib.host_continuous_config(), 0, "active configuration stays Fine")
+        self.assertAlmostEqual(abs(h.lib.host_ra_velocity_dps()),
+                               h.fine_velocity_dps(), places=6,
+                               msg="saturated base must equal the active Fine ceiling")
 
-    def test_rejected_update_from_moveaxis_preserves_nonmaintained(self):
-        # A rejected base update over a MoveAxis session must NOT promote it to maintained:
-        # the maintained flag is only set on a successful base update.
+    def test_saturated_update_promotes_moveaxis_session(self):
+        # A base update over a MoveAxis session is saturated (never rejected) and promotes the
+        # session to maintained; the manual authorization is preserved (the manual is re-saturated
+        # but not cancelled).
         h = self.h
         self.assertEqual(h.lib.host_move_axis_authorize(0, 0.5, 42), MOTOR_OK)
         self.assertEqual(h.lib.host_tracking_maintained(), 0)
-        self.assertEqual(self._tracking(5.0, 0.0), MOTOR_ERR_OUT_OF_RANGE)
-        self.assertEqual(h.lib.host_tracking_maintained(), 0, "still non-maintained")
+        ceiling = h.fine_velocity_dps()
+        self.assertEqual(self._tracking(ceiling - 0.2, 0.0), MOTOR_OK)
+        self.assertEqual(h.lib.host_tracking_maintained(), 1, "promoted to maintained")
         self.assertEqual(h.lib.host_move_axis_auth_id(0), 42, "manual authorization preserved")
 
     def test_base_update_saturates_existing_manual(self):
         # A base velocity that is individually valid is saturated when its combination with the
-        # existing manual exceeds the ceiling (D-MA09-01 §8): base 1.5 + manual 1.5 -> manual
-        # re-saturated to 1.0, effective 2.5 (the base is never reduced).  The session is
-        # promoted to maintained and the authorization is preserved.
+        # existing manual exceeds the active ceiling: the manual is re-saturated to the remaining
+        # capacity, never the base.  The session is promoted to maintained and the authorization is
+        # preserved (the manual is re-saturated but not cancelled).
         h = self.h
-        self.assertEqual(h.lib.host_move_axis_authorize(0, 1.5, 42), MOTOR_OK)
-        self.assertEqual(self._tracking(1.5, 0.0), MOTOR_OK)
+        self.assertEqual(h.lib.host_move_axis_authorize(0, 0.5, 42), MOTOR_OK)  # Fine session
+        ceiling = h.fine_velocity_dps()
+        self.assertEqual(self._tracking(ceiling - 0.2, 0.0), MOTOR_OK)
         self.assertEqual(h.lib.host_tracking_maintained(), 1, "session promoted to maintained")
         self.assertEqual(h.lib.host_move_axis_auth_id(0), 42, "manual authorization preserved")
-        self.assertAlmostEqual(h.lib.host_ra_velocity_dps(), 2.5, places=6)
+        # base (ceiling-0.2) + manual 0.5 -> manual re-saturated to 0.2; effective == ceiling.
+        self.assertAlmostEqual(h.lib.host_ra_velocity_dps(), ceiling, places=5)
 
     # ── admission preconditions ─────────────────────────────────────────────
 
@@ -201,11 +199,15 @@ class TrackingStartTests(unittest.TestCase):
         self.assertEqual(h.lib.host_status(), STATUS_READY, "no session established")
         self.assertEqual(h.lib.host_ra_steps(), 0, "no movement")
 
-    def test_rejects_ceiling_exceeding_velocity(self):
+    def test_ceiling_exceeding_velocity_saturated(self):
         h = self.h
-        self.assertEqual(self._tracking(5.0, 0.0), MOTOR_ERR_OUT_OF_RANGE)
-        self.assertEqual(h.lib.host_status(), STATUS_READY)
-        self.assertEqual(h.lib.host_ra_steps(), 0)
+        # A base velocity above the effective High ceiling is saturated to the High ceiling,
+        # never rejected (MA10 saturation).
+        above = h.high_velocity_dps() * 2.0
+        self.assertEqual(self._tracking(above, 0.0), MOTOR_OK)
+        self.assertEqual(h.lib.host_status(), STATUS_TRACKING)
+        self.assertLessEqual(abs(h.lib.host_ra_velocity_dps()),
+                             h.high_velocity_dps() + 1e-6)
 
 
 if __name__ == "__main__":

@@ -1,13 +1,13 @@
-"""GUIDE-effect — a signed timed correction moves the axis by velocity × duration (MOUNT v4).
+"""GUIDE-effect — a signed timed correction moves the axis by velocity × duration (MOUNT v6).
 
 The mechanical displacement of a PULSE_GUIDE is asserted in degrees.  Celestial direction
 (which signed velocity a north/south/east/west correction maps to), the default guide rate and
 the pier-side/limit geometry moved to the gateway (D34); the firmware executes an explicit
 signed velocity and reports the executed degree displacement.
 
-MA09 CP2: ordinary sidereal tracking selects the Fine configuration (ceiling 0.26 deg/s), so the
-measurable guide velocity is Fine-compatible (0.2 deg/s) with a longer duration to keep the
-displacement large enough to measure precisely.
+MA10: ordinary sidereal tracking selects the Fine configuration, so the measurable guide
+velocity is Fine-compatible (0.2 deg/s) with a longer duration to keep the displacement large
+enough to measure precisely.
 """
 import time
 

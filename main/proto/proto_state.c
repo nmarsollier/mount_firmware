@@ -48,6 +48,15 @@ void proto_handle_state(uint32_t id, const proto_csv_field_t *fields, int n) {
     proto_csv_put_u32(&w, proto_boot_id());
     proto_csv_put_f32(&w, snap.ra_velocity_dps, 9);
     proto_csv_put_f32(&w, snap.dec_velocity_dps, 9);
+    /* MA10 Fine/High reporting (v6): the selected startup policy (0 Fine / 1 High), the active
+     * configuration (0 Fine / 1 High / 2 none), the limited target velocity (saturated base+manual)
+     * and the instantaneous executed velocity (the generator's current transition velocity). */
+    proto_csv_put_enum(&w, snap.selected_policy);
+    proto_csv_put_enum(&w, snap.active_config);
+    proto_csv_put_f32(&w, snap.ra_limited_dps, 9);
+    proto_csv_put_f32(&w, snap.dec_limited_dps, 9);
+    proto_csv_put_f32(&w, snap.ra_exec_dps, 9);
+    proto_csv_put_f32(&w, snap.dec_exec_dps, 9);
 
     proto_send_writer(&w);
 }

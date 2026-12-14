@@ -249,7 +249,7 @@ esp_err_t gen_hw_init(void) {
     for (int axis = 0; axis < 2; axis++) {
         s_pins.step_gpio[axis] = mount_profile.hardware.axes[axis].step_gpio;
         s_pins.dir_gpio[axis] = mount_profile.hardware.axes[axis].dir_gpio;
-        s_pins.dir_positive_level[axis] = mount_profile.axes[axis].dir_positive_level;
+        s_pins.dir_positive_level[axis] = mount_profile.hardware.axes[axis].dir_positive_level;
     }
     gpio_config_t io = {
         .pin_bit_mask = step_mask | dir_mask,
@@ -451,6 +451,58 @@ bool gen_hw_load_velocity(int axis, double velocity, double h, uint32_t quantum)
     return ok;
 }
 
+/* Load a velocity-transition curve on one axis (hot replacement); rejected while faulted or in
+ * ERROR. */
+bool gen_hw_load_transition(int axis, const curve_trajectory_t *traj,
+                            int64_t v1_d1, uint32_t quantum) {
+    if (axis < 0 || axis > 1) {
+        return false;
+    }
+    bool ok;
+    portENTER_CRITICAL(&s_lock);
+    ok = !s_fault && !s_error
+         && gen_axis_load_transition(&s_axis[axis], traj, v1_d1, quantum);
+    portEXIT_CRITICAL(&s_lock);
+    return ok;
+}
+
+/* Plan and install a velocity transition from the axis's instantaneous velocity to v1_d1, all
+ * under one generator-lock acquisition, so the captured execution state and the installed curve
+ * refer to the same execution boundary (the ISR cannot advance the axis between the read and the
+ * install).  The instantaneous velocity is recovered with the finite-difference half-acceleration
+ * term (velocity = d1 - d2/2). */
+bool gen_hw_transition_to(int axis, int64_t v1_d1, int64_t d2_mag, uint32_t quantum) {
+    if (axis < 0 || axis > 1 || d2_mag <= 0
+        || quantum == 0 || quantum >= (1u << 27)) {
+        return false;
+    }
+    bool ok = false;
+    portENTER_CRITICAL(&s_lock);
+    if (!s_fault && !s_error) {
+        gen_axis_t *ax = &s_axis[axis];
+        if (ax->finish == GEN_FINISH_LIMIT) {
+            ok = true;   /* a pending limit termination is never erased */
+        } else {
+            int64_t v0_d1 = ax->running ? ax->d1 : 0;
+            if (ax->finite && ax->seg < ax->traj.count) {
+                v0_d1 -= ax->traj.seg[ax->seg].d2 / 2;   /* velocity, not displacement */
+            }
+            curve_trajectory_t traj;
+            if (!curve_plan_velocity_transition(v0_d1, v1_d1, d2_mag, &traj)) {
+                ok = false;
+            } else if (traj.count == 0) {
+                /* Already at the target velocity: re-establish as an open velocity. */
+                const double steps_per_s = curve_q_to_double(v1_d1) / gen_hw_tick_period();
+                ok = gen_axis_load_velocity(ax, steps_per_s, gen_hw_tick_period(), quantum);
+            } else {
+                ok = gen_axis_load_transition(ax, &traj, v1_d1, quantum);
+            }
+        }
+    }
+    portEXIT_CRITICAL(&s_lock);
+    return ok;
+}
+
 /* Arm a guide on one axis; rejected while faulted or in ERROR. */
 bool gen_hw_guide(int axis, int64_t guide_d1, int64_t duration) {
     if (axis < 0 || axis > 1) {
@@ -580,6 +632,11 @@ static void fill_snapshot(const gen_axis_t *ax, gen_axis_snapshot_t *out) {
     out->quantum = ax->quantum;
     out->dest_q = ax->dest_q;
     out->origin_q = ax->origin_q;
+    out->d1 = ax->running ? ax->d1 : 0;
+    out->d2 = (ax->running && ax->finite && ax->seg < ax->traj.count)
+              ? ax->traj.seg[ax->seg].d2 : 0;
+    out->transition = ax->transition;
+    out->transition_d1 = ax->transition ? ax->transition_d1 : 0;
 }
 
 /* Snapshot one axis; false on a bad axis or NULL output. */

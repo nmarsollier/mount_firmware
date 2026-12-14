@@ -1,5 +1,12 @@
 # MA09 — Fixed Motion Configurations
 
+> **DEPRECATED — historical record only.** This specification is deprecated and retained unchanged as
+> a historical record. It is superseded by
+> [`FINE_HIGH_DESIGN_SPECIFICATION.md`](FINE_HIGH_DESIGN_SPECIFICATION.md) (the MA10 Fine/High motion
+> architecture), which is the normative reference for the new motion architecture. Do not use this
+> document as the normative basis for new motion-architecture work. The remainder of this document is
+> preserved unchanged.
+
 **Status:** CP0 and CP0-R accepted by the owner (all seven decisions D-MA09-01 … D-MA09-07
 approved). **CP1 (fixed profile configurations + validation), CP2 (initial Fine/Dynamic
 configuration selection), CP3 (manual velocity saturation), CP4 (safe Fine-to-Dynamic promotion),

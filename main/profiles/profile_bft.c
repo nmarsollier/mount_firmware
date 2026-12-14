@@ -1,6 +1,7 @@
 /* Profile — profile_bft.c
  *
  * BFT: link-time data for a fork equatorial mount.
+ * Motors used MOTOR_17HM19-1684S.md
  */
 #include "profiles.h"
 
@@ -13,36 +14,14 @@ const MountProfile mount_profile = {
 
     .full_step_deg = 0.9f,
     .gear_ratio = 500.0f,
-    .max_slew_dps = 4.0f,
-    .max_continuous_dps = 2.5f,
-    .max_manual_dps = 2.0f,
 
-    .fine_mres = 128,
-    .fine_max_dps = 0.26f,
-    .dynamic_mres = 8,
-    .slew_mres = 8,
+    .fine_mres = 32,
+    .fine_max_rpm = 80.0f,
+    .high_mres = 4,
+    .high_max_rpm = 500.0f,
+    .hybrid_threshold_rpm = 100.0f,
+    .max_transition_time_s = 2.0f,
 
-    .axes = {
-        [AXIS_RA] = {
-            .dir_positive_level = false,
-            .hard_min_deg = -100.0f,
-            .hard_max_deg = 100.0f,
-            .default_min_deg = -100.0f,
-            .default_max_deg = 100.0f,
-        },
-        [AXIS_DEC] = {
-            .dir_positive_level = false,
-            .hard_min_deg = -135.0f,
-            .hard_max_deg = 50.0f,
-            .default_min_deg = -135.0f,
-            .default_max_deg = 50.0f,
-        },
-    },
-
-    .slew = {
-        .accel_dps2 = 2.0f,
-        .decel_dps2 = 2.0f,
-    },
 
     .hardware = {
         .axes = {
@@ -52,6 +31,11 @@ const MountProfile mount_profile = {
                 .uart_num = 1,
                 .uart_tx_gpio = 12,
                 .uart_rx_gpio = 13,
+                .dir_positive_level = false,
+                .hard_min_deg = -100.0f,
+                .hard_max_deg = 100.0f,
+                .default_min_deg = -100.0f,
+                .default_max_deg = 100.0f,
             },
             [AXIS_DEC] = {
                 .step_gpio = 15,
@@ -59,6 +43,11 @@ const MountProfile mount_profile = {
                 .uart_num = 2,
                 .uart_tx_gpio = 17,
                 .uart_rx_gpio = 18,
+                .dir_positive_level = false,
+                .hard_min_deg = -135.0f,
+                .hard_max_deg = 50.0f,
+                .default_min_deg = -135.0f,
+                .default_max_deg = 50.0f,
             },
         },
         .led_gpio = 5,

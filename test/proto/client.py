@@ -1,4 +1,4 @@
-"""Serial protocol client (CSV, MOUNT v4 — ASTRO01_AUDIT.md I.2–I.7).
+"""Serial protocol client (CSV, MOUNT v6 — ASTRO01_AUDIT.md I.2–I.7).
 
 Three kinds of failure are separated:
   - TransportError: could not talk to the device (serial/timeout/malformed).
@@ -7,9 +7,11 @@ Three kinds of failure are separated:
 
 Messages are single LF-terminated CSV lines; the client performs the mandatory
 handshake on connect and translates the numeric wire enumerations back to the
-readable names the tests assert on.  MOUNT v4 exposes mechanical capabilities and
-executed positions only (D31/D32): no gear reduction, full-step angle, canonical
-steps, MRES or astronomical coordinates on the wire.
+readable names the tests assert on.  MOUNT v6 exposes mechanical capabilities and
+executed positions only (D31/D32), plus the MA10 Fine/High effective capabilities
+(velocity, resolution, derived acceleration) and per-state Fine/High reporting:
+no gear reduction, full-step angle, canonical steps, MRES or astronomical
+coordinates on the wire.
 """
 from decimal import Decimal
 
@@ -34,8 +36,8 @@ class DeviceError(RuntimeError):
 NRM_VID = 0x303A
 NRM_PID = 0x4001
 
-# Wire protocol version (MOUNT v5).
-PROTO_VERSION = 5
+# Wire protocol version (MOUNT v6, MA10 CP4).
+PROTO_VERSION = 6
 
 # Maximum numeric field length, shared with the C parser.
 PROTO_CSV_MAX_NUM = 24
@@ -43,7 +45,7 @@ PROTO_CSV_MAX_NUM = 24
 # Recognized mount device ids (the three firmware profiles).
 KNOWN_DEVICE_IDS = {"H300", "bft", "monturita"}
 
-# Command ids (MOUNT v4, ASTRO01_AUDIT.md I.2).  id 6 is the unified TRACKING; id 7 is retired.
+# Command ids (MOUNT v6, ASTRO01_AUDIT.md I.2).  id 6 is the unified TRACKING; id 7 is retired.
 CMD_HANDSHAKE = 0
 CMD_CAPS = 1
 CMD_STATE = 2
@@ -61,8 +63,9 @@ CMD_SET_HOME = 14
 CMD_PARK = 15
 CMD_UNPARK = 16
 CMD_RESET = 17
+CMD_SELECT_CONFIG = 18
 
-# Result-code names (MOUNT v4, ASTRO01_AUDIT.md I.5), used for readable DeviceError messages.
+# Result-code names (MOUNT v6, ASTRO01_AUDIT.md I.5), used for readable DeviceError messages.
 RESULT_NAMES = {
     0: "ok", 1: "invalid_request", 2: "handshake_required", 3: "incompatible_protocol",
     4: "internal",
@@ -84,17 +87,19 @@ RESULT_INVALID_AUTHORIZATION = 13
 STATE_NAMES = {0: "ready", 1: "slewing", 2: "tracking", 3: "parked", 4: "error"}
 GEOMETRY_NAMES = {0: "german", 1: "fork"}
 TERM_NAMES = {0: "none", 1: "completed", 2: "stopped", 3: "limit", 4: "fault"}
+CONFIG_NAMES = {0: "fine", 1: "high", 2: "none"}   # selected_policy (0/1) and active_config (0/1/2)
 
 AXIS_CODES = {"ra": 0, "dec": 1}
 
 # Success-field count per command (the response is cmd,id,result + this many).
 RESPONSE_FIELDS = {
-    CMD_HANDSHAKE: 5, CMD_CAPS: 16, CMD_STATE: 18,
+    CMD_HANDSHAKE: 5, CMD_CAPS: 16, CMD_STATE: 24,
     CMD_CONFIG_GET: 5, CMD_CONFIG_LIMITS: 1,
     CMD_SLEW_TO: 0, CMD_TRACKING: 0,
     CMD_TRACKING_STOP: 0, CMD_SLEW_AND_TRACK: 0,
     CMD_MOVE_AXIS: 0, CMD_MOVE_AXIS_RENEW: 2, CMD_PULSE_GUIDE: 0,
     CMD_STOP: 0, CMD_SET_HOME: 0, CMD_PARK: 0, CMD_UNPARK: 0, CMD_RESET: 0,
+    CMD_SELECT_CONFIG: 0,
 }
 
 
@@ -129,7 +134,7 @@ def detect_flash_port():
 
 
 class ProtoClient:
-    """Client of the MOUNT v4 CSV protocol over the CDC-ACM serial port."""
+    """Client of the MOUNT v6 CSV protocol over the CDC-ACM serial port."""
 
     def __init__(self, port, timeout=2.0, baudrate=115200):
         self.port = port
@@ -266,13 +271,11 @@ class ProtoClient:
                 "ra_min": float(f[7]), "ra_max": float(f[8]),
                 "dec_min": float(f[9]), "dec_max": float(f[10]),
             },
-            "max_slew_dps": float(f[11]),
-            "max_continuous_dps": float(f[12]),
-            "max_manual_dps": float(f[15]),
-            "slew": {
-                "accel_dps2": float(f[13]),
-                "decel_dps2": float(f[14]),
-            },
+            "fine_velocity_dps": float(f[11]),
+            "high_velocity_dps": float(f[12]),
+            "fine_resolution_arcsec": float(f[13]),
+            "high_resolution_arcsec": float(f[14]),
+            "accel_dps2": float(f[15]),
         }
 
     def state(self):
@@ -296,6 +299,12 @@ class ProtoClient:
             "boot_id": int(f[15]),
             "ra_velocity_dps": float(f[16]),
             "dec_velocity_dps": float(f[17]),
+            "selected_policy": CONFIG_NAMES[int(f[18])],
+            "active_config": CONFIG_NAMES[int(f[19])],
+            "ra_limited_dps": float(f[20]),
+            "dec_limited_dps": float(f[21]),
+            "ra_exec_dps": float(f[22]),
+            "dec_exec_dps": float(f[23]),
         }
 
     def config_get(self):
@@ -326,6 +335,10 @@ class ProtoClient:
 
     def tracking_stop(self):
         self._request(CMD_TRACKING_STOP)
+
+    def select_config(self, policy):
+        """Set the continuous-motion startup policy (``"fine"`` / ``"high"``, MA10 §5.14)."""
+        self._request(CMD_SELECT_CONFIG, 0 if policy == "fine" else 1)
 
     # ── manual (renewable) motion ─────────────────────────────────
     def move_axis(self, axis, velocity_dps):

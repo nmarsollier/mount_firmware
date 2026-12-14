@@ -1,4 +1,4 @@
-"""SESSION — a long mixed mechanical session stays coherent (MOUNT v4).
+"""SESSION — a long mixed mechanical session stays coherent (MOUNT v6).
 
 The session exercises the mechanical operations available over the wire — a maintained
 tracking session, a signed timed correction, finite positioning, park/unpark and a return to
@@ -12,8 +12,8 @@ from conftest import home_to_origin, wait_not_moving
 
 # Representative mechanical velocities (deg/s).  The exact sidereal/guide rate is chosen by
 # the gateway; the firmware executes whatever signed base/correction velocity is admitted.
-# The guide velocity must stay within the Fine ceiling (0.26 deg/s) so the correction composes
-# with ordinary sidereal tracking without being rejected.
+# The guide velocity must stay within the Fine ceiling so the correction composes with
+# ordinary sidereal tracking without being rejected.
 TRACK_DPS = 0.004
 GUIDE_DPS = 0.2
 

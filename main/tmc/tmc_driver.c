@@ -29,6 +29,14 @@ uint16_t tmc_microsteps = 0;
  * only ever written after a verified read-back. */
 TmcChopMode tmc_chop_mode = TMC_CHOP_STEALTH;
 
+/* Active hybrid threshold (TPWMTHRS) on both drivers.  0 = none.  TPWMTHRS is
+ * write-only, so it is verified through the IFCNT acceptance mechanism, not a read-back. */
+uint32_t tmc_hybrid_threshold = 0;
+
+uint32_t tmc2209_get_hybrid_threshold(void) {
+    return tmc_hybrid_threshold;
+}
+
 /* ── MRES conversion ───────────────────────────────────────── */
 
 /* Convert a microstep count to the MRES register field.
@@ -92,12 +100,13 @@ static esp_err_t tmc_write_verified(int axis, uint8_t reg,
 }
 
 /*
- * Write the write-only IHOLD_IRUN register and verify the driver accepted it:
- * IFCNT increments on every valid write. Write-only registers cannot be read
- * back, so IFCNT is the only available proof of acceptance.
+ * Write a write-only register and verify the driver accepted it: IFCNT increments
+ * on every valid write.  Write-only registers cannot be read back, so IFCNT is the
+ * only available proof of acceptance.  Shared by IHOLD_IRUN (init) and TPWMTHRS
+ * (hybrid chopper threshold).
  */
-static esp_err_t tmc_write_only_verified(int axis, uint8_t reg,
-                                         uint32_t value)
+esp_err_t tmc_write_only_verified(int axis, uint8_t reg,
+                                  uint32_t value)
 {
     uint32_t before = 0, after = 0;
     for (int attempt = 0; attempt < 5; attempt++) {
@@ -143,9 +152,8 @@ static esp_err_t tmc_init_driver(int axis, uint16_t microsteps)
      * The SPREAD pin inverts en_SpreadCycle (spread_forzado = en_SpreadCycle
      * XOR SPREAD), so read its level from IOIN and set en_SpreadCycle (bit 2)
      * to the SAME value — this neutralises the inversion and keeps the base
-     * mode StealthChop whatever the board's SPREAD wiring is.  TPWMTHRS stays
-     * at reset (0 = always StealthChop), so the mode is switched exclusively
-     * through this bit by tmc2209_set_chop_mode().
+     * mode StealthChop whatever the board's SPREAD wiring is.  TPWMTHRS is
+     * explicitly reset to 0 (pure StealthChop) below.
      * mstep_reg_select (bit 7) = 1 takes microsteps from CHOPCONF.MRES;
      * pdn_disable (bit 6) = 1 keeps PDN_UART as a pure UART. */
     bool spread_high = false;
@@ -168,6 +176,13 @@ static esp_err_t tmc_init_driver(int axis, uint16_t microsteps)
     result = tmc_write_only_verified(axis, TMC_REG_IHOLD_IRUN, ihold_irun);
     if (result != ESP_OK) {
         ESP_LOGE(TAG, "%s: IHOLD_IRUN write not accepted", tmc_axis_name(axis));
+        return result;
+    }
+
+    /* ── TPWMTHRS = 0 (write-only): pure StealthChop at boot, verified via IFCNT ── */
+    result = tmc_write_only_verified(axis, TMC_REG_TPWMTHRS, 0);
+    if (result != ESP_OK) {
+        ESP_LOGE(TAG, "%s: TPWMTHRS=0 write not accepted", tmc_axis_name(axis));
         return result;
     }
 
@@ -276,6 +291,7 @@ esp_err_t tmc_configure_drivers(uint16_t microsteps) {
     /* same values the drivers were just verified with */
     tmc_microsteps = microsteps;
     tmc_chop_mode = TMC_CHOP_STEALTH;
+    tmc_hybrid_threshold = 0;
     tmc2209_set_initialized(true);
     return ESP_OK;
 }

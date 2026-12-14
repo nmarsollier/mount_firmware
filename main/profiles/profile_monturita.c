@@ -11,38 +11,16 @@ const MountProfile mount_profile = {
     .geometry = GEOMETRY_GERMAN,
     .ra_reference_offset_deg = 90.0f,
 
-    .full_step_deg = 1.8f,
+    .full_step_deg = 0.9f,
     .gear_ratio = 4.0f,
-    .max_slew_dps = 20.0f,
-    .max_continuous_dps = 2.5f,
-    .max_manual_dps = 2.0f,
 
     .fine_mres = 128,
-    .fine_max_dps = 0.26f,
-    .dynamic_mres = 128,
-    .slew_mres = 16,
+    .fine_max_rpm = 2.0f / 3.0f,
+    .high_mres = 128,
+    .high_max_rpm = 40.0f / 3.0f,
+    .hybrid_threshold_rpm = 100.0f,
+    .max_transition_time_s = 2.0f,
 
-    .axes = {
-        [AXIS_RA] = {
-            .dir_positive_level = false,
-            .hard_min_deg = -180.0f,
-            .hard_max_deg =  180.0f,
-            .default_min_deg = -100.0f,
-            .default_max_deg =  100.0f,
-        },
-        [AXIS_DEC] = {
-            .dir_positive_level = true,
-            .hard_min_deg = -180.0f,
-            .hard_max_deg =  180.0f,
-            .default_min_deg = -150.0f,
-            .default_max_deg =  150.0f,
-        },
-    },
-
-    .slew = {
-        .accel_dps2 = 2.0f,
-        .decel_dps2 = 2.0f,
-    },
 
     .hardware = {
         .axes = {
@@ -52,6 +30,11 @@ const MountProfile mount_profile = {
                 .uart_num = 1,
                 .uart_tx_gpio = 12,
                 .uart_rx_gpio = 13,
+                .dir_positive_level = false,
+                .hard_min_deg = -180.0f,
+                .hard_max_deg =  180.0f,
+                .default_min_deg = -100.0f,
+                .default_max_deg =  100.0f,
             },
             [AXIS_DEC] = {
                 .step_gpio = 15,
@@ -59,6 +42,11 @@ const MountProfile mount_profile = {
                 .uart_num = 2,
                 .uart_tx_gpio = 17,
                 .uart_rx_gpio = 18,
+                .dir_positive_level = true,
+                .hard_min_deg = -180.0f,
+                .hard_max_deg =  180.0f,
+                .default_min_deg = -150.0f,
+                .default_max_deg =  150.0f,
             },
         },
         .led_gpio = 5,

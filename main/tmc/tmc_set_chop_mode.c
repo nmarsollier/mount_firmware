@@ -48,9 +48,20 @@ static esp_err_t tmc_set_gconf_spread(int axis, bool spread_cycle) {
     return ESP_FAIL;
 }
 
+static const char *chop_mode_name(TmcChopMode mode) {
+    if (mode == TMC_CHOP_SPREAD) {
+        return "SpreadCycle";
+    }
+    if (mode == TMC_CHOP_HYBRID) {
+        return "Hybrid";
+    }
+    return "StealthChop";
+}
+
 esp_err_t tmc2209_set_chop_mode(TmcChopMode mode)
 {
-    if (mode != TMC_CHOP_STEALTH && mode != TMC_CHOP_SPREAD) {
+    if (mode != TMC_CHOP_STEALTH && mode != TMC_CHOP_SPREAD
+        && mode != TMC_CHOP_HYBRID) {
         ESP_LOGE(TAG, "invalid chop mode %d", (int) mode);
         return ESP_ERR_INVALID_ARG;
     }
@@ -59,6 +70,9 @@ esp_err_t tmc2209_set_chop_mode(TmcChopMode mode)
         return ESP_FAIL;
     }
 
+    /* STEALTH and HYBRID both leave StealthChop enabled (en_SpreadCycle = 0); only
+     * SPREAD forces it.  STEALTH additionally clears TPWMTHRS so a prior hybrid
+     * threshold never leaks into pure-StealthChop tracking. */
     bool spread_cycle = (mode == TMC_CHOP_SPREAD);
     esp_err_t result = ESP_OK;
     for (size_t i = 0; i < TMC_AXIS_COUNT; i++) {
@@ -70,15 +84,21 @@ esp_err_t tmc2209_set_chop_mode(TmcChopMode mode)
             result = ESP_FAIL;
             break;
         }
+        if (mode == TMC_CHOP_STEALTH
+            && tmc_write_only_verified(i, TMC_REG_TPWMTHRS, 0) != ESP_OK) {
+            result = ESP_FAIL;
+            break;
+        }
     }
 
     if (result == ESP_OK) {
         tmc_chop_mode = mode;   /* verified on both axes */
-        ESP_LOGI(TAG, "chop mode set to %s on both axes",
-                 spread_cycle ? "SpreadCycle" : "StealthChop");
+        if (mode == TMC_CHOP_STEALTH) {
+            tmc_hybrid_threshold = 0;
+        }
+        ESP_LOGI(TAG, "chop mode set to %s on both axes", chop_mode_name(mode));
     } else {
-        ESP_LOGE(TAG, "chop mode switch to %s failed — not trusted",
-                 spread_cycle ? "SpreadCycle" : "StealthChop");
+        ESP_LOGE(TAG, "chop mode switch to %s failed — not trusted", chop_mode_name(mode));
         /* A partially-applied switch leaves one driver's GCONF changed and the
          * other's unchanged.  Invalidate the microstep cache so no motion is
          * planned against an inconsistent pair. */

@@ -361,6 +361,22 @@ comandos exactos y sus resultados, distinguiendo validacion enfocada de validaci
 regresion. El **propietario** ejecuta las suites completas de regresion en la aceptacion de cada
 checkpoint y en la integracion final. Ver `docs/VALIDATION.md`.
 
+### MA10 — restriccion de validacion obligatoria (intermedia)
+
+Durante los checkpoints intermedios de MA10 (CP1–CP6) **queda prohibido** para el agente ejecutar
+la suite host completa (`python3 -m unittest discover`), los targets que impliquen la suite completa,
+o el descubrimiento de tests sin restriccion — en H300 o en cualquier otro perfil. Solo se permite:
+compilar el codigo afectado; ejecutar tests individuales o modulos **directamente** afectados por el
+cambio; ejecutar regresiones especificas que reproduzcan un defecto demostrado; y validar perfiles
+adicionales solo cuando el cambio sea dependiente del perfil. No se repiten tests independientes del
+perfil entre perfiles, ni se re-ejecutan tests ya exitosos tras cambios no relacionados. La **regresion
+completa queda diferida a CP7** y requiere autorizacion expresa del propietario; completar un
+checkpoint no autoriza una campana de regresion. Antes de ejecutar, identificar el conjunto minimo de
+tests y usar los mecanismos de seleccion enfocados del runner; si la ejecucion enfocada no es posible
+con el tooling existente, reportar la limitacion en lugar de lanzar la suite completa. Esta restriccion
+prevalece sobre cualquier instruccion anterior que dispare una regresion completa durante los
+checkpoints intermedios de MA10.
+
 ## Convenciones de Codigo
 
 - **Lenguaje**: C (no C++)

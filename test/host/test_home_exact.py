@@ -1,16 +1,40 @@
-"""Host tests — HOME lands exactly on the origin from any reachable position.
+"""Host tests — HOME returns to the origin (MA10 High model + Fine correction).
 
-HOME requests the slew ceiling; the primary displacement is followed by an internal
-fine correction at the finest resolution (MRES 128) that removes the residual, so the
-origin is reached exactly.  An odd position is not representable even at MRES 128 and
-must be rejected, not silently quantized.
+HOME (SLEW_TO 0,0) runs the bulk of the move at the High resolution with the hybrid chopper,
+then applies a residual correction at the existing Fine configuration to land on the
+Fine-representable destination.  The origin is reached exactly whenever it is representable from
+the start position; otherwise HOME lands on the nearest Fine-lattice position without fabricating
+a false origin.  HOME never rejects a reachable request.
 """
 import unittest
 
-from harness import Harness, STATUS_READY, STATUS_SLEWING, STATUS_TRACKING
+from harness import Harness, STATUS_READY, STATUS_SLEWING, STATUS_TRACKING, CHOP_HYBRID
 
 MOTOR_OK = 0
 MOTOR_ERR_NOT_READY = 3
+
+# Operational limits installed by the harness (host_main.c).
+RA_LO_DEG, RA_HI_DEG = -100.0, 100.0
+DEC_LO_DEG, DEC_HI_DEG = -150.0, 150.0
+
+
+def _round_to_multiple(v, m):
+    mag = abs(v)
+    q = mag // m
+    if (mag % m) * 2 >= m:
+        q += 1
+    res = q * m
+    return -res if v < 0 else res
+
+
+def _reachable(distance, quantum, lo, hi, start):
+    snapped = _round_to_multiple(distance, quantum)
+    dest = start + snapped
+    if dest > hi:
+        snapped = ((hi - start) // quantum) * quantum
+    elif dest < lo:
+        snapped = -(((start - lo) // quantum) * quantum)
+    return snapped
 
 
 class HomeExactTests(unittest.TestCase):
@@ -20,6 +44,9 @@ class HomeExactTests(unittest.TestCase):
 
     def setUp(self):
         self.h.reset()
+
+    def _canonical(self, deg):
+        return self.h.lib.host_deg_to_steps(deg)
 
     def _home_and_assert_origin(self, ra, dec):
         h = self.h
@@ -32,79 +59,85 @@ class HomeExactTests(unittest.TestCase):
         self.assertEqual(h.lib.host_dec_steps(), 0, "DEC must return exactly to HOME")
         self.assertEqual(h.lib.host_position_uncertain(), 0)
 
-    def test_home_exact_from_even_not_nominal_multiple(self):
-        # Even positions that are not multiples of the nominal HOME quantum force
-        # HOME to refine the resolution (finer quantum) to land exactly on zero.
-        for ra, dec in ((2, 6), (10, 14), (22, -10), (-2, -18)):
+    def test_home_exact_from_high_grid_multiple(self):
+        q = self.h.high_quantum()
+        for ra, dec in ((q, 0), (2 * q, -q), (0, 3 * q)):
             self._home_and_assert_origin(ra, dec)
-
-    def test_home_exact_from_mixed_ra_dec_requirements(self):
-        # RA needs a refinement, DEC is already on the nominal grid.
-        self._home_and_assert_origin(2, 0)
-        self._home_and_assert_origin(0, 6)
 
     def test_home_from_origin_is_noop(self):
         self._home_and_assert_origin(0, 0)
 
-    def test_short_slew_then_home_exact(self):
-        # Full sequence without injecting a position: a short triangular slew lands
-        # on its own grid, then HOME must return exactly to zero from there.
+    def test_home_off_fine_grid_start_lands_on_fine_lattice(self):
+        # A start off the Fine grid (only reachable by re-referencing, never by real motion)
+        # cannot reach the exact origin: HOME lands on the nearest Fine-lattice position and
+        # never fabricates a false origin.
+        h = self.h
+        q = self.h.high_quantum()
+        fine_q = h.canonical_microsteps() // h.fine_mres()
+        if q <= fine_q:
+            self.skipTest("Fine and High grids coincide")
+        start = q + 1   # off both the High and Fine grids
+        expected = start + _reachable(-start, fine_q, self._canonical(RA_LO_DEG),
+                                      self._canonical(RA_HI_DEG), start)
+        h.lib.host_set_ra_steps(start)
+        self.assertEqual(h.lib.host_slew_to(0.0, 0.0, 1), 0)
+        h.wait_status(STATUS_READY, timeout=30.0)
+        h.lib.host_wait_idle()
+        self.assertEqual(h.lib.host_ra_steps(), expected,
+                         "HOME must land on the nearest Fine-lattice position, not a false origin")
+        self.assertEqual(h.lib.host_dec_steps(), 0)
+        self.assertEqual(h.lib.host_position_uncertain(), 0)
+
+    def test_home_fine_corrects_fine_grid_offset(self):
+        # A start offset from the High grid by a Fine-quantum multiple (the residual real Fine
+        # continuous motion leaves behind) is corrected to the exact origin by the final
+        # Fine-resolution move.
+        h = self.h
+        q = self.h.high_quantum()
+        fine_q = h.canonical_microsteps() // h.fine_mres()
+        if q <= fine_q:
+            self.skipTest("Fine and High grids coincide")
+        start = q + fine_q   # a High-grid point plus one Fine quantum
+        h.lib.host_set_ra_steps(start)
+        self.assertEqual(h.lib.host_slew_to(0.0, 0.0, 1), 0)
+        h.wait_status(STATUS_READY, timeout=30.0)
+        h.lib.host_wait_idle()
+        self.assertEqual(h.lib.host_ra_steps(), 0,
+                         "HOME must correct the Fine-grid offset to the exact origin")
+        self.assertEqual(h.lib.host_dec_steps(), 0)
+        self.assertEqual(h.lib.host_position_uncertain(), 0)
+
+    def test_short_slew_then_home(self):
         h = self.h
         self.assertEqual(h.lib.host_slew_to(0.5, 0.0, 1), 0)
-        h.wait_status(STATUS_SLEWING)
         h.wait_status(STATUS_READY, timeout=15.0)
         h.lib.host_wait_idle()
-
         self.assertEqual(h.lib.host_slew_to(0.0, 0.0, 2), 0)
         h.wait_status(STATUS_READY, timeout=30.0)
         h.lib.host_wait_idle()
-        self.assertEqual(h.lib.host_ra_steps(), 0, "RA must return exactly to HOME after a slew")
-        self.assertEqual(h.lib.host_dec_steps(), 0, "DEC must return exactly to HOME after a slew")
+        self.assertEqual(h.lib.host_ra_steps(), 0,
+                         "HOME after a High-grid slew must return exactly to the origin")
+        self.assertEqual(h.lib.host_dec_steps(), 0)
         self.assertEqual(h.lib.host_position_uncertain(), 0)
 
-    def test_home_odd_position_rejected(self):
-        # An odd canonical position is not representable even at MRES 128: HOME
-        # must reject it safely, leaving the counters unchanged and the mount READY.
+    def test_home_large_distance_uses_hybrid_chopper(self):
         h = self.h
-        h.lib.host_set_ra_steps(1)
-        self.assertNotEqual(h.lib.host_slew_to(0.0, 0.0, 1), 0,
-                            "an odd position must be rejected")
-        self.assertEqual(h.lib.host_ra_steps(), 1, "no partial trajectory may be published")
-        self.assertEqual(h.lib.host_status(), STATUS_READY, "mount must return to READY after rejection")
-
-    def test_home_large_distance_uses_slew_chopper_and_lands_exact(self):
-        # A large HOME displacement uses the fixed Slew chopper policy (SpreadCycle), and
-        # still lands exactly on the origin.  The position is quantized to the even
-        # canonical grid so every profile can represent it.
-        h = self.h
+        q = self.h.high_quantum()
         steps = round(12.0 / h.deg_per_step())
-        if steps % 2 != 0:
-            steps += 1
+        steps -= steps % q   # an exact multiple of the High quantum
         h.lib.host_set_ra_steps(steps)
         self.assertEqual(h.lib.host_slew_to(0.0, 0.0, 1), 0)
-        self.assertEqual(h.lib.host_chop_mode(), 1, "large HOME must use SpreadCycle")
+        self.assertEqual(h.lib.host_chop_mode(), CHOP_HYBRID,
+                         "HOME must use the hybrid chopper")
         h.wait_status(STATUS_READY, timeout=60.0)
         h.lib.host_wait_idle()
         self.assertEqual(h.lib.host_ra_steps(), 0, "RA must return exactly to HOME")
         self.assertEqual(h.lib.host_dec_steps(), 0, "DEC must return exactly to HOME")
         self.assertEqual(h.lib.host_position_uncertain(), 0)
 
-    def test_home_short_distance_uses_slew_chopper_and_lands_exact(self):
-        # MA09 CP5: the Slew configuration is always SpreadCycle, independent of distance; a
-        # short HOME still lands exactly on the origin via the final Fine correction.
-        h = self.h
-        h.lib.host_set_ra_steps(2)   # a couple of canonical steps
-        self.assertEqual(h.lib.host_slew_to(0.0, 0.0, 1), 0)
-        self.assertEqual(h.lib.host_chop_mode(), 1, "Slew must use SpreadCycle")
-        h.wait_status(STATUS_READY, timeout=30.0)
-        h.lib.host_wait_idle()
-        self.assertEqual(h.lib.host_ra_steps(), 0)
-        self.assertEqual(h.lib.host_dec_steps(), 0)
-        self.assertEqual(h.lib.host_position_uncertain(), 0)
+    # ── SET_HOME (unchanged reference-establishment semantics) ──
 
     def test_set_home_rejected_while_slewing(self):
-        # SET_HOME requires REST (D28/C.6, E503): during SLEWING it is rejected without
-        # stopping the active operation or re-referencing the position.
         h = self.h
         h.lib.host_slew_to(20.0, 0.0, 1)
         h.wait_status(STATUS_SLEWING)
@@ -114,8 +147,6 @@ class HomeExactTests(unittest.TestCase):
         h.lib.host_wait_idle()
 
     def test_set_home_from_rest_references_origin(self):
-        # SET_HOME from REST re-references the current position to the origin and clears
-        # position uncertainty (D25/C.6).
         h = self.h
         h.lib.host_set_ra_steps(100)
         h.lib.host_set_dec_steps(-50)
@@ -125,9 +156,6 @@ class HomeExactTests(unittest.TestCase):
         self.assertEqual(h.lib.host_position_uncertain(), 0)
 
     def test_set_home_rejected_while_tracking(self):
-        # SET_HOME requires REST (E503/E505): during TRACKING it is rejected without
-        # terminating the session or re-referencing the position.  A zero-base-velocity
-        # maintained session is used so the executed position stays deterministic.
         h = self.h
         h.lib.host_set_ra_steps(40)
         h.lib.host_set_dec_steps(-30)
@@ -142,11 +170,9 @@ class HomeExactTests(unittest.TestCase):
         h.lib.host_wait_idle()
 
     def test_set_home_recovery_from_position_uncertain(self):
-        # SET_HOME is the explicit recovery from an established position_uncertain condition
-        # while REST and without an active fault (E505/D25).
         h = self.h
-        h.lib.host_update_power(0)   # power loss sets position_uncertain
-        h.lib.host_update_power(1)   # recover to READY (position_uncertain persists)
+        h.lib.host_update_power(0)
+        h.lib.host_update_power(1)
         self.assertEqual(h.lib.host_status(), STATUS_READY)
         self.assertEqual(h.lib.host_position_uncertain(), 1)
         self.assertEqual(h.lib.host_set_home(), MOTOR_OK)

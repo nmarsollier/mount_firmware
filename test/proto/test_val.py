@@ -1,4 +1,4 @@
-"""VAL — Public contract, invalid inputs and observable errors (MOUNT v4).
+"""VAL — Public contract, invalid inputs and observable errors (MOUNT v6).
 
 Each negative test establishes the applicable precondition and asserts the exact
 approved result code, never just "any rejection" (E497/E498).  Result codes:

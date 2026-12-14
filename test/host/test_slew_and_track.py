@@ -122,12 +122,11 @@ class SlewAndTrackTests(unittest.TestCase):
 
     def test_invalid_tracking_params_rejected(self):
         h = self.h
-        # A non-finite or ceiling-exceeding tracking velocity is rejected before any
-        # side effect (the fixed configuration selection is firmware-owned, so there is no
-        # caller-owned selection input to reject).
+        # A non-finite tracking velocity is rejected before any side effect (the fixed
+        # configuration selection is firmware-owned, so there is no caller-owned selection input
+        # to reject).  A finite ceiling-exceeding velocity is saturated, never rejected (MA10).
         self.assertEqual(self._sat(5.0, 0.0, float("nan"), 0.0, 1), MOTOR_ERR_OUT_OF_RANGE)
         self.assertEqual(self._sat(5.0, 0.0, float("inf"), 0.0, 1), MOTOR_ERR_OUT_OF_RANGE)
-        self.assertEqual(self._sat(5.0, 0.0, 5.0, 0.0, 1), MOTOR_ERR_OUT_OF_RANGE)
         # No movement or configuration side effect.
         self.assertEqual(h.lib.host_status(), STATUS_READY)
         self.assertEqual(h.lib.host_ra_steps(), 0)
@@ -204,10 +203,10 @@ class SlewAndTrackTests(unittest.TestCase):
         # fixed Slew MRES so the tracking establishment performs a real (and
         # failable) MRES switch after the injection is armed.
         h = self.h
-        max_slew = h.lib.host_max_slew_dps()
-        accel = h.lib.host_slew_accel_dps2()
-        primary_mres = h.slew_mres()
-        track_mres = h.dynamic_mres()
+        max_slew = h.lib.host_high_velocity_dps()
+        accel = h.lib.host_continuous_accel_dps2()
+        primary_mres = h.high_mres()
+        track_mres = h.high_mres()
         if track_mres == primary_mres:
             self.skipTest("continuous MRES equals the primary MRES: no transition switch")
         primary_q = h.canonical_microsteps() // primary_mres
@@ -223,7 +222,7 @@ class SlewAndTrackTests(unittest.TestCase):
         t = self._canonical(target_deg)
         lo = self._canonical(RA_LO_DEG)
         hi = self._canonical(RA_HI_DEG)
-        definitive = _reachable(t, 2, lo, hi, 0)
+        definitive = _reachable(t, primary_q, lo, hi, 0)
         self.assertEqual(_reachable(t, primary_q, lo, hi, 0), definitive,
                          "fixture: the primary must land on the definitive grid")
 

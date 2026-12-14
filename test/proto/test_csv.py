@@ -1,4 +1,4 @@
-"""Malformed request lines — structural rejection (CSV framing + parser, MOUNT v4).
+"""Malformed request lines — structural rejection (CSV framing + parser, MOUNT v6).
 
 The firmware parses each line strictly: a malformed request — wrong arity, a
 non-numeric or overflowing field, an unknown command or enum value, a negative/

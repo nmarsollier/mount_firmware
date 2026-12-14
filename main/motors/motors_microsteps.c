@@ -1,9 +1,9 @@
 /* Motors - motors_microsteps.c
  *
- * Physical microstep resolution application and the chopper mode application —
- * two independent concerns.  The resolution is fixed per mechanical configuration
- * (Fine/Dynamic/Slew); the chopper mode follows the configuration (StealthChop for
- * Fine/Dynamic, SpreadCycle for Slew) and is applied independently of the resolution.
+ * Physical microstep resolution application and the chopper mode application — two independent
+ * concerns.  The resolution is fixed per mechanical configuration (Fine/High); the chopper mode
+ * follows the configuration (StealthChop for Fine, hardware-controlled hybrid for High) and is
+ * applied independently of the resolution.
  *
  * The step counters stay in canonical units (MOTORS_AXIS_CANONICAL_MICROSTEPS); the
  * generator emits physical pulses through motors_steps_per_pulse().  The active
@@ -19,6 +19,14 @@
 #include "esp_log.h"
 
 static const char *TAG = "MOTORS_MICROSTEPS";
+
+/* A supported physical resolution is a power of two within the motors range that divides the
+ * canonical unit, so every emitted pulse advances an integer number of canonical steps. */
+bool motors_mres_supported(uint16_t microsteps) {
+    return microsteps >= MOTORS_MIN_MICROSTEPS && microsteps <= MOTORS_MAX_MICROSTEPS
+           && (microsteps & (microsteps - 1)) == 0
+           && (MOTORS_AXIS_CANONICAL_MICROSTEPS % microsteps) == 0;
+}
 
 /* Active microstep resolution on both drivers. */
 uint16_t motors_microsteps_active(void) {
@@ -105,10 +113,20 @@ bool motors_microsteps_apply(uint16_t microsteps) {
     return true;
 }
 
-/* Apply `mode` to both drivers; a no-op when already active. */
+/* Apply `mode` to both drivers; a no-op when already active.  The High/hybrid mode
+ * also programs TPWMTHRS from the profile's hybrid threshold RPM first. */
 bool motors_chop_apply(TmcChopMode mode) {
     if (mode == tmc2209_get_chop_mode()) {
         return true;
+    }
+
+    if (mode == TMC_CHOP_HYBRID) {
+        uint32_t tpwmthrs = motors_hybrid_tpwmthrs();
+        if (tpwmthrs == 0u || tmc2209_set_hybrid_threshold(tpwmthrs) != ESP_OK) {
+            ESP_LOGE(TAG, "hybrid threshold apply failed — hardware fault");
+            motors_enter_hardware_fault("hybrid threshold apply failed");
+            return false;
+        }
     }
 
     if (tmc2209_set_chop_mode(mode) != ESP_OK) {

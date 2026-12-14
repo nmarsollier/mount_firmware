@@ -1,7 +1,7 @@
-"""NVS/FLASH write validation — repeated persistent writes stay safe (MOUNT v4).
+"""NVS/FLASH write validation — repeated persistent writes stay safe (MOUNT v6).
 
 The historical test wrote the persisted site during active sidereal tracking to validate that
-the GPTimer ISR survives a FLASH write without losing steps.  In MOUNT v4 the persisted site
+the GPTimer ISR survives a FLASH write without losing steps.  In MOUNT v6 the persisted site
 was removed (site/time moved to the gateway, D08/D34) and the only persisted configuration
 write — CONFIG_LIMITS — is admitted only at REST (C.6), so no wire-reachable command issues a
 FLASH write concurrent with an active step stream.  The cache-safe-ISR-during-FLASH property is

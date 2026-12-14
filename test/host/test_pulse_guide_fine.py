@@ -27,7 +27,9 @@ MOTOR_ERR_OUT_OF_RANGE = 2
 CONFIG_FINE = 0
 
 GUIDE_DEFAULT_DPS = 0.25
-FINE_CEILING_DPS = 0.26
+# A guide magnitude that composes over the Fine ceiling of every profile (Fine effective velocity
+# is at most ~1.6 deg/s), so it is rejected without promotion or saturation.
+OVER_FINE_GUIDE_DPS = 2.0
 
 
 class PulseGuideFineTests(unittest.TestCase):
@@ -125,13 +127,9 @@ class PulseGuideFineTests(unittest.TestCase):
 
     # ── composed velocity over the Fine ceiling is rejected ────────────────
 
-    def test_guide_at_fine_ceiling_composes_over_and_rejected(self):
-        # +0.26 guide composes with +sidereal to ~0.264 > 0.26 → rejected.
-        self._assert_rejected(0, SIDEREAL_DPS, FINE_CEILING_DPS)
-
-    def test_guide_1_0_rejected_during_fine(self):
-        # A 1.0 deg/s guide composes to ~1.004 > 0.26 → rejected (never promoted/saturated).
-        self._assert_rejected(0, SIDEREAL_DPS, 1.0)
+    def test_guide_over_fine_ceiling_rejected(self):
+        # A 2.0 deg/s guide composes with +sidereal to ~2.0, above the Fine ceiling → rejected.
+        self._assert_rejected(0, SIDEREAL_DPS, OVER_FINE_GUIDE_DPS)
 
     # ── rejected replacement preserves a previously active valid guide ─────
 
@@ -141,7 +139,8 @@ class PulseGuideFineTests(unittest.TestCase):
         self.assertEqual(h.lib.host_motors_guide(0, 0.1, 1000), MOTOR_OK)  # valid guide
         self.assertEqual(h.lib.host_guiding(), 1)
         ra0 = h.lib.host_ra_steps()
-        self.assertEqual(h.lib.host_motors_guide(0, 1.0, 500), MOTOR_ERR_OUT_OF_RANGE)
+        above = self.h.fine_velocity_dps() + 0.5   # composes over the Fine ceiling
+        self.assertEqual(h.lib.host_motors_guide(0, above, 500), MOTOR_ERR_OUT_OF_RANGE)
         self.assertEqual(h.lib.host_guiding(), 1, "original guide preserved by rejected replacement")
         # The original correction still runs to its original expiry and displacement.
         h.wait_not_guiding(timeout=5.0)

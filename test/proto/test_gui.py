@@ -1,20 +1,20 @@
-"""GUI — timed corrections (PULSE_GUIDE, MOUNT v4).
+"""GUI — timed corrections (PULSE_GUIDE, MOUNT v6).
 
 PULSE_GUIDE is the signed-velocity timed correction on one axis, admitted while a maintained
 tracking session is active (D28).  Celestial direction (north/south/east/west) and guide-rate
 configuration moved to the gateway (D34); the firmware executes the explicit signed velocity.
 The per-axis active indicator (``pulse_guide_*_active``) replaces the removed ``guiding`` flag.
 
-MA09 CP2: ordinary sidereal tracking selects the Fine configuration (ceiling 0.26 deg/s), so a
-guide correction above the Fine ceiling is rejected.  These tests use a Fine-compatible guide
-velocity (GUIDE_DPS); a correction above the Fine ceiling is covered separately.
+MA10: ordinary sidereal tracking selects the Fine configuration, so a guide correction above
+the active Fine ceiling is rejected.  These tests use a Fine-compatible guide velocity
+(GUIDE_DPS); a correction above the Fine ceiling is covered separately.
 """
 import pytest
 
 from client import DeviceError, RESULT_INVALID_STATE, RESULT_OUT_OF_RANGE
 from conftest import wait_until
 
-GUIDE_DPS = 0.2  # Fine-compatible guide velocity (deg/s), below the Fine ceiling 0.26
+GUIDE_DPS = 0.2  # Fine-compatible guide velocity (deg/s), below the Fine ceiling
 
 
 @pytest.fixture(autouse=True)
@@ -84,20 +84,20 @@ def test_guide_without_tracking_rejected(proto):
     assert exc.value.code == RESULT_INVALID_STATE
 
 
-def test_guide_above_fine_ceiling_rejected(proto):
-    """A signed velocity above the Fine ceiling is rejected (OUT_OF_RANGE) during Fine
-    tracking; the correction is never silently saturated and never promotes the configuration."""
+def test_guide_above_fine_ceiling_rejected(proto, caps):
+    """A signed velocity above the active Fine ceiling is rejected (OUT_OF_RANGE) during Fine
+    tracking; the correction is never silently saturated and never changes the configuration."""
     _tracking(proto)
     with pytest.raises(DeviceError) as exc:
-        proto.pulse_guide("ra", 0.3, 100)
+        proto.pulse_guide("ra", caps["fine_velocity_dps"] * 1.5, 100)
     assert exc.value.code == RESULT_OUT_OF_RANGE
     proto.tracking_stop()
 
 
-def test_guide_velocity_above_ceiling_rejected(proto):
+def test_guide_velocity_above_ceiling_rejected(proto, caps):
     """A signed velocity above every configuration ceiling is rejected (OUT_OF_RANGE)."""
     _tracking(proto)
     with pytest.raises(DeviceError) as exc:
-        proto.pulse_guide("ra", 3.0, 100)
+        proto.pulse_guide("ra", caps["high_velocity_dps"] * 1.5, 100)
     assert exc.value.code == RESULT_OUT_OF_RANGE
     proto.tracking_stop()

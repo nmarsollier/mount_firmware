@@ -1,6 +1,7 @@
-"""STP — Stop and cancellation (STOP, MOUNT v4)."""
+"""STP — Stop and cancellation (STOP, MOUNT v6)."""
 import pytest
 
+from client import DeviceError, RESULT_INVALID_STATE
 from conftest import axis_position, wait_not_moving, wait_slewing, wait_until
 
 
@@ -64,15 +65,22 @@ def test_stop_preserves_position(proto):
         "a graceful STOP must keep the executed position exact"
 
 
-def test_stop_barrier_immediate_move(proto):
-    """A new finite operation can start immediately after a successful STOP (no settle delay).
-
-    STOP is a barrier: the motion task is already idle when the next command is admitted.
-    """
+def test_stop_controlled_deceleration_defers_next_op(proto):
+    """A STOP during a rapid slew installs a controlled deceleration (MA10 CP3), so a new finite
+    operation is rejected (INVALID_STATE) until the deceleration completes and the mount rests."""
     proto.slew_to(30.0, 0.0)
     wait_slewing(proto)
+    start = axis_position(proto)["ra_deg"]
+    wait_until(lambda: axis_position(proto)["ra_deg"], lambda p: p != start, 10,
+               "RA to actually move")
     proto.stop()
-    # No wait_not_moving here — STOP is a barrier, so the next slew runs cleanly.
+    # The controlled stop is still decelerating: a new finite operation is rejected, never
+    # silently overwriting the stopping trajectory.
+    with pytest.raises(DeviceError) as exc:
+        proto.slew_to(30.0, 0.0)
+    assert exc.value.code == RESULT_INVALID_STATE
+    wait_not_moving(proto)
+    # Once the controlled stop completes, a new finite operation runs cleanly.
     proto.slew_to(30.0, 0.0)
     wait_slewing(proto)
     proto.stop()

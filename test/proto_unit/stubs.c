@@ -26,21 +26,29 @@ const MountProfile mount_profile = {
     .ra_reference_offset_deg = 90.0f,
     .full_step_deg = 0.9f,
     .gear_ratio = 300.0f,
-    .max_slew_dps = 6.0f,
-    .max_continuous_dps = 2.5f,
-    .axes = {
-        [AXIS_RA] = {
-            .dir_positive_level = true,
-            .hard_min_deg = -180.0f, .hard_max_deg = 180.0f,
-            .default_min_deg = -100.0f, .default_max_deg = 100.0f,
+    .fine_mres = 32,
+    .fine_max_rpm = 80.0f,
+    .high_mres = 4,
+    .high_max_rpm = 500.0f,
+    .hybrid_threshold_rpm = 100.0f,
+    .max_transition_time_s = 2.0f,
+    .hardware = {
+        .axes = {
+            [AXIS_RA] = {
+                .step_gpio = 10, .dir_gpio = 9, .uart_num = 1,
+                .uart_tx_gpio = 12, .uart_rx_gpio = 13, .dir_positive_level = true,
+                .hard_min_deg = -180.0f, .hard_max_deg = 180.0f,
+                .default_min_deg = -100.0f, .default_max_deg = 100.0f,
+            },
+            [AXIS_DEC] = {
+                .step_gpio = 15, .dir_gpio = 7, .uart_num = 2,
+                .uart_tx_gpio = 17, .uart_rx_gpio = 18, .dir_positive_level = false,
+                .hard_min_deg = -180.0f, .hard_max_deg = 180.0f,
+                .default_min_deg = -150.0f, .default_max_deg = 150.0f,
+            },
         },
-        [AXIS_DEC] = {
-            .dir_positive_level = false,
-            .hard_min_deg = -180.0f, .hard_max_deg = 180.0f,
-            .default_min_deg = -150.0f, .default_max_deg = 150.0f,
-        },
+        .led_gpio = 5, .buzzer_gpio = 4, .irun = 15, .ihold = 8,
     },
-    .slew = { .accel_dps2 = 2.0f, .decel_dps2 = 2.0f },
 };
 
 /* ── call counters (asserted by the test driver) ────────────────── */
@@ -81,9 +89,36 @@ uint16_t motors_microsteps_active(void) {
     return 128;
 }
 
-float motors_effective_manual_dps(void) {
-    return 2.0f;
+float motors_continuous_accel_dps2(void) {
+    return 5.0f;
 }
+
+float motors_fine_velocity_dps(void) {
+    return 1.5f;
+}
+
+float motors_high_velocity_dps(void) {
+    return 10.0f;
+}
+
+float motors_fine_resolution_arcsec(void) {
+    return 0.3375f;
+}
+
+float motors_high_resolution_arcsec(void) {
+    return 2.7f;
+}
+
+int g_set_policy_calls = 0;
+static int s_policy = 0;
+
+void motors_set_startup_policy(int policy) {
+    g_set_policy_calls++;
+    s_policy = policy;
+}
+
+int stub_policy(void) { return s_policy; }
+void stub_policy_reset(void) { s_policy = 0; }
 
 bool motors_has_power(void) {
     return true;
@@ -196,6 +231,8 @@ bool motors_state_snapshot(motors_state_snapshot_t *out) {
     out->status = MOTORS_STATUS_READY;
     out->power = true;
     out->at_home = true;   /* ra_steps == 0 && dec_steps == 0 && !position_uncertain */
+    out->selected_policy = s_policy;
+    out->active_config = 2;   /* none */
     return true;
 }
 

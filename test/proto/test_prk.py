@@ -1,4 +1,4 @@
-"""PRK — Park, unpark and session close (PARK/UNPARK, MOUNT v4).
+"""PRK — Park, unpark and session close (PARK/UNPARK, MOUNT v6).
 
 Verifies the D28 PARKED admission table.  While PARKED every movement is rejected with
 INVALID_STATE; STOP and the read-only queries (CAPS/STATE/CONFIG_GET) remain available.

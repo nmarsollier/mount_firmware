@@ -79,6 +79,14 @@ bool curve_plan_finite(int64_t distance, double v_max, double a_accel,
 double curve_peak_velocity(int64_t distance, double v_max, double a_accel,
                            double a_decel);
 
+/* Plan a velocity transition from the instantaneous velocity v0_d1 (canonical steps per
+ * tick, Q) to v1_d1 (Q) at a constant acceleration magnitude d2_mag (Q, positive).  One segment
+ * for acceleration/deceleration in the same direction, two for a reversal through zero.  The
+ * first segment starts at v0_d1 so the transition is velocity-continuous at the replacement
+ * boundary; the generator continues at the terminal velocity after the curve. */
+bool curve_plan_velocity_transition(int64_t v0_d1, int64_t v1_d1, int64_t d2_mag,
+                                    curve_trajectory_t *traj);
+
 /* Raw integral (Q, relative to the start) at tick `t`: the finite-difference
  * sum of the segments, independent of the destination.  For t >= n_total the
  * result is the final integral `disp` (the deceleration is never extrapolated).
@@ -142,6 +150,8 @@ typedef struct {
     /* Motion source — finite trajectory or open-ended velocity. */
     bool running;                    /* a motion is active                */
     bool finite;                     /* true = trajectory, false = velocity */
+    bool transition;                 /* true = velocity transition (no destination snap) */
+    int64_t transition_d1;           /* terminal velocity (Q); 0 = controlled stop */
     curve_trajectory_t traj;         /* finite trajectory (finite), copied  */
     uint8_t seg;                     /* current segment index             */
     int64_t t;                       /* ticks consumed within segment     */
@@ -194,6 +204,13 @@ bool gen_axis_load_trajectory(gen_axis_t *ax, const curve_trajectory_t *traj,
 /* Load an open-ended constant velocity (tracking / MoveAxis), in steps/second.
  * Maintains position continuity.  Returns false on invalid input. */
 bool gen_axis_load_velocity(gen_axis_t *ax, double velocity, double h, uint32_t quantum);
+
+/* Load a velocity-transition curve (hot replacement): from the instantaneous executed motion
+ * state to the terminal velocity v1_d1 (Q).  v1_d1 == 0 is a controlled stop; a nonzero v1_d1
+ * continues at that velocity after the curve.  Preserves position continuity, pulse phase and a
+ * pending limit finish. */
+bool gen_axis_load_transition(gen_axis_t *ax, const curve_trajectory_t *traj,
+                              int64_t v1_d1, uint32_t quantum);
 
 /* Arm a PulseGuide correction.  A new guide replaces the previous one, keeping
  * the accrued displacement.  Returns false on overflow. */
@@ -251,6 +268,10 @@ typedef struct {
     uint32_t quantum;      /* canonical steps per emitted pulse     */
     int64_t dest_q;        /* Q: relative destination               */
     int64_t origin_q;      /* Q: desired position at motion start   */
+    int64_t d1;            /* Q: instantaneous displacement per tick (0 at rest) */
+    int64_t d2;            /* Q: current second difference (0 for an open velocity) */
+    bool transition;       /* the motion is a velocity-transition curve (not a Slew) */
+    int64_t transition_d1; /* Q: terminal velocity of an active transition (0 = stop) */
 } gen_axis_snapshot_t;
 
 /* Minimal diagnostic of the first latched generator fault, captured in the ISR
@@ -303,6 +324,15 @@ void gen_hw_clear_error(void);
 /* Load a motion on one axis.  Rejected while a fault is latched. */
 bool gen_hw_load_trajectory(int axis, const curve_trajectory_t *traj, uint32_t quantum);
 bool gen_hw_load_velocity(int axis, double velocity, double h, uint32_t quantum);
+bool gen_hw_load_transition(int axis, const curve_trajectory_t *traj,
+                            int64_t v1_d1, uint32_t quantum);
+
+/* Plan and install a velocity transition from the axis's instantaneous velocity (recovered with
+ * the finite-difference half-acceleration term) to v1_d1, atomically under the generator lock so
+ * the captured execution state and the installed curve refer to the same execution boundary.  A
+ * zero-length curve (already at the target velocity) installs an open-ended velocity instead.
+ * Returns false on invalid input or while faulted/in ERROR. */
+bool gen_hw_transition_to(int axis, int64_t v1_d1, int64_t d2_mag, uint32_t quantum);
 
 /* Arm a PulseGuide correction on one axis.  Rejected while a fault is latched. */
 bool gen_hw_guide(int axis, int64_t guide_d1, int64_t duration);
@@ -439,31 +469,43 @@ MotorResultCode motors_motion_guide(int axis, float offset_dps, uint32_t duratio
 
 /* ── Unified continuous session ──────────────────────────────────────────── */
 
-/* Internal continuous-motion configuration (MA09).  Fine and Dynamic are internal
- * mechanical configurations of the existing TRACKING state, not additional public mount
- * states.  Each pins a fixed MRES and a fixed maximum effective velocity; the Dynamic
- * velocity ceiling reuses mount_profile.max_continuous_dps. */
+/* Internal continuous-motion configurations (MA10).  Fine and High are internal mechanical
+ * configurations of the existing TRACKING state, not additional public mount states.  Each
+ * pins a fixed MRES and a fixed effective velocity ceiling derived from the centralized
+ * capability calculation; Fine uses StealthChop, High the hybrid chopper. */
 typedef enum {
     CONTINUOUS_CONFIG_FINE = 0,     /* finest resolution, low-speed tracking   */
-    CONTINUOUS_CONFIG_DYNAMIC = 1,  /* high-speed continuous tracking          */
+    CONTINUOUS_CONFIG_HIGH = 1,     /* high-speed continuous tracking (hybrid) */
 } continuous_config_t;
 
-/* Select and apply the fixed configuration's resolution and StealthChop, apply the
- * generator limits, and mark the session admitted with `config`.  `maintained` selects the
- * D23 lifecycle: a maintained session survives a temporary zero effective velocity, a
- * MoveAxis-initiated session ends once its last correction ends.  The resolution and
- * configuration are fixed for the session; the authoritative base and manual components are
- * reset.  The caller holds the control mutex. */
+/* The panel's startup policy for a new continuous session from REST.  Distinct from the
+ * active configuration: the Fine policy may still start a High session when the initial
+ * velocity exceeds Fine, while the High policy always starts High. */
+typedef enum {
+    CONTINUOUS_POLICY_FINE = 0,     /* start Fine if the initial velocity fits, else High */
+    CONTINUOUS_POLICY_HIGH = 1,     /* always start High, whatever the initial velocity     */
+} continuous_policy_t;
+
+/* Select and apply the fixed configuration's resolution and chopper (StealthChop for Fine,
+ * hybrid for High), apply the generator limits, and mark the session admitted with `config`.
+ * `maintained` selects the D23 lifecycle.  The resolution and configuration are fixed for the
+ * session; the authoritative base and manual components are reset.  The caller holds the
+ * control mutex. */
 bool motors_continuous_begin(bool maintained, continuous_config_t config);
 
 /* Read-only observability (tests/diagnostics): the active continuous configuration, or -1
  * when no continuous session is admitted. */
 int motors_continuous_config(void);
 
-/* Perform a safe Fine-to-Dynamic promotion (D-MA09-01 §11).  The caller holds the control mutex
- * and has verified the base fits Dynamic but not Fine.  Exposed for the host test harness's
- * deterministic limit-injection coverage. */
-MotorResultCode motors_continuous_promote(float base_ra, float base_dec);
+/* Set/read the continuous startup policy (Fine default).  A policy change never reconfigures
+ * an active session — it only affects the next session started from REST. */
+void motors_continuous_set_policy(continuous_policy_t policy);
+int motors_continuous_policy(void);
+
+#ifdef HOST_TEST
+/* Host-test observability: the instantaneous executed continuous velocity (deg/s). */
+float motors_exec_velocity_dps(int axis);
+#endif
 
 /* Admit a continuous session: wait for safe rest, select the fixed configuration resolution and
  * publish the complete initial candidate (base + manual) in one atomic step.  `maintained`
@@ -543,6 +585,15 @@ void motors_motion_stop(void);
 /* Close admission, abort motion and wait for confirmed rest. */
 MotorResultCode motors_stop_and_wait(void);
 
+/* True when the STOP command should cancel with a controlled stop (a running finite slew or a
+ * running rapid continuous velocity). */
+bool motors_rapid_motion_active(void);
+/* Install a controlled stop for rapid motion: a deceleration curve to zero on rapid axes, a direct
+ * zero on fine axes, cancelling the operation objective.  Returns without waiting for rest; the
+ * coordinator finalizes.  Returns false when any installation fails (a fault/ERROR already latched),
+ * so the caller falls back to the immediate protective stop.  The caller holds the control mutex. */
+bool motors_controlled_stop(void);
+
 /* Bounded wait for the generator to reach mathematical and electrical rest. */
 bool motors_wait_generator_rest(void);
 
@@ -578,6 +629,12 @@ uint32_t motors_steps_per_pulse(void);
  * source of truth for the pulse-budget formula. */
 bool motors_microsteps_fits(double max_speed_dps, uint16_t microsteps);
 
+/* True when `microsteps` is a supported physical resolution: a power of two within the
+ * motors range (MOTORS_MIN..MAX_MICROSTEPS) that divides the canonical unit, so every
+ * emitted pulse advances an integer number of canonical steps.  Shared by the fixed-config
+ * validation and the MA10 capability calculation. */
+bool motors_mres_supported(uint16_t microsteps);
+
 /* ── Pure mechanical-capability cores (parameterized by scale) ─────────────
  *
  * These share the pulse-budget and MRES computation between the admission check and the
@@ -598,33 +655,64 @@ bool motors_microsteps_fits_for(double max_speed_dps, double steps_per_dps,
  * motors_microsteps_fits_for so it is always admissible).  0 for an invalid scale/resolution. */
 double motors_pulse_budget_dps(double steps_per_dps, uint16_t microsteps);
 
-/* Effective manual capability for explicit static mechanical parameters (pure; host-testable).
- * `dynamic_mres` is the fixed Dynamic resolution; the pulse-budget term is evaluated at that
- * resolution.  The public query motors_effective_manual_dps() passes the live mount_profile. */
-float motors_effective_manual_dps_for(float max_manual_dps, float max_continuous_dps,
-                                      uint16_t dynamic_mres,
-                                      double gear_ratio, double full_step_deg);
-
-/* ── Fixed mechanical configurations (MA09) ───────────────────────────────── */
-
-/* Validate a fixed-configuration tuple against the supported-resolution, pulse-budget and
- * consistency constraints (pure; host-testable with synthetic values).  `dynamic_max_dps` and
- * `slew_max_dps` are the existing max_continuous_dps and max_slew_dps ceilings. */
-bool motors_fixed_config_validate_for(uint16_t fine_mres, float fine_max_dps,
-                                      uint16_t dynamic_mres, uint16_t slew_mres,
-                                      float dynamic_max_dps, float slew_max_dps,
-                                      float max_manual_dps,
-                                      double gear_ratio, double full_step_deg);
-
-/* Validate the compiled profile's fixed configurations.  Returns false when the profile is
- * infeasible (motors_init refuses to operate). */
-bool motors_fixed_config_validate(void);
-
 /* Apply a microstep resolution to both drivers (no-op when already verified). */
 bool motors_microsteps_apply(uint16_t microsteps);
 
 /* Apply a chopper mode to both drivers (no-op when already verified). */
 bool motors_chop_apply(TmcChopMode mode);
+
+/* ── MA10 capability calculation ─────────────────────────────────────────── */
+
+/* Which constraint limits a derived capability.  Deterministic tie-break: MECH
+ * takes precedence over STEP, STEP over RPM — the more restrictive hardware
+ * constraint wins when two limits coincide. */
+typedef enum {
+    MOTORS_LIMIT_RPM = 1,    /* configured motor RPM ceiling binds            */
+    MOTORS_LIMIT_STEP = 2,   /* STEP-generation budget binds                 */
+    MOTORS_LIMIT_MECH = 3,   /* independent mechanical restriction binds     */
+} motors_limit_factor_t;
+
+/* Derived effective capability of one configuration on one axis, from the MA10
+ * physical parameters.  Computed in double, reported as float; rpm_eff is kept
+ * double so the Fine/High ordering check is not shifted by float rounding. */
+typedef struct {
+    double rpm_eff;            /* effective motor RPM = min(config, STEP, mech) */
+    float velocity_dps;        /* effective axis velocity (deg/s)              */
+    float step_hz;             /* effective STEP frequency (Hz)                */
+    float resolution_arcsec;   /* nominal angular resolution (arcsec/pulse)    */
+    float budget_used;         /* step_hz / budget (0..1)                      */
+    motors_limit_factor_t limiting_factor; /* which constraint binds          */
+} motors_capability_t;
+
+/* Compute the effective capability of a single configuration from the MA10 physical
+ * parameters.  `v_mech_dps` is an independent mechanical velocity ceiling (deg/s):
+ * `0` means "no restriction", a positive finite value is applicable, and a negative or
+ * non-finite value is invalid input.  Returns false on invalid input (unsupported MRES,
+ * non-positive/non-finite scale or ceiling, or an invalid mechanical restriction), leaving
+ * *out untouched.  The reported velocity and STEP frequency are floats rounded
+ * conservatively (never exceeding their ceiling), since a double-to-float cast can otherwise
+ * round upward. */
+bool motors_capability_compute(double full_step_deg, double gear_ratio,
+                               uint16_t mres, double max_rpm,
+                               double v_mech_dps, double step_budget_hz,
+                               motors_capability_t *out);
+
+/* Validate a MA10 Fine/High parameter tuple: supported resolutions, High not finer
+ * than Fine, positive finite ceilings/threshold, and High effective capacity not below
+ * Fine effective capacity.  Reuses motors_capability_compute. */
+bool motors_fine_high_validate_for(uint16_t fine_mres, uint16_t high_mres,
+                                   float fine_max_rpm, float high_max_rpm,
+                                   float hybrid_threshold_rpm,
+                                   double gear_ratio, double full_step_deg);
+
+/* Validate the compiled profile's MA10 Fine/High parameters.  Read-only; not wired
+ * into startup admission during CP1 (the parameters are experimental). */
+bool motors_fine_high_validate(void);
+
+/* Compute the hybrid chopper threshold (TPWMTHRS) from the profile's nominal hybrid
+ * threshold RPM and full-step angle, using the nominal TMC2209 clock.  0 = invalid or
+ * unrepresentable. */
+uint32_t motors_hybrid_tpwmthrs(void);
 
 /* ── Position ────────────────────────────────────────────────────────────── */
 

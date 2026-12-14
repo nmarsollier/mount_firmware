@@ -1,4 +1,4 @@
-"""ACT — Absolute finite positioning and the SlewAndTrack composite (MOUNT v4).
+"""ACT — Absolute finite positioning and the SlewAndTrack composite (MOUNT v6).
 
 Relative movement was removed (D14): the gateway computes absolute destinations, so these
 tests exercise SLEW_TO signed absolute positioning on both axes and the SLEW_AND_TRACK

@@ -1,4 +1,4 @@
-"""STATE — the coherent snapshot the app serves to its clients (MOUNT v4).
+"""STATE — the coherent snapshot the app serves to its clients (MOUNT v6).
 
 STATE exposes executed mechanical positions, the continuous-session component
 indicators, the principal-operation lifecycle and the reference velocities.  It
@@ -63,6 +63,16 @@ def test_state_boot_id_matches_handshake(proto):
 def test_state_config_rev_is_int(proto):
     """STATE carries the persisted config revision as an integer."""
     assert isinstance(proto.state()["config_rev"], int)
+
+
+def test_state_fine_high_fields_present(proto):
+    """The MA10 Fine/High fields are reported, not guessed (selected policy, active
+    configuration, limited target and instantaneous executed velocity)."""
+    st = proto.state()
+    assert st["selected_policy"] in ("fine", "high")
+    assert st["active_config"] in ("fine", "high", "none")
+    for key in ("ra_limited_dps", "dec_limited_dps", "ra_exec_dps", "dec_exec_dps"):
+        assert isinstance(st[key], float), f"{key} not a float"
 
 
 @pytest.mark.modify_limits

@@ -59,6 +59,18 @@ MotorResultCode motors_stop(void) {
     bool had_op = (motors_state.status == MOTORS_STATUS_SLEWING
                    || motors_state.status == MOTORS_STATUS_TRACKING);
 
+    /* Rapid motion (a finite slew or a rapid continuous velocity) is cancelled with a controlled
+     * stop — a deceleration curve — that returns without waiting for physical rest; the
+     * coordinator finalizes once the stopping curves complete.  A failed installation falls
+     * through to the immediate barrier below.  Fine motion and idle keep the immediate barrier. */
+    if (motors_rapid_motion_active() && motors_controlled_stop()) {
+        if (had_op) {
+            motors_mark_termination_reason(MOTORS_TERM_STOPPED);
+        }
+        motors_control_unlock();
+        return MOTOR_OK;
+    }
+
     MotorResultCode rc = motors_stop_and_wait();
     if (rc != MOTOR_OK) {
         /* A fault/ERROR during STOP must not be overwritten by an ordinary STOPPED outcome:

@@ -1,11 +1,11 @@
-"""CAPS — device identity and capabilities for the gateway translation (MOUNT v5).
+"""CAPS — device identity and capabilities for the gateway translation (MOUNT v6).
 
 This is the ONE test that knows the specific mount it is validating: it checks
 every parameter the firmware declares against the independent expected values in
 profiles.py (``expected_profile``).  If the firmware reports a wrong capability or
 parameter this test fails — which is why it is never subject to capability-driven
 deselection, and why a wrongly-declared capability cannot silently hide a
-regression by excluding other tests.  MOUNT v5 exposes mechanical capabilities only
+regression by excluding other tests.  MOUNT v6 exposes mechanical capabilities only
 (D31): no gear reduction, full-step angle, canonical resolution, MRES or speed tables.
 """
 
@@ -21,7 +21,7 @@ def _assert_dict_close(got, want, label):
 
 def test_capabilities_identity(expected_profile, caps):
     """CAPS reports the profile's identity and protocol version."""
-    assert caps["proto"] == 5
+    assert caps["proto"] == 6
     assert caps["device_type"] == "mount"
     assert caps["name"] == expected_profile["name"]
     assert caps["device_id"] == expected_profile["device_id"]
@@ -40,18 +40,25 @@ def test_capabilities_reference_offset(expected_profile, caps):
                   expected_profile["ra_reference_offset_deg"], "ra_reference_offset_deg")
 
 
-def test_capabilities_speed_ceilings(expected_profile, caps):
-    """CAPS reports the finite, continuous and manual velocity ceilings."""
-    _assert_close(caps["max_slew_dps"], expected_profile["max_slew_dps"], "max_slew_dps")
-    _assert_close(caps["max_continuous_dps"],
-                  expected_profile["max_continuous_dps"], "max_continuous_dps")
-    _assert_close(caps["max_manual_dps"],
-                  expected_profile["max_manual_dps"], "max_manual_dps")
+def test_capabilities_fine_high_velocity(expected_profile, caps):
+    """CAPS reports the effective Fine/High continuous velocity ceilings (MA10)."""
+    _assert_close(caps["fine_velocity_dps"],
+                  expected_profile["fine_velocity_dps"], "fine_velocity_dps")
+    _assert_close(caps["high_velocity_dps"],
+                  expected_profile["high_velocity_dps"], "high_velocity_dps")
 
 
-def test_capabilities_slew_ramp(expected_profile, caps):
-    """CAPS reports the acceleration / deceleration ramp profile."""
-    _assert_dict_close(caps["slew"], expected_profile["slew"], "slew")
+def test_capabilities_fine_high_resolution(expected_profile, caps):
+    """CAPS reports the nominal Fine/High angular resolution (arcsec/pulse, MA10)."""
+    _assert_close(caps["fine_resolution_arcsec"],
+                  expected_profile["fine_resolution_arcsec"], "fine_resolution_arcsec")
+    _assert_close(caps["high_resolution_arcsec"],
+                  expected_profile["high_resolution_arcsec"], "high_resolution_arcsec")
+
+
+def test_capabilities_acceleration(expected_profile, caps):
+    """CAPS reports the derived symmetric acceleration (MA10)."""
+    _assert_close(caps["accel_dps2"], expected_profile["accel_dps2"], "accel_dps2")
 
 
 def test_capabilities_limits(expected_profile, caps):

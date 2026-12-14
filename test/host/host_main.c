@@ -63,6 +63,7 @@ void host_init(void) {
 void host_reset(void) {
     motors_stop_begin();
     motors_continuous_reset();
+    motors_continuous_set_policy(CONTINUOUS_POLICY_FINE);   /* tests start with the default policy */
     /* Clear the generator fault latch BEFORE waking the coordinator, so the previous
      * test's fault is not re-observed and re-latched during this reset (E471). */
     gen_hw_clear_fault();
@@ -145,6 +146,19 @@ double host_curve_peak_velocity(int64_t distance, double v_max, double a, double
     return curve_peak_velocity(distance, v_max, a, d);
 }
 
+/* Velocity-transition planner helper: returns the segment count (-1 on failure) and stores the
+ * total ticks and raw displacement via out-pointers. */
+int host_plan_transition(int64_t v0, int64_t v1, int64_t d2_mag,
+                         int64_t *n_total, int64_t *disp) {
+    curve_trajectory_t traj;
+    if (!curve_plan_velocity_transition(v0, v1, d2_mag, &traj)) {
+        return -1;
+    }
+    if (n_total) *n_total = traj.n_total;
+    if (disp) *disp = traj.disp;
+    return (int) traj.count;
+}
+
 /* Allowed physical microstep range (firmware-wide constants). */
 int host_microsteps_min(void) { return (int) MOTORS_MIN_MICROSTEPS; }
 int host_microsteps_max(void) { return (int) MOTORS_MAX_MICROSTEPS; }
@@ -158,38 +172,39 @@ int host_canonical_microsteps(void) {
 }
 
 
-/* Speed ceilings — read from the compiled profile so the contract test can
- * check the per-mount max speeds against the declared values. */
-float host_max_slew_dps(void) { return mount_profile.max_slew_dps; }
-float host_max_continuous_dps(void) { return mount_profile.max_continuous_dps; }
-float host_max_manual_dps(void) { return mount_profile.max_manual_dps; }
+/* MA10 Fine/High physical motion parameters (top-level on MountProfile). */
+int host_fine_mres(void) { return (int) mount_profile.fine_mres; }
+int host_high_mres(void) { return (int) mount_profile.high_mres; }
+float host_fine_max_rpm(void) { return mount_profile.fine_max_rpm; }
+float host_high_max_rpm(void) { return mount_profile.high_max_rpm; }
+float host_hybrid_threshold_rpm(void) { return mount_profile.hybrid_threshold_rpm; }
+float host_max_transition_time_s(void) { return mount_profile.max_transition_time_s; }
+float host_continuous_accel_dps2(void) { return motors_continuous_accel_dps2(); }
+float host_fine_velocity_dps(void) { return motors_fine_velocity_dps(); }
+float host_high_velocity_dps(void) { return motors_high_velocity_dps(); }
+float host_fine_resolution_arcsec(void) { return motors_fine_resolution_arcsec(); }
+float host_high_resolution_arcsec(void) { return motors_high_resolution_arcsec(); }
 
-/* Static effective manual capability — the production query (reads the compiled profile). */
-float host_effective_manual_dps(void) { return motors_effective_manual_dps(); }
-
-/* Parameterized effective-manual capability core (synthetic-profile regression tests). */
-float host_effective_manual_dps_for(float max_manual_dps, float max_continuous_dps,
-                                    uint16_t dynamic_mres, double gear_ratio,
-                                    double full_step_deg) {
-    return motors_effective_manual_dps_for(max_manual_dps, max_continuous_dps,
-                                           dynamic_mres, gear_ratio, full_step_deg);
+/* MA10 centralized capability calculation (parameterized; synthetic scenarios). */
+int host_capability_compute(double full_step_deg, double gear_ratio,
+                            int mres, double max_rpm,
+                            double v_mech_dps, double step_budget_hz,
+                            motors_capability_t *out) {
+    return motors_capability_compute(full_step_deg, gear_ratio, (uint16_t) mres,
+                                     max_rpm, v_mech_dps,
+                                     step_budget_hz, out) ? 1 : 0;
 }
 
-/* Fixed mechanical configurations (MA09) — profile values + the pure validation core. */
-int host_fine_mres(void) { return (int) mount_profile.fine_mres; }
-float host_fine_max_dps(void) { return mount_profile.fine_max_dps; }
-int host_dynamic_mres(void) { return (int) mount_profile.dynamic_mres; }
-int host_slew_mres(void) { return (int) mount_profile.slew_mres; }
-int host_fixed_config_validate(void) { return motors_fixed_config_validate() ? 1 : 0; }
-int host_fixed_config_validate_for(uint16_t fine_mres, float fine_max_dps,
-                                   uint16_t dynamic_mres, uint16_t slew_mres,
-                                   float dynamic_max_dps, float slew_max_dps,
-                                   float max_manual_dps, double gear_ratio,
-                                   double full_step_deg) {
-    return motors_fixed_config_validate_for(fine_mres, fine_max_dps, dynamic_mres,
-                                            slew_mres, dynamic_max_dps, slew_max_dps,
-                                            max_manual_dps, gear_ratio, full_step_deg)
-               ? 1 : 0;
+/* MA10 Fine/High validation (compiled profile + parameterized core). */
+int host_fine_high_validate(void) { return motors_fine_high_validate() ? 1 : 0; }
+int host_fine_high_validate_for(int fine_mres, int high_mres,
+                                float fine_max_rpm, float high_max_rpm,
+                                float hybrid_threshold_rpm,
+                                double gear_ratio, double full_step_deg) {
+    return motors_fine_high_validate_for((uint16_t) fine_mres, (uint16_t) high_mres,
+                                         fine_max_rpm, high_max_rpm,
+                                         hybrid_threshold_rpm,
+                                         gear_ratio, full_step_deg) ? 1 : 0;
 }
 
 /* Mechanical scale floats — for tests that must reproduce the selector's STEP
@@ -200,11 +215,11 @@ float host_full_step_deg(void) { return mount_profile.full_step_deg; }
 /* Per-axis mechanical envelope — asymmetric for BFT DEC [-135, 50]. */
 float host_hard_min_deg(int axis) {
     if (axis != AXIS_RA && axis != AXIS_DEC) return 0.0f;
-    return mount_profile.axes[axis].hard_min_deg;
+    return mount_profile.hardware.axes[axis].hard_min_deg;
 }
 float host_hard_max_deg(int axis) {
     if (axis != AXIS_RA && axis != AXIS_DEC) return 0.0f;
-    return mount_profile.axes[axis].hard_max_deg;
+    return mount_profile.hardware.axes[axis].hard_max_deg;
 }
 
 /* DIR polarity for an axis (1 = positive rotation is HIGH), from the profile. */
@@ -212,12 +227,8 @@ int host_dir_positive_level(int axis) {
     if (axis != AXIS_RA && axis != AXIS_DEC) {
         return -1;
     }
-    return mount_profile.axes[axis].dir_positive_level ? 1 : 0;
+    return mount_profile.hardware.axes[axis].dir_positive_level ? 1 : 0;
 }
-
-/* Slew acceleration/deceleration for the selected profile. */
-float host_slew_accel_dps2(void) { return mount_profile.slew.accel_dps2; }
-float host_slew_decel_dps2(void) { return mount_profile.slew.decel_dps2; }
 
 /* Flat snapshot of the compiled mount profile, so the profile-invariant tests
  * read every field they check through one ctypes Structure (no nested structs,
@@ -229,10 +240,6 @@ typedef struct {
     float ra_reference_offset_deg;
     float full_step_deg;
     float gear_ratio;
-    float max_slew_dps;
-    float max_continuous_dps;
-    float slew_accel_dps2;
-    float slew_decel_dps2;
     float ra_hard_min_deg, ra_hard_max_deg;
     float ra_default_min_deg, ra_default_max_deg;
     float dec_hard_min_deg, dec_hard_max_deg;
@@ -252,18 +259,14 @@ const ProfileSnapshot *host_profile_snapshot(void) {
     s.ra_reference_offset_deg = p->ra_reference_offset_deg;
     s.full_step_deg = p->full_step_deg;
     s.gear_ratio = p->gear_ratio;
-    s.max_slew_dps = p->max_slew_dps;
-    s.max_continuous_dps = p->max_continuous_dps;
-    s.slew_accel_dps2 = p->slew.accel_dps2;
-    s.slew_decel_dps2 = p->slew.decel_dps2;
-    s.ra_hard_min_deg = p->axes[AXIS_RA].hard_min_deg;
-    s.ra_hard_max_deg = p->axes[AXIS_RA].hard_max_deg;
-    s.ra_default_min_deg = p->axes[AXIS_RA].default_min_deg;
-    s.ra_default_max_deg = p->axes[AXIS_RA].default_max_deg;
-    s.dec_hard_min_deg = p->axes[AXIS_DEC].hard_min_deg;
-    s.dec_hard_max_deg = p->axes[AXIS_DEC].hard_max_deg;
-    s.dec_default_min_deg = p->axes[AXIS_DEC].default_min_deg;
-    s.dec_default_max_deg = p->axes[AXIS_DEC].default_max_deg;
+    s.ra_hard_min_deg = p->hardware.axes[AXIS_RA].hard_min_deg;
+    s.ra_hard_max_deg = p->hardware.axes[AXIS_RA].hard_max_deg;
+    s.ra_default_min_deg = p->hardware.axes[AXIS_RA].default_min_deg;
+    s.ra_default_max_deg = p->hardware.axes[AXIS_RA].default_max_deg;
+    s.dec_hard_min_deg = p->hardware.axes[AXIS_DEC].hard_min_deg;
+    s.dec_hard_max_deg = p->hardware.axes[AXIS_DEC].hard_max_deg;
+    s.dec_default_min_deg = p->hardware.axes[AXIS_DEC].default_min_deg;
+    s.dec_default_max_deg = p->hardware.axes[AXIS_DEC].default_max_deg;
     s.irun = p->hardware.irun;
     s.ihold = p->hardware.ihold;
     s.ra_step_gpio = p->hardware.axes[AXIS_RA].step_gpio;
@@ -297,9 +300,22 @@ int host_tracking_maintained(void) {
     return snap.tracking_maintained ? 1 : 0;
 }
 
-/* Active continuous configuration (MA09): 0 = Fine, 1 = Dynamic, -1 = no session. */
+/* Active continuous configuration (MA10): 0 = Fine, 1 = High, -1 = no session. */
 int host_continuous_config(void) {
     return motors_continuous_config();
+}
+
+/* Continuous startup policy (0 = Fine, 1 = High) — set/read for CP3 tests. */
+void host_continuous_set_policy(int policy) {
+    motors_continuous_set_policy((continuous_policy_t) policy);
+}
+int host_continuous_policy(void) {
+    return motors_continuous_policy();
+}
+
+/* Executed continuous velocity (deg/s) of one axis, from the acceleration-limiter ramp state. */
+float host_exec_velocity_dps(int axis) {
+    return motors_exec_velocity_dps(axis);
 }
 
 /* Per-axis observability from the coherent snapshot: the admitted effective velocity
@@ -348,15 +364,16 @@ int host_continuous_begin(void) {
     return rc == MOTOR_OK ? 1 : 0;
 }
 
-/* Begin a Dynamic maintained session with zero base velocity (test-only): a 1.0 deg/s base
- * selects Dynamic, then the base is re-zeroed so the session is idle but stays Dynamic (no
- * downgrade).  Bypasses the TRACKING state/position-uncertainty gate so composition tests
- * can establish a session after power/fault manipulation. */
+/* Begin a High maintained session with zero base velocity (test-only): a base above the Fine
+ * ceiling selects High, then the base is re-zeroed so the session is idle but stays High (no
+ * downgrade).  Bypasses the TRACKING state/position-uncertainty gate so composition tests can
+ * establish a session after power/fault manipulation. */
 int host_continuous_begin_dynamic(void) {
     if (!motors_control_lock()) {
         return 0;
     }
-    MotorResultCode rc = motors_continuous_start(true, 1.0f, 0.0f, 0.0f, 0.0f, 0);
+    MotorResultCode rc = motors_continuous_start(true, motors_high_velocity_dps() * 0.5f,
+                                                 0.0f, 0.0f, 0.0f, 0);
     if (rc == MOTOR_OK) {
         rc = motors_continuous_apply(0.0f, 0.0f, 0.0f, 0.0f);
     }
@@ -499,19 +516,6 @@ int host_force_limit_and_tracking_stop(int axis) {
     return pending ? (int) MOTOR_ERR_BUSY : (int) MOTOR_OK;
 }
 
-/* Test-only: atomically (under the control mutex) force a limit finish and run the Fine-to-Dynamic
- * promotion, so the coordinator cannot process the injected limit between the injection and the
- * promotion.  Returns the promotion result (BUSY when the limit-preserving stop defers). */
-int host_force_limit_and_promote(int axis) {
-    if (!motors_control_lock()) {
-        return (int) MOTOR_ERR_HARDWARE_ERROR;
-    }
-    gen_hw_force_limit_finish(axis);
-    MotorResultCode rc = motors_continuous_promote(1.0f, 0.0f);
-    motors_control_unlock();
-    return (int) rc;
-}
-
 /* Read the monotonic time source used by the authorization deadline (test observability). */
 int64_t host_time_now_us(void) {
     return esp_timer_get_time();
@@ -560,6 +564,10 @@ int host_microsteps_active(void) { return (int) motors_microsteps_active(); }
 
 /* Active chopper mode (0 = StealthChop, 1 = SpreadCycle). */
 int host_chop_mode(void) { return (int) tmc2209_get_chop_mode(); }
+
+/* Hybrid chopper threshold: active TPWMTHRS and the value derived from the profile. */
+int host_hybrid_threshold(void) { return (int) tmc2209_get_hybrid_threshold(); }
+int host_hybrid_tpwmthrs(void) { return (int) motors_hybrid_tpwmthrs(); }
 
 void host_update_power(int power_ok) { motors_update_power(power_ok ? true : false); }
 

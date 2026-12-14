@@ -20,10 +20,6 @@ class ProfileSnapshot(C.Structure):
         ("ra_reference_offset_deg", C.c_float),
         ("full_step_deg", C.c_float),
         ("gear_ratio", C.c_float),
-        ("max_slew_dps", C.c_float),
-        ("max_continuous_dps", C.c_float),
-        ("slew_accel_dps2", C.c_float),
-        ("slew_decel_dps2", C.c_float),
         ("ra_hard_min_deg", C.c_float),
         ("ra_hard_max_deg", C.c_float),
         ("ra_default_min_deg", C.c_float),
@@ -81,17 +77,11 @@ class ProfileInvariantTests(unittest.TestCase):
         self.assertTrue(math.isfinite(self.p.gear_ratio) and self.p.gear_ratio > 0,
                         "gear_ratio must be positive and finite")
 
-    def test_speeds_positive_finite(self):
-        self.assertTrue(math.isfinite(self.p.max_slew_dps) and self.p.max_slew_dps > 0,
-                        "max_slew_dps must be positive and finite")
-
-    def test_slew_ramp_valid(self):
-        self.assertTrue(
-            math.isfinite(self.p.slew_accel_dps2) and self.p.slew_accel_dps2 > 0,
-            "slew.accel_dps2 must be positive and finite")
-        self.assertTrue(
-            math.isfinite(self.p.slew_decel_dps2) and self.p.slew_decel_dps2 > 0,
-            "slew.decel_dps2 must be positive and finite")
+    def test_derived_acceleration_positive_finite(self):
+        # The finite/continuous acceleration is now the centrally derived magnitude.
+        accel = self.h.continuous_accel_dps2()
+        self.assertTrue(math.isfinite(accel) and accel > 0,
+                        "derived acceleration must be positive and finite")
 
     def test_mechanical_limits_ordered(self):
         self.assertTrue(

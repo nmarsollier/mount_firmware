@@ -24,6 +24,7 @@
 #define TMC_REG_IFCNT      0x02
 #define TMC_REG_IOIN       0x06
 #define TMC_REG_IHOLD_IRUN 0x10
+#define TMC_REG_TPWMTHRS   0x13
 #define TMC_REG_CHOPCONF   0x6C
 #define TMC_REG_DRV_STATUS 0x6F
 #define TMC_REG_PWMCONF    0x70
@@ -55,6 +56,9 @@ void tmc_uart_unlock(void);
 esp_err_t tmc_write_register(int axis, uint8_t reg, uint32_t value);
 esp_err_t tmc_read_register(int axis, uint8_t reg, uint32_t *value);
 
+/* Write a write-only register and verify acceptance via IFCNT (tmc_driver.c). */
+esp_err_t tmc_write_only_verified(int axis, uint8_t reg, uint32_t value);
+
 /* ── MRES conversion (tmc_driver.c) ────────────────────────── */
 
 bool tmc_microsteps_to_mres(uint16_t ms, uint8_t *mres);
@@ -74,6 +78,10 @@ extern uint16_t tmc_microsteps;
 /* Active chopper mode — written by tmc_configure_drivers() and
  * tmc2209_set_chop_mode(), read by tmc2209_get_chop_mode() (tmc_driver.c). */
 extern TmcChopMode tmc_chop_mode;
+
+/* Active hybrid threshold (TPWMTHRS) — written by tmc2209_set_hybrid_threshold()
+ * and cleared by tmc2209_set_chop_mode(TMC_CHOP_STEALTH); 0 = none (tmc_driver.c). */
+extern uint32_t tmc_hybrid_threshold;
 
 /* ── Init state (tmc_get_initialized.c) ────────────────────── */
 

@@ -1,4 +1,4 @@
-"""PHD2-style signed-correction sequence, mechanical form (MOUNT v4).
+"""PHD2-style signed-correction sequence, mechanical form (MOUNT v6).
 
 A calibration-like sequence of signed timed corrections (West/East on RA, North/South on DEC)
 is run over one maintained tracking session and asserted in degrees.  What is preserved from
@@ -18,7 +18,7 @@ import pytest
 from conftest import axis_position, wait_not_moving
 
 TRACK_DPS = 0.004        # a maintained-tracking base velocity small vs the guide (deg/s)
-GUIDE_VELOCITY = 0.2     # signed correction velocity (deg/s), Fine-compatible (ceiling 0.26)
+GUIDE_VELOCITY = 0.2     # signed correction velocity (deg/s), Fine-compatible
 PULSE_MS = 1000          # a duration large enough to measure the Fine-compatible correction
 
 

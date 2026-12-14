@@ -8,14 +8,12 @@ historical E512 manual+timed coexistence.
 """
 import pytest
 
-from client import DeviceError, RESULT_OUT_OF_RANGE
 from conftest import wait_until
 
-# Fine-compatible guide correction (deg/s): ordinary sidereal tracking selects Fine (ceiling
-# 0.26), so a timed correction above the Fine ceiling would be rejected.
+# Fine-compatible guide correction (deg/s): ordinary sidereal tracking selects Fine, so a timed
+# correction above the Fine ceiling (fine_velocity_dps) would be rejected.
 GUIDE_DPS = 0.2
-# Fine-compatible manual correction (deg/s) for manual admission inside a Fine session.  CP2 does
-# not saturate: a manual velocity above the Fine ceiling is rejected (migrated to saturation in CP3).
+# Fine-compatible manual correction (deg/s) for manual admission inside a Fine session.
 MANUAL_DPS = 0.2
 
 
@@ -95,38 +93,21 @@ def test_pulse_guide_expiry_preserves_tracking(proto, axis, key):
     proto.tracking_stop()
 
 
-def test_manual_above_fine_ceiling_saturated(proto):
+def test_manual_above_fine_ceiling_saturated(proto, caps):
     """A manual velocity above the Fine ceiling is saturated to the available capacity
-    (D-MA09-01), not rejected; the valid nonzero MoveAxis cancels the active timed correction.
-
-    CP3 saturation semantics.
-    """
+    (MA10 saturation), not rejected; the valid nonzero MoveAxis cancels the active timed
+    correction."""
     proto.tracking(0.004, 0.0)
     proto.pulse_guide("ra", GUIDE_DPS, 1000)
     assert proto.state()["pulse_guide_ra_active"] is True, "timed correction active first"
-    proto.move_axis("ra", 0.3)   # 0.004 + 0.3 > 0.26 -> saturated, admitted
+    proto.move_axis("ra", caps["fine_velocity_dps"] * 1.5)   # above the Fine ceiling -> saturated
     st = proto.state()
     assert st["state"] == "tracking"
     assert st["tracking_maintained"] is True, "maintained session preserved"
     assert st["pulse_guide_ra_active"] is False, "valid MoveAxis cancels the timed correction"
     assert st["move_axis_ra_active"] is True, "saturated manual applied"
-    proto.tracking_stop()
-
-
-def test_manual_above_independent_ceiling_rejected_preserves_guide(proto):
-    """A manual velocity above the independent manual ceiling (2.0) is rejected (OUT_OF_RANGE),
-    preserving the maintained session and the active timed correction."""
-    proto.tracking(0.004, 0.0)
-    proto.pulse_guide("ra", GUIDE_DPS, 1000)
-    assert proto.state()["pulse_guide_ra_active"] is True, "timed correction active first"
-    with pytest.raises(DeviceError) as exc:
-        proto.move_axis("ra", 3.0)   # above the independent manual ceiling 2.0
-    assert exc.value.code == RESULT_OUT_OF_RANGE
-    st = proto.state()
-    assert st["state"] == "tracking"
-    assert st["tracking_maintained"] is True, "maintained session preserved"
-    assert st["pulse_guide_ra_active"] is True, "timed correction preserved by rejected manual"
-    assert st["move_axis_ra_active"] is False, "no manual component applied"
+    assert abs(st["ra_velocity_dps"]) <= caps["fine_velocity_dps"] + 1e-6, \
+        "manual saturated to the Fine ceiling"
     proto.tracking_stop()
 
 

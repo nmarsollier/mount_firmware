@@ -1,4 +1,4 @@
-"""Host tests — unified continuous motion (ASTRO01.7.2, D15/D16/D22/D23/D29).
+"""Host tests — unified continuous motion (D15/D16/D22/D23/D29).
 
 The production motors layer composes one continuous velocity per axis as
 `effective = base + manual`, with the timed correction owned by the generator.  The
@@ -79,9 +79,9 @@ class UnifiedTrackingTests(unittest.TestCase):
 
         In the Dynamic configuration the pulse budget has headroom above the continuous
         ceiling (max_continuous_dps), so the ceiling is the binding rejection."""
-        return min(self._capacity(), self.h.lib.host_max_continuous_dps())
+        return min(self._capacity(), self.h.lib.host_high_velocity_dps())
 
-    def _rejecting_velocity(self):
+    def _above_ceiling_velocity(self):
         """2× the active capacity: a blunt rejection that exceeds every combination."""
         return self._capacity() * 2.0
 
@@ -121,7 +121,7 @@ class UnifiedTrackingTests(unittest.TestCase):
         # at the ceiling is admitted; one above it is rejected before any side effect.
         h = self.h
         self._begin()
-        ceiling = h.lib.host_max_continuous_dps()
+        ceiling = h.lib.host_high_velocity_dps()
         self.assertEqual(self._apply(ceiling, 0.0, 0.0, 0.0), MOTOR_OK)
         self._wait_move(0)
         self.assertEqual(self._apply(ceiling * 1.1, 0.0, 0.0, 0.0),
@@ -129,27 +129,27 @@ class UnifiedTrackingTests(unittest.TestCase):
 
     def test_reject_base_exceeding_capacity(self):
         self._begin()
-        v = self._rejecting_velocity()
+        v = self._above_ceiling_velocity()
         self.assertEqual(self._apply(v, 0.0, 0.0, 0.0), MOTOR_ERR_OUT_OF_RANGE)
 
     def test_reject_base_plus_manual_exceeding_capacity(self):
         self._begin()
         self.assertEqual(self._apply(0.1, 0.0, 0.0, 0.0), MOTOR_OK)
-        v = self._rejecting_velocity()
+        v = self._above_ceiling_velocity()
         self.assertEqual(self._set_manual(v - 0.1, 0.0), MOTOR_ERR_OUT_OF_RANGE)
 
     def test_reject_base_plus_timed_exceeding_capacity(self):
         self._begin()
         self.assertEqual(self._apply(0.1, 0.0, 0.0, 0.0), MOTOR_OK)
         self.assertEqual(self._guide(0, 0.1, 1000), MOTOR_OK)
-        v = self._rejecting_velocity()
+        v = self._above_ceiling_velocity()
         self.assertEqual(self._set_base(v - 0.1, 0.0), MOTOR_ERR_OUT_OF_RANGE)
 
     def test_reject_base_plus_manual_plus_timed_exceeding_capacity(self):
         self._begin()
         self.assertEqual(self._apply(0.1, 0.0, 0.0, 0.0), MOTOR_OK)
         self.assertEqual(self._guide(0, 0.1, 1000), MOTOR_OK)
-        v = self._rejecting_velocity()
+        v = self._above_ceiling_velocity()
         self.assertEqual(self._set_manual(v - 0.1, 0.0), MOTOR_ERR_OUT_OF_RANGE)
 
     # ── D22 discriminating fixtures ─────────────────────────────────────────
@@ -269,7 +269,7 @@ class UnifiedTrackingTests(unittest.TestCase):
         self.assertEqual(self._apply(0.0, 0.0, 0.0, 0.0), MOTOR_OK)
         self.assertEqual(self._guide(0, P, duration_ms), MOTOR_OK)
         ra0 = h.lib.host_ra_steps()
-        reject = self._rejecting_velocity()
+        reject = self._above_ceiling_velocity()
         self.assertEqual(self._guide(0, reject, 1000), MOTOR_ERR_OUT_OF_RANGE)
         self.assertEqual(h.lib.host_guiding(), 1,
                          "the previous correction must be preserved")
@@ -336,7 +336,7 @@ class UnifiedTrackingTests(unittest.TestCase):
         self.assertEqual(self._apply(0.1, 0.0, 0.0, 0.0), MOTOR_OK)  # RA 0.1 admitted
         self._wait_move(0)
 
-        v = self._rejecting_velocity()
+        v = self._above_ceiling_velocity()
         self.assertEqual(self._apply(0.3, v, 0.0, 0.0), MOTOR_ERR_OUT_OF_RANGE)
 
         # The rejected DEC component must not have been published.
@@ -379,16 +379,13 @@ class UnifiedTrackingTests(unittest.TestCase):
         # E456: a rejected initial manual candidate must preserve the motor configuration
         # (MRES/chopper), the movement state, the previously admitted components and the
         # generator state — the rejection happens before any side effect.  The stimulus is a
-        # manual velocity above the continuous ceiling (max_continuous_dps), which is genuinely
-        # invalid under the approved contract.
+        # non-finite manual velocity, which is genuinely invalid under the approved contract.
         h = self.h
         self.assertEqual(h.lib.host_status(), STATUS_READY)
         mres_before = h.lib.host_microsteps_active()
         chop_before = h.lib.host_chop_mode()
 
-        exceed = h.lib.host_max_continuous_dps() + 0.5   # above the continuous ceiling
-
-        self.assertEqual(self._begin_moveaxis(exceed, 0.0),
+        self.assertEqual(self._begin_moveaxis(float("nan"), 0.0),
                          MOTOR_ERR_OUT_OF_RANGE)
         self.assertEqual(h.lib.host_status(), STATUS_READY, "status unchanged")
         self.assertEqual(h.lib.host_microsteps_active(), mres_before, "MRES unchanged")

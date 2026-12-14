@@ -51,10 +51,10 @@ static const char *limits_namespace(void) {
  * per-axis and may be asymmetric.
  */
 static void limits_load_defaults(void) {
-    motors_state.limits.ra_min  = mount_profile.axes[AXIS_RA].default_min_deg;
-    motors_state.limits.ra_max  = mount_profile.axes[AXIS_RA].default_max_deg;
-    motors_state.limits.dec_min = mount_profile.axes[AXIS_DEC].default_min_deg;
-    motors_state.limits.dec_max = mount_profile.axes[AXIS_DEC].default_max_deg;
+    motors_state.limits.ra_min  = mount_profile.hardware.axes[AXIS_RA].default_min_deg;
+    motors_state.limits.ra_max  = mount_profile.hardware.axes[AXIS_RA].default_max_deg;
+    motors_state.limits.dec_min = mount_profile.hardware.axes[AXIS_DEC].default_min_deg;
+    motors_state.limits.dec_max = mount_profile.hardware.axes[AXIS_DEC].default_max_deg;
 }
 
 /* True when a full limit config is usable: finite, ordered, within the
@@ -70,10 +70,10 @@ static bool limits_are_valid(float ra_min, float ra_max,
     }
     /* Operational limits must stay inside the profile's per-axis mechanical
      * envelope (asymmetric, so compare against hard_min/hard_max directly). */
-    if (ra_min < mount_profile.axes[AXIS_RA].hard_min_deg
-        || ra_max > mount_profile.axes[AXIS_RA].hard_max_deg
-        || dec_min < mount_profile.axes[AXIS_DEC].hard_min_deg
-        || dec_max > mount_profile.axes[AXIS_DEC].hard_max_deg) {
+    if (ra_min < mount_profile.hardware.axes[AXIS_RA].hard_min_deg
+        || ra_max > mount_profile.hardware.axes[AXIS_RA].hard_max_deg
+        || dec_min < mount_profile.hardware.axes[AXIS_DEC].hard_min_deg
+        || dec_max > mount_profile.hardware.axes[AXIS_DEC].hard_max_deg) {
         return false;
     }
     return true;

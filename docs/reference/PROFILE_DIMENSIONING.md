@@ -1,45 +1,46 @@
-# Mount Profile Dimensioning — fixed mechanical configuration reference
+# Mount Profile Dimensioning — Fine/High mechanical configuration reference
 
-**Status:** normative firmware reference (permanent).
+**Status:** normative firmware reference (permanent), MA10 Fine/High.
 **Audience:** a developer adding a new mount profile.
-**Companion:** `MA09_SPECIFICATION.md` (the fixed Fine/Dynamic/Slew configuration policy),
-`PRODUCT_AND_ARCHITECTURE.md` (in `mount_panel`, product/architecture), the production source in
-`main/profiles/`, `main/motors/motors_microsteps.c` and `main/motors/motors_fixed_config.c`.
+**Companion:** `FINE_HIGH_DESIGN_SPECIFICATION.md` (the normative motion architecture),
+`PRODUCT_AND_ARCHITECTURE.md` (in `mount_panel`), and the production source in `main/profiles/`,
+`main/motors/motors_capabilities.c`, `main/motors/motors_microsteps.c`.
 
-This document is the single authoritative procedure for choosing the fixed mechanical configuration
-values of a new mount profile. It is self-contained: no historical conversation or undocumented
-engineering assumption is required.
+This document is the single authoritative procedure for choosing the physical parameters of a new
+mount profile and for deriving the effective capabilities the firmware reports.  It is
+self-contained.  Historical MA09 (Fine/Dynamic/Slew) dimensioning is superseded and is not
+described here.
 
----
+> **All mechanical performance targets below remain experimental** and are **not** physically
+> validated.  Nominal motor RPM limits and theoretical resolution are engineering candidates, not
+> demonstrated physical capability.
 
 ## 1. Variables and units
 
 | Symbol | Meaning | Unit |
 |---|---|---|
-| `R` | Total mechanical reduction (motor-shaft turns per axis turn) | dimensionless |
 | `θ` | Motor full-step angle | degrees |
-| `MRES` | Microsteps per full step (TMC2209 resolution, one of 1, 2, 4, 8, 16, 32, 64, 128, 256) | microsteps |
-| `v` | Requested axis angular velocity | deg/s |
-| `f_STEP` | Physical STEP pulse frequency | Hz (pulses/s) |
+| `R` | Total mechanical reduction (motor-shaft turns per axis turn) | dimensionless |
+| `MRES` | Microsteps per full step (Fine or High) | microsteps |
+| `RPM` | Nominal motor speed ceiling | rev/min |
+| `v` | Axis angular velocity | deg/s |
+| `f_STEP` | Physical STEP pulse frequency | Hz |
 | `f_BUDGET` | Normal per-axis STEP frequency budget | Hz |
 | `CANONICAL` | Canonical position unit (subdivisions per full step) | dimensionless |
-| `Δcanonical` | Canonical-position increment per executed STEP | canonical steps |
-| `res` | Theoretical angular resolution per microstep | deg |
+| `res` | Nominal angular resolution per microstep | arcsec/pulse |
 
-Firmware-wide constants (the authoritative production values):
+Firmware-wide constants (authoritative production values):
 
 - `f_BUDGET = GEN_NORMAL_PULSE_HZ = 20 000 Hz` per axis (half of the 40 000 emission
   opportunities/s the GPTimer provides, leaving recovery headroom — `GEN_EMIT_US = 25 µs`).
 - `CANONICAL = MOTORS_AXIS_CANONICAL_MICROSTEPS = 256`.
-- Supported physical MRES range in the motors layer: `MOTORS_MIN_MICROSTEPS = 2` to
-  `MOTORS_MAX_MICROSTEPS = 128` (the TMC2209 itself also supports 1 and 256, which the firmware does
-  not select).
-
----
+- Supported physical MRES: `MOTORS_MIN_MICROSTEPS = 2` to `MOTORS_MAX_MICROSTEPS = 128`; a
+  supported resolution is a power of two in that range that divides 256 (`motors_mres_supported`).
 
 ## 2. Mandatory formulas
 
-All formulas are the exact production computations (see `motors_microsteps.c`).
+All formulas are the exact production computations (`motors_microsteps.c`,
+`motors_capabilities.c`).
 
 ### 2.1 Mechanical STEP frequency
 
@@ -47,264 +48,159 @@ All formulas are the exact production computations (see `motors_microsteps.c`).
 f_STEP = |v| × (R / θ) × MRES          (Hz)
 ```
 
-Derivation: `|v| × R / θ` is the motor full-step rate (full steps/s); multiplying by `MRES` gives the
-microstep (STEP) rate. In the code this is `motors_microsteps_fits_for(v, steps_per_dps, mres)` with
-`steps_per_dps = R / θ` (`motors_steps_per_dps`).
+### 2.2 Effective velocity of one configuration
 
-### 2.2 Maximum angular velocity for a given MRES
-
-```
-v_max(MRES) = f_BUDGET × θ / (R × MRES)     (deg/s)
-```
-
-The largest `|v|` whose STEP frequency fits the budget at that MRES (`motors_pulse_budget_dps`).
-
-### 2.3 Maximum admissible MRES for a required velocity
-
-For a **nonzero** required velocity `v` (deg/s) — a zero velocity has no finite MRES bound — the
-largest resolution whose STEP rate fits the budget is
+The effective motor RPM of a configuration is the minimum of the configured RPM ceiling, the
+STEP-budget RPM, and any independent mechanical restriction (none in the current profiles):
 
 ```
-MRES_max(v) = f_BUDGET × θ / (|v| × R)
+N        = 360 / θ                      full steps per motor rev
+P        = N × MRES                     pulses per motor rev
+R_step   = 60 × f_BUDGET / P            maximum RPM by STEP budget
+R_eff    = min(RPM, R_step)             effective motor RPM
+V_eff    = 6 × R_eff / R                effective axis velocity (deg/s)
+f_eff    = R_eff × P / 60               effective STEP frequency (Hz)
 ```
 
-rounded **down** to the nearest supported power of two within `[MOTORS_MIN_MICROSTEPS,
-MOTORS_MAX_MICROSTEPS]`. A zero result means even the minimum resolution is infeasible. This is the
-inverse of the pulse-budget predicate `motors_microsteps_fits_for` (§2.1), which remains the
-authoritative production admission check; it is evaluated here analytically for dimensioning, never
-as a runtime resolution selection.
+The limiting factor (RPM or STEP) is observable; ties resolve deterministically
+(`motors_capability_compute`).
 
-### 2.4 Theoretical angular resolution per microstep
+### 2.3 Nominal angular resolution
 
 ```
-res = θ / (R × MRES)                        (deg per microstep)
-resolution_arcsec = 3600 × θ / (R × MRES)   (arcseconds per microstep)
+resolution_arcsec = 3600 × θ / (R × MRES)     (arcsec/pulse)
 ```
 
-This is the *commanded* angular quantum per emitted STEP. It is a theoretical resolution, **not** a
-claim about physical pointing accuracy (mechanical backlash, periodic error, electrical phase and
-loaded deformation are not captured by it).
+Theoretical commanded resolution, **not** a claim about physical pointing accuracy.
 
-### 2.5 Canonical position increment per executed STEP
+### 2.4 Canonical position increment
 
 ```
 Δcanonical = CANONICAL / MRES = 256 / MRES      (canonical steps per STEP)
 ```
 
-The canonical executed-position counter advances by `Δcanonical` for every physically emitted STEP
-(`motors_steps_per_pulse`). `MRES` must divide `CANONICAL` so the increment is an exact integer (all
-powers of two in the supported range do).
+The executed-position counter advances by `Δcanonical` per emitted STEP (`motors_steps_per_pulse`).
 
-### 2.6 STEP budget utilization
+### 2.5 Derived symmetric acceleration
 
-```
-utilization = f_STEP / f_BUDGET × 100%
-```
-
-### 2.7 Manual velocity composition capacity
-
-For the active configuration with ceiling `L` and admitted base tracking velocity `B`, the applied
-manual component is
+The acceleration/deceleration magnitude is derived from the effective maximum MoveAxis velocity
+(the High configuration's `V_eff`) and a single transition-time parameter:
 
 ```
-M_applied = clamp(M_requested, -L - B, L - B)
-V         = B + M_applied
+A = V_eff(High) / max_transition_time_s       (deg/s²)
 ```
 
-**Ordering (D-MA09-01):** a request whose magnitude exceeds the independent manual request ceiling
-`max_manual_dps` is **rejected** (`OUT_OF_RANGE`) *before* any saturation is applied. Only an
-otherwise-valid request (`|M_requested| ≤ max_manual_dps`) is saturated to the active
-configuration's remaining capacity. See the MA09 saturation contract (D-MA09-01 / D-MA09-02).
-
-Two distinct manual capabilities must not be conflated:
-
-- **Static published capability** (`max_manual_dps` on the CAPS wire) — the firmware-computed
-  manual-only ceiling `min(max_manual_dps, max_continuous_dps, pulse-budget ceiling at the Dynamic
-  MRES)`. It is independent of the active session and is the value the gateway advertises
-  (`motors_effective_manual_dps`, D-MA09-05).
-- **Available composition capacity during a session** — `L - B` (or `-L - B`), which may be *smaller*
-  than the static capability when the active configuration is Fine; a manual request is saturated to
-  this capacity, not rejected (D-MA09-01).
-
-### 2.8 Generator headroom policies
-
-- The configured `f_BUDGET` (20 000 Hz) already reserves 50 % headroom below the 40 000
-  opportunities/s the GPTimer provides; it is **not** the absolute emission maximum.
-- The final fine-correction path sizes its velocity to **0.9 × f_BUDGET** (a 10 % headroom) and then
-  caps it at `fine_max_dps`; this is separate from the general configuration admission budget.
-- The continuous-motion dimensioning (`continuous_mres_dps`, legacy, removed in CP6) is superseded by
-  the fixed `dynamic_mres`.
-
-Distinguish `f_BUDGET` (the configured budget every profile must respect) from the additional
-0.9× headroom the fine-correction path applies internally.
-
-### 2.9 Supported resolutions and REF02 representability
-
-- The canonical position unit is `CANONICAL = 256` subdivisions per motor full step, independent of
-  `MRES`; the canonical executed-position counter advances by `Δcanonical = 256 / MRES` per emitted
-  STEP (§2.5).
-- The motors layer selects only `MRES ∈ {2, 4, 8, 16, 32, 64, 128}` (powers of two within
-  `MOTORS_MIN_MICROSTEPS`..`MOTORS_MAX_MICROSTEPS`); each divides 256, so every pulse advances an
-  exact integer number of canonical steps.
-- **Fine MRES is pinned to 128** under the current policy (D-MA09-07): it is the finest supported
-  resolution, guaranteeing REF02 destination representability and exact HOME (the finest grid,
-  quantum 2 canonical steps). A finite move whose target is not on the Slew grid is completed by the
-  final Fine correction at MRES 128, never by rounding the canonical target to the Slew grid.
-- Canonical exactness is *commanded* exactness; it does not demonstrate physical pointing accuracy
-  (see §2.4).
-
----
-
-## 3. Configuration selection procedure (new mount profile)
-
-1. **Establish the total reduction ratio `R`** from the harmonic-drive and pulley stages.
-2. **Establish the motor full-step angle `θ`** (0.9° or 1.8° for the current NEMA 17 family).
-3. **Establish the required velocities**:
-   - ordinary tracking (sidereal ≈ 0.00418 deg/s) and the default guide correction (0.25 deg/s);
-   - the desired continuous (Dynamic) tracking ceiling;
-   - the desired finite-positioning (Slew) ceiling;
-   - the independent manual ceiling (2.0 deg/s for all current profiles).
-4. **Pin the Fine MRES to 128** (`fine_mres = MOTORS_MAX_MICROSTEPS`), the REF02 exact-position and
-   exact-HOME representability constraint (D-MA09-07).
-5. **Calculate the required Fine velocity capacity**: it must admit `sidereal base + default guide`
-   inside Fine, i.e. `fine_max_dps ≥ 0.00418 + 0.25 ≈ 0.254` deg/s. The approved value is 0.26 deg/s.
-6. **Verify default guide compatibility**: confirm `fine_max_dps − (default guide rate) ≥ sidereal
-   base`, so ordinary sidereal tracking plus the default guide fits Fine without saturation.
-7. **Calculate the maximum admissible Dynamic MRES**: `MRES_max(dynamic_max_dps)` from §2.3, rounded
-   down to the nearest supported power of two. The Dynamic ceiling is `max_continuous_dps`.
-8. **Calculate the maximum admissible Slew MRES**: `MRES_max(max_slew_dps)` from §2.3, rounded down.
-9. **Select supported driver resolutions** without exceeding the calculated limits, and verify each
-   is a TMC2209 MRES within `[2, 128]`.
-10. **Verify STEP frequency utilization** for every configuration and axis (§2.6), and run
-    `motors_fixed_config_validate` (the fixed-configuration validation) plus the profile-contract /
-    fixed-config host tests.
-11. **Verify the independent manual request limit**: `max_manual_dps ≤ max_continuous_dps` (the
-    gateway's CAPS consistency bound) and `max_manual_dps` is a positive finite value.
-12. **Update the independent expected-value fixtures**: adding a new profile requires adding its
-    independent expected values to `test_profile_contract.py` (scale, DIR polarity, speed ceilings,
-    the fixed Fine/Dynamic/Slew `mres`+`dps` literals, hard limits) and to any other profile-contract
-    test with per-profile expected values (`test_fixed_config.py`, `test_effective_manual.py`), so the
-    new profile's values are asserted against independent literals rather than the production code.
-13. **Execute the existing fixed-configuration validation and profile regression tests** across all
-    supported profiles (H300, BFT, Monturita, and any newly introduced profile).
-14. **Perform appropriate physical experimental validation** (resonance, smoothness, positioning
-    repeatability) — the largest mathematically admissible MRES is a candidate, not proof of optimal
-    physical motor behavior.
-
-> The largest mathematically admissible MRES is a *selection candidate*, not a demonstration of
-> optimal physical motor behavior. Fine smoothness, resonance and loaded performance are established
-> by experiment (MA09 §22/§23), not by the formulas alone.
-
----
-
-## 4. Worked examples (approved profiles)
-
-`steps_per_dps = R / θ`. All three profiles pass `motors_fixed_config_validate`. **Driver operating
-mode:** Fine and Dynamic use StealthChop; Slew uses SpreadCycle (the mode follows the configuration,
-not the velocity or distance).
-
-### H300 — `R = 300`, `θ = 0.9°`, `steps_per_dps = 333.33`
-
-| Configuration | MRES | max v (deg/s) | f_STEP (Hz) | utilization | res (deg/µstep) | Δcanonical |
-|---|---:|---:|---:|---:|---:|---:|
-| Fine | 128 | 0.26 | 11 093 | 55.5 % | 2.344e-05 | 2 |
-| Dynamic | 16 | 2.5 | 13 333 | 66.7 % | 1.875e-04 | 16 |
-| Slew | 8 | 6.0 | 16 000 | 80.0 % | 3.750e-04 | 32 |
-
-### BFT — `R = 500`, `θ = 0.9°`, `steps_per_dps = 555.56`
-
-| Configuration | MRES | max v (deg/s) | f_STEP (Hz) | utilization | res (deg/µstep) | Δcanonical |
-|---|---:|---:|---:|---:|---:|---:|
-| Fine | 128 | 0.26 | 18 489 | 92.4 % | 1.406e-05 | 2 |
-| Dynamic | 8 | 2.5 | 11 111 | 55.6 % | 2.250e-04 | 32 |
-| Slew | 8 | 4.0 | 17 778 | 88.9 % | 2.250e-04 | 32 |
-
-BFT Fine is the tightest configuration at ≈ 92.4 % of `f_BUDGET` — a deliberate consequence of
-preserving Fine MRES 128 at the 0.26 deg/s ceiling on a 500:1 reduction; it requires physical
-validation, not an assumption of reliability.
-
-### Monturita — `R = 4`, `θ = 1.8°`, `steps_per_dps = 2.22`
-
-| Configuration | MRES | max v (deg/s) | f_STEP (Hz) | utilization | res (deg/µstep) | Δcanonical |
-|---|---:|---:|---:|---:|---:|---:|
-| Fine | 128 | 0.26 | 74 | 0.4 % | 3.516e-03 | 2 |
-| Dynamic | 128 | 2.5 | 711 | 3.6 % | 3.516e-03 | 2 |
-| Slew | 16 | 20.0 | 711 | 3.6 % | 2.813e-02 | 16 |
-
----
-
-## 5. Why the Fine ceiling is 0.26 deg/s
-
-`fine_mres = 128` is fixed by REF02 exact-position/exact-HOME representability. The Fine ceiling must
-admit ordinary sidereal tracking **plus the default 0.25 deg/s guide correction** inside Fine without
-saturating the timed correction:
+`max_transition_time_s` is the **nominal full-range transition dimensioning parameter** — the time
+for a rest→`V_eff(High)` or `V_eff(High)`→rest transition.  It is **not** a mandatory duration for
+every individual transition: an individual transition duration is derived from the actual signed
+velocity difference, so a small velocity change completes in proportionally less time.
 
 ```
-0.00418 (sidereal) + 0.25 (default guide) = 0.25418 ≤ fine_max_dps
+t_transition = |v1 - v0| / A
 ```
 
-0.26 deg/s is the approved **Fine engineering choice**: it satisfies the required composition with a
-small margin above the current minimum (`0.00418 + 0.25 = 0.25418` deg/s). It is not a mathematical
-minimum, and it does not guarantee the full configurable guide-rate range (0–1 deg/s), which the
-accepted trade-off does not guarantee inside Fine (D-MA09-04).
+A complete direction reversal (`+v → -v`) requires **two** transition legs (decelerate through zero,
+then accelerate opposite), so its total time is `(|v0| + |v1|) / A`.
 
-> **If a future mount cannot support Fine MRES 128 at the required tracking and guiding capacity**
-> (its `R/θ` is large enough that even the required `base + guide` velocity would exceed the Fine
-> pulse-budget ceiling at MRES 128), this is an explicit incompatibility that must be resolved by
-> owner decision — it must **not** be worked around by silently reducing Fine MRES, exceeding the
-> pulse budget, or violating REF02 exact-position/exact-HOME representability.
+### 2.6 Nominal stopping distance
 
-The required Fine ceiling is bounded below by the worst-case composition
-`required_fine_ceiling ≥ |base_tracking| + |guide_correction|` and above by the Fine pulse-budget
-ceiling `v_max(128)`.
+```
+d_stop = v² / (2·A)
+```
 
----
+Used by preventive braking (`brake_target`); the generator's operational-limit clamp remains the
+authoritative hard protection.
 
-## 6. Why Monturita keeps Fine/Dynamic fine but H300 and BFT do not
+## 3. Profile structure
 
-`f_STEP` scales with `R/θ`. Monturita's `R/θ = 4/1.8 ≈ 2.22` is ~150× smaller than H300's
-`333.33`, so even its 20 deg/s Slew ceiling at MRES 16 produces only 711 Hz — far below `f_BUDGET`.
-Monturita therefore keeps the finest resolution (128) in Fine and Dynamic, where the low velocities
-stay well within budget; its Slew uses a coarser fixed resolution (16) rather than the finest.
+`MountProfile` carries only the MA10 physical set plus board electronics:
 
-H300 (300:1) and BFT (500:1) have much larger `R/θ`, so their faster Dynamic and Slew velocities
-would exceed `f_BUDGET` at MRES 128; they use coarser fixed resolutions (H300 16/8, BFT 8/8) to stay
-within budget. The **Fine** configuration stays at MRES 128 for all three profiles because its
-velocity ceiling (0.26 deg/s) is low enough that even the largest reduction (BFT) fits.
+- `full_step_deg`, `gear_ratio`.
+- `fine_mres`, `fine_max_rpm`, `high_mres`, `high_max_rpm`.
+- `hybrid_threshold_rpm`, `max_transition_time_s`.
+- `HardwareProfile` (per-axis `AxisHardwareProfile` STEP/DIR/UART/polarity/physical+default limits;
+  board LED/buzzer/IRUN/IHOLD).
 
----
+There is **no** independent Slew/Dynamic/manual velocity field.  The finite slew uses High; the
+derived acceleration uses the effective High velocity.  `max_transition_time_s` is the sole
+parameter governing derived acceleration and deceleration.
 
-## 7. New-mount configuration checklist
+## 4. Configuration selection procedure (new mount profile)
 
-- [ ] **Mechanical parameters** — `R` (total reduction) and the harmonic/pulley stages recorded.
-- [ ] **Motor parameters** — `θ` (full-step angle, 0.9° or 1.8°) recorded.
-- [ ] **Required operating velocities** — tracking, guiding, Dynamic continuous and Slew finite
-      velocities established.
-- [ ] **Fine tracking and guide compatibility** — `fine_mres = 128`;
-      `fine_max_dps ≥ |base_tracking| + |guide_correction|` and ≤ the Fine pulse-budget ceiling
-      (`v_max(128)`); an unsupportable combination is an explicit incompatibility, not a silent
-      resolution reduction.
-- [ ] **Dynamic configuration calculation** — `dynamic_mres` = largest supported power of two
-      ≤ `MRES_max(dynamic_max_dps)`, `dynamic_max_dps = max_continuous_dps` ≥ `fine_max_dps`.
-- [ ] **Slew configuration calculation** — `slew_mres` = largest supported power of two
-      ≤ `MRES_max(max_slew_dps)`.
-- [ ] **Supported resolutions** — each MRES is a TMC2209 value within `[2, 128]` and divides the
-      canonical unit 256.
-- [ ] **REF02 representability** — Fine MRES 128 preserved for exact-position / exact-HOME; no target
-      rounded to the Slew grid.
-- [ ] **Pulse-budget verification** — every configuration's `f_STEP ≤ 20 000 Hz` on both axes;
-      utilization recorded.
-- [ ] **Manual capability verification** — `max_manual_dps` positive, finite and
-      ≤ `max_continuous_dps` (static published capability) and bounded by the Dynamic pulse-budget
-      ceiling.
-- [ ] **Existing configuration validator** — `motors_fixed_config_validate()` passes.
-- [ ] **Independent profile-contract fixtures** — the new profile's independent expected values
-      added to `test_profile_contract.py` (and any other per-profile contract test, e.g.
-      `test_fixed_config.py`, `test_effective_manual.py`) before running the regression.
-- [ ] **Host regression** — profile-contract and fixed-config host tests pass on the new profile and
-      on every other supported profile.
-- [ ] **PROTO regression** — the MOUNT v5 protocol unit suite and CAPS/STATE tests pass (no wire
-      change expected).
-- [ ] **ESP-IDF build** — the firmware builds for the new profile.
-- [ ] **Physical experimental validation** planned (resonance, smoothness, positioning repeatability)
-      before adoption.
+1. Establish the total reduction `R` and the motor full-step angle `θ` (0.9° or 1.8°).
+2. Choose Fine and High MRES (powers of two in `[2, 128]`; High ≤ Fine, equality allowed).
+3. Choose the nominal motor RPM ceilings `fine_max_rpm`, `high_max_rpm`.
+4. Choose the hybrid chopper threshold `hybrid_threshold_rpm`.
+5. Choose `max_transition_time_s` (initial criterion: **2.0 s** for a rest↔`V_eff(High)` transition).
+6. Verify, for each configuration and axis, `f_eff ≤ f_BUDGET` (the `motors_microsteps_fits_for`
+   predicate; `motors_fine_high_validate` is the startup gate).
+7. Verify `High V_eff ≥ Fine V_eff` and High MRES ≤ Fine MRES.
+
+## 5. Worked examples (current profiles)
+
+All three profiles use `max_transition_time_s = 2.0 s` and `hybrid_threshold_rpm = 100`.
+
+| Profile | θ | R | Fine MRES / RPM | High MRES / RPM |
+|---|---:|---:|---|---|
+| H300 | 0.9 | 300 | 32 / 80 | 4 / 500 |
+| BFT | 0.9 | 500 | 32 / 80 | 4 / 500 |
+| Monturita | 0.9 | 4 | 128 / 2/3 | 128 / 40/3 |
+
+Derived effective capabilities (nominal, experimental):
+
+| Profile | Fine V_eff (deg/s) | High V_eff (deg/s) | Fine res (″) | High res (″) | A (deg/s²) |
+|---|---:|---:|---:|---:|---:|
+| H300 | 1.6 | 10.0 | 0.3375 | 2.7 | 5.0 |
+| BFT | 0.96 | 6.0 | 0.2025 | 1.62 | 3.0 |
+| Monturita | 1.0 | 20.0 | 6.328125 | 6.328125 | 10.0 |
+
+For H300: Fine is RPM-limited (`R_step` = 93.75 RPM > 80), High is RPM-limited (`R_step` = 750 RPM
+> 500).  BFT Fine/High are likewise RPM-limited; Monturita High is RPM-limited (its low `R` keeps
+`f_STEP` far below the budget).
+
+## 6. Monturita rationale
+
+Monturita is a lightweight, balanced mount with a low `R/θ ≈ 4.44`, so its STEP frequency is ~75×
+lower than H300's at the same velocity.  It keeps the finest MRES (128) in both Fine and High, and
+its low motor RPM operating range keeps every velocity well within the STEP budget.  Its profile is
+adjustable; the values above are the experimental defaults, not a physical claim.
+
+## 7. Finite positioning quantization
+
+The principal finite trajectory runs at High (acceleration, cruise, deceleration) with the hybrid
+chopper.  The final destination is quantized onto the **Fine grid** (`Δcanonical = 256 / fine_mres`),
+clamped to the operational limits.  After the principal trajectory completes and the motors are at
+rest, a residual correction at the existing Fine configuration closes the remaining displacement
+toward that Fine-representable destination; if no residual remains, the correction is skipped.  The
+executed counter reports the actual reached position, never an unexecuted destination.
+
+## 8. Rapid MoveAxis velocity transitions
+
+Rapid motion (the SpreadCycle regime, `|v|` above the hybrid threshold) uses a shared
+velocity-transition curve (the same curve representation and STEP generator as finite motion).
+Ordinary StealthChop-regime fine motion uses direct velocity updates.  The hybrid threshold axis
+velocity is:
+
+```
+v_threshold = 6 × hybrid_threshold_rpm / R       (deg/s)
+```
+
+## 9. Finite Slew planning
+
+The finite trajectory is a **position-controlled** trapezoidal/triangular profile:
+
+- **Trapezoidal** when the distance is long enough to reach the effective High ceiling: accelerate
+  at `A`, cruise at `V_eff(High)`, then decelerate at `A`.
+- **Triangular** when the distance does not permit reaching `V_eff(High)`: the velocity ramps up to
+  an apex below the ceiling and immediately ramps down (no cruise).
+
+Finite slew and rapid MoveAxis velocity transitions share the **same curve representation and STEP
+generator** (`curve_plan_finite` / `curve_plan_velocity_transition` over `gen_axis_t`), but have
+different planning objectives:
+
+- finite slew → a **final position** (the Fine-representable destination, reached by a High principal
+  trajectory plus a residual Fine correction);
+- velocity transition → a **final velocity** (the transition curve's terminal velocity).
+
+Acceleration/deceleration is the **derived symmetric `A`**; there is no jerk-limited S-curve.
+These profile shapes and the derived values remain **experimental** until physically validated.

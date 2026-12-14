@@ -19,6 +19,11 @@ STATUS_TRACKING = 2
 STATUS_PARKED = 3
 STATUS_ERROR = 4
 
+# TmcChopMode (kept in sync with tmc.h).
+CHOP_STEALTH = 0
+CHOP_SPREAD = 1
+CHOP_HYBRID = 2
+
 # Guide rates are mount-agnostic astronomical constants.  The per-mount step
 # scale (deg/step) is read from the compiled profile via host_deg_per_step()
 # rather than hardcoded, so a new profile needs no harness change.
@@ -31,6 +36,18 @@ class HostStep(C.Structure):
         ("axis", C.c_int),
         ("t_us", C.c_int64),
         ("dir_gpio", C.c_int),
+    ]
+
+
+class Capability(C.Structure):
+    """MA10 derived effective capability, mirrored from motors_capability_t."""
+    _fields_ = [
+        ("rpm_eff", C.c_double),
+        ("velocity_dps", C.c_float),
+        ("step_hz", C.c_float),
+        ("resolution_arcsec", C.c_float),
+        ("budget_used", C.c_float),
+        ("limiting_factor", C.c_int),
     ]
 
 
@@ -47,6 +64,9 @@ class Harness:
         self._bind("host_position_uncertain", C.c_int, [])
         self._bind("host_tracking_maintained", C.c_int, [])
         self._bind("host_continuous_config", C.c_int, [])
+        self._bind("host_continuous_set_policy", None, [C.c_int])
+        self._bind("host_continuous_policy", C.c_int, [])
+        self._bind("host_exec_velocity_dps", C.c_float, [C.c_int])
         self._bind("host_ra_velocity_dps", C.c_float, [])
         self._bind("host_dec_velocity_dps", C.c_float, [])
         self._bind("host_move_axis_ra_active", C.c_int, [])
@@ -90,6 +110,8 @@ class Harness:
         self._bind("host_limits_dec_max", C.c_float, [])
         self._bind("host_microsteps_active", C.c_int, [])
         self._bind("host_chop_mode", C.c_int, [])
+        self._bind("host_hybrid_threshold", C.c_int, [])
+        self._bind("host_hybrid_tpwmthrs", C.c_int, [])
         self._bind("host_update_power", None, [C.c_int])
         self._bind("host_enter_hardware_fault", C.c_int, [])
         self._bind("host_gen_enter_error", None, [])
@@ -114,33 +136,36 @@ class Harness:
         self._bind("host_force_limit_and_set_base", C.c_int, [C.c_int, C.c_float, C.c_float])
         self._bind("host_force_limit_and_stop_and_wait", C.c_int, [C.c_int])
         self._bind("host_force_limit_and_tracking_stop", C.c_int, [C.c_int])
-        self._bind("host_force_limit_and_promote", C.c_int, [C.c_int])
         self._bind("host_step_count", C.c_int, [])
         self._bind("host_step_get", None, [C.c_int, C.POINTER(HostStep)])
         self._bind("host_dir_positive_level", C.c_int, [C.c_int])
         self._bind("host_dir_level_read", C.c_int, [C.c_int])
         self._bind("host_dir_level_set", None, [C.c_int, C.c_int])
-        self._bind("host_max_slew_dps", C.c_float, [])
-        self._bind("host_max_continuous_dps", C.c_float, [])
-        self._bind("host_max_manual_dps", C.c_float, [])
-        self._bind("host_effective_manual_dps", C.c_float, [])
-        self._bind("host_effective_manual_dps_for", C.c_float,
-                   [C.c_float, C.c_float, C.c_uint16, C.c_double, C.c_double])
         self._bind("host_fine_mres", C.c_int, [])
-        self._bind("host_fine_max_dps", C.c_float, [])
-        self._bind("host_dynamic_mres", C.c_int, [])
-        self._bind("host_slew_mres", C.c_int, [])
-        self._bind("host_fixed_config_validate", C.c_int, [])
-        self._bind("host_fixed_config_validate_for", C.c_int,
-                   [C.c_uint16, C.c_float, C.c_uint16, C.c_uint16,
-                    C.c_float, C.c_float, C.c_float, C.c_double, C.c_double])
-        self._bind("host_slew_accel_dps2", C.c_float, [])
-        self._bind("host_slew_decel_dps2", C.c_float, [])
+        self._bind("host_high_mres", C.c_int, [])
+        self._bind("host_fine_max_rpm", C.c_float, [])
+        self._bind("host_high_max_rpm", C.c_float, [])
+        self._bind("host_hybrid_threshold_rpm", C.c_float, [])
+        self._bind("host_max_transition_time_s", C.c_float, [])
+        self._bind("host_continuous_accel_dps2", C.c_float, [])
+        self._bind("host_fine_velocity_dps", C.c_float, [])
+        self._bind("host_high_velocity_dps", C.c_float, [])
+        self._bind("host_fine_resolution_arcsec", C.c_float, [])
+        self._bind("host_high_resolution_arcsec", C.c_float, [])
+        self._bind("host_fine_high_validate", C.c_int, [])
+        self._bind("host_fine_high_validate_for", C.c_int,
+                   [C.c_int, C.c_int, C.c_float, C.c_float, C.c_float,
+                    C.c_double, C.c_double])
+        self._bind("host_capability_compute", C.c_int,
+                   [C.c_double, C.c_double, C.c_int, C.c_double,
+                    C.c_double, C.c_double, C.POINTER(Capability)])
         self._bind("host_deg_per_step", C.c_float, [])
         self._bind("host_deg_to_steps", C.c_int64, [C.c_float])
         self._bind("host_geometry", C.c_int, [])
         self._bind("host_canonical_microsteps", C.c_int, [])
         self._bind("host_curve_peak_velocity", C.c_double, [C.c_int64, C.c_double, C.c_double, C.c_double])
+        self._bind("host_plan_transition", C.c_int,
+                   [C.c_int64, C.c_int64, C.c_int64, C.POINTER(C.c_int64), C.POINTER(C.c_int64)])
         self._bind("host_microsteps_min", C.c_int, [])
         self._bind("host_microsteps_max", C.c_int, [])
         self._bind("host_pulse_budget_hz", C.c_int, [])
@@ -177,51 +202,81 @@ class Harness:
     def pulse_budget_hz(self):
         return self.lib.host_pulse_budget_hz()
 
-    def max_manual_dps(self):
-        """Profile-owned MoveAxis functional ceiling (deg/s)."""
-        return self.lib.host_max_manual_dps()
-
-    def effective_manual_dps(self):
-        """Firmware-owned static effective manual (MoveAxis) capability (deg/s)."""
-        return self.lib.host_effective_manual_dps()
-
-    def effective_manual_dps_for(self, max_manual, max_continuous, dynamic_mres,
-                                 gear, full_step):
-        """Parameterized effective-manual capability core (synthetic scenarios)."""
-        return self.lib.host_effective_manual_dps_for(
-            max_manual, max_continuous, dynamic_mres, gear, full_step)
-
+    # ── MA10 Fine/High physical motion parameters ──
     def fine_mres(self):
-        """Fine configuration resolution (MA09)."""
+        """Fine resolution (external microsteps, MA10)."""
         return self.lib.host_fine_mres()
 
-    def fine_max_dps(self):
-        """Fine configuration maximum effective velocity (deg/s, MA09)."""
-        return self.lib.host_fine_max_dps()
+    def high_mres(self):
+        """High resolution (external microsteps, MA10)."""
+        return self.lib.host_high_mres()
 
-    def dynamic_mres(self):
-        """Dynamic configuration resolution (MA09)."""
-        return self.lib.host_dynamic_mres()
+    def fine_max_rpm(self):
+        """Fine maximum motor RPM (MA10)."""
+        return self.lib.host_fine_max_rpm()
 
-    def slew_mres(self):
-        """Slew configuration resolution (MA09)."""
-        return self.lib.host_slew_mres()
+    def high_max_rpm(self):
+        """High maximum motor RPM (MA10)."""
+        return self.lib.host_high_max_rpm()
 
-    def fixed_config_validate(self):
-        """Whether the compiled profile's fixed configurations are feasible."""
-        return bool(self.lib.host_fixed_config_validate())
+    def hybrid_threshold_rpm(self):
+        """Nominal hybrid chopper return threshold (MA10)."""
+        return self.lib.host_hybrid_threshold_rpm()
 
-    def fixed_config_validate_for(self, fine_mres, fine_max_dps, dynamic_mres, slew_mres,
-                                  dynamic_max_dps, slew_max_dps, max_manual_dps,
-                                  gear, full_step):
-        """Parameterized fixed-configuration validation core (synthetic scenarios)."""
-        return bool(self.lib.host_fixed_config_validate_for(
-            fine_mres, fine_max_dps, dynamic_mres, slew_mres,
-            dynamic_max_dps, slew_max_dps, max_manual_dps, gear, full_step))
+    def max_transition_time_s(self):
+        """Full 0→max-velocity transition time (MA10)."""
+        return self.lib.host_max_transition_time_s()
+
+    def continuous_accel_dps2(self):
+        """Derived symmetric acceleration magnitude (deg/s^2, MA10)."""
+        return self.lib.host_continuous_accel_dps2()
+
+    def fine_velocity_dps(self):
+        """Fine effective velocity ceiling (deg/s, MA10)."""
+        return self.lib.host_fine_velocity_dps()
+
+    def high_velocity_dps(self):
+        """High effective velocity ceiling (deg/s, MA10)."""
+        return self.lib.host_high_velocity_dps()
+
+    def fine_resolution_arcsec(self):
+        """Fine nominal angular resolution (arcsec/pulse, MA10)."""
+        return self.lib.host_fine_resolution_arcsec()
+
+    def high_resolution_arcsec(self):
+        """High nominal angular resolution (arcsec/pulse, MA10)."""
+        return self.lib.host_high_resolution_arcsec()
+
+    def fine_high_validate(self):
+        """Whether the compiled profile's MA10 Fine/High parameters are feasible."""
+        return bool(self.lib.host_fine_high_validate())
+
+    def fine_high_validate_for(self, fine_mres, high_mres, fine_max_rpm,
+                               high_max_rpm, hybrid_threshold_rpm,
+                               gear, full_step):
+        """Parameterized Fine/High validation core (synthetic scenarios)."""
+        return bool(self.lib.host_fine_high_validate_for(
+            fine_mres, high_mres, fine_max_rpm, high_max_rpm,
+            hybrid_threshold_rpm, gear, full_step))
+
+    def capability_compute(self, full_step_deg, gear_ratio, mres, max_rpm,
+                           v_mech_dps=0.0, step_budget_hz=None):
+        """Parameterized MA10 capability derivation; returns (ok, Capability)."""
+        if step_budget_hz is None:
+            step_budget_hz = self.pulse_budget_hz()
+        out = Capability()
+        ok = self.lib.host_capability_compute(
+            full_step_deg, gear_ratio, mres, max_rpm,
+            v_mech_dps, step_budget_hz, C.byref(out))
+        return bool(ok), out
 
     def steps_per_pulse(self):
         """Canonical counter steps advanced by one STEP pulse at the active resolution."""
         return self.canonical_microsteps() // self.lib.host_microsteps_active()
+
+    def high_quantum(self):
+        """Canonical steps per emitted pulse at the High resolution (finite positioning)."""
+        return self.canonical_microsteps() // self.high_mres()
 
     # ── STEP observability ──
     def step_records(self):

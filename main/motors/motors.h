@@ -154,19 +154,31 @@ float motors_steps_to_deg(int64_t steps);
 uint16_t motors_microsteps_active(void);
 
 /*
- * Static effective manual (MoveAxis) capability (deg/s): the largest absolute manual
- * velocity component admissible for an otherwise-idle manual-only continuous session
- * under the static mechanical constraints only — the nominal manual ceiling (E522), the
- * continuous mechanical ceiling (E488 with base and timed components zero), and the STEP
- * pulse budget at the initial continuous MRES.  Returns 0 when no positive manual
- * capability can be established (infeasible continuous resolution or invalid mechanical
- * parameters).  It is independent of the current axis state, tracking composition, session
- * authorization, fault state, position uncertainty and operational-limit proximity, and it
- * does not initialize, reconfigure or move hardware.  Dynamic admission remains
- * authoritative in firmware; this value describes the static mechanical envelope, not a
- * movement guarantee.
+ * Derived symmetric acceleration magnitude (deg/s^2): the effective maximum MoveAxis velocity
+ * (the High configuration's effective velocity) divided by the configured transition time
+ * (`max_transition_time_s`).  0 for an invalid profile.  This is the single authority for curve
+ * planning and braking distance, exposed so the protocol can report it without duplicating the
+ * derivation.
  */
-float motors_effective_manual_dps(void);
+float motors_continuous_accel_dps2(void);
+
+/*
+ * Effective per-configuration capabilities (MA10), computed centrally from the physical profile
+ * parameters.  `motors_<cfg>_velocity_dps` is the effective continuous velocity ceiling; `_arcsec`
+ * is the nominal angular resolution (arcsec/pulse).  These are the authoritative capability values
+ * the protocol exposes; the panel never recomputes them.  0 for an invalid configuration.
+ */
+float motors_fine_velocity_dps(void);
+float motors_high_velocity_dps(void);
+float motors_fine_resolution_arcsec(void);
+float motors_high_resolution_arcsec(void);
+
+/*
+ * Set the continuous-motion startup policy (0 = Fine, 1 = High).  A change never reconfigures an
+ * active session — it only affects the next continuous session started from REST (configuration
+ * immutability).  Invalid values are ignored.
+ */
+void motors_set_startup_policy(int policy);
 
 /*
  * Stop both axes and return to READY.
@@ -291,8 +303,14 @@ typedef struct {
     uint32_t operation_id;
     bool positioning_completed;
     motors_termination_reason_t termination_reason;
-    float ra_velocity_dps;   /* admitted commanded reference (E370/E376), signed */
+    float ra_velocity_dps;   /* commanded reference (base + manual + timed), signed */
     float dec_velocity_dps;
+    int selected_policy;     /* startup policy: 0 Fine, 1 High                        */
+    int active_config;       /* active configuration: 0 Fine, 1 High, 2 none          */
+    float ra_limited_dps;    /* limited target velocity (saturated base+manual), signed */
+    float dec_limited_dps;
+    float ra_exec_dps;       /* instantaneous executed velocity (transition), signed    */
+    float dec_exec_dps;
 } motors_state_snapshot_t;
 
 /* Captured in a single pass under the existing locks; the caller serializes the returned

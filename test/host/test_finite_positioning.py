@@ -152,9 +152,12 @@ class FinitePositioningTests(unittest.TestCase):
         self.assertEqual(h.lib.host_tracking_maintained(), 1)
 
     def test_invalid_tracking_params_preserve_movement(self):
+        # A non-finite tracking candidate is rejected (MA10: only non-finite is rejected here;
+        # a finite above-ceiling candidate is saturated, never rejected), preserving the
+        # existing tracking session.
         h = self.h
         self.assertEqual(self._tracking(0.5, 0.0), MOTOR_OK)
-        self.assertEqual(self._sat(5.0, 0.0, 5.0, 0.0, 9), MOTOR_ERR_OUT_OF_RANGE)
+        self.assertEqual(self._sat(5.0, 0.0, float("nan"), 0.0, 9), MOTOR_ERR_OUT_OF_RANGE)
         self.assertEqual(h.lib.host_status(), STATUS_TRACKING, "tracking preserved")
         self.assertEqual(h.lib.host_tracking_maintained(), 1)
 

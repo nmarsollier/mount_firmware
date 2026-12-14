@@ -35,6 +35,7 @@ idf_component_register(
         "tmc/tmc_set_microsteps.c"
         "tmc/tmc_get_microsteps.c"
         "tmc/tmc_set_chop_mode.c"
+        "tmc/tmc_set_hybrid_threshold.c"
         "tmc/tmc_get_chop_mode.c"
         "tmc/tmc_get_initialized.c"
 
@@ -53,8 +54,7 @@ idf_component_register(
         "motors/motors_step_generator_hw.c"
         "motors/motors_enter_error_state.c"
         "motors/motors_microsteps.c"
-        "motors/motors_effective_manual.c"
-        "motors/motors_fixed_config.c"
+        "motors/motors_capabilities.c"
         "motors/motors_init.c"
         "motors/motors_park.c"
         "motors/motors_unpark.c"

@@ -6,37 +6,34 @@ Spherical angular distance between equatorial coordinates, handling the RA
 Also the slew-time model: a closed-form replica of the firmware ramp profile so a
 test can predict how long a goto must take from the observed axis distance.  All
 mechanical ramp parameters are passed in explicitly — the oracle keeps no
-per-mount constants; the caller supplies the CAPABILITIES ``slew`` ramp.
+per-mount constants; the caller supplies the CAPABILITIES ``accel_dps2`` (the
+MA10 symmetric acceleration) and the finite-slew velocity (``high_velocity_dps``).
 """
 import math
 
 
-def slew_time(distance_deg, speed_dps, ramp):
-    """Single-axis finite slew duration (s) under the time-based profile `ramp`.
+def slew_time(distance_deg, speed_dps, accel_dps2):
+    """Single-axis finite slew duration (s) under the symmetric acceleration ``accel_dps2``.
 
-    A finite slew is a trapezoid (constant acceleration ``accel_dps2`` up to the
-    cruise speed, then constant deceleration ``decel_dps2`` back to zero), or a
+    A finite slew is a trapezoid (constant acceleration up to the cruise speed,
+    then constant deceleration back to zero — both of magnitude ``accel_dps2``), or a
     triangle when the move is too short to reach the cruise speed.
-
-    `ramp` is the CAPABILITIES ``slew`` object: accel_dps2, decel_dps2.
     """
     if distance_deg <= 0.0:
         return 0.0
     v = speed_dps
-    a1 = ramp["accel_dps2"]
-    a2 = ramp["decel_dps2"]
-    d_accel = v * v / (2.0 * a1)
-    d_decel = v * v / (2.0 * a2)
-    if distance_deg >= d_accel + d_decel:  # trapezoid
-        return v / a1 + (distance_deg - d_accel - d_decel) / v + v / a2
-    v_peak = math.sqrt(2.0 * distance_deg * a1 * a2 / (a1 + a2))  # triangle
-    return v_peak / a1 + v_peak / a2
+    a = accel_dps2
+    d_accel = v * v / (2.0 * a)
+    if distance_deg >= 2.0 * d_accel:  # trapezoid
+        return 2.0 * v / a + (distance_deg - 2.0 * d_accel) / v
+    v_peak = math.sqrt(distance_deg * a)  # triangle
+    return 2.0 * v_peak / a
 
 
-def goto_time(ra_dist_deg, dec_dist_deg, speed_dps, ramp):
+def goto_time(ra_dist_deg, dec_dist_deg, speed_dps, accel_dps2):
     """Duration of a two-axis slew: the slower axis (larger distance) wins."""
-    return max(slew_time(ra_dist_deg, speed_dps, ramp),
-               slew_time(dec_dist_deg, speed_dps, ramp))
+    return max(slew_time(ra_dist_deg, speed_dps, accel_dps2),
+               slew_time(dec_dist_deg, speed_dps, accel_dps2))
 
 
 def angular_separation_deg(ra1_h, dec1_deg, ra2_h, dec2_deg):

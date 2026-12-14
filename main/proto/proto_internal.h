@@ -11,11 +11,13 @@
  * The grammar primitives below are pure (no ESP-IDF calls): the dispatcher and
  * handlers compose them, and the unit tests exercise them directly on the host. */
 
-/* Wire protocol version (CSV). MOUNT v5 (checkpoint CLEAN-CP5.3): the CAPS response gained a
- * sixteenth field (the static effective manual capability), which is incompatible with the
- * v4 strict positional parser.  The v4→v5 change is a breaking revision: the handshake rejects
- * an incompatible version with INCOMPATIBLE_PROTOCOL. */
-#define PROTO_VERSION 5
+/* Wire protocol version (CSV). MOUNT v6 (MA10 CP4): the Fine/High architecture is exposed — CAPS
+ * reports the effective Fine/High velocity and resolution capabilities and the derived symmetric
+ * acceleration; STATE reports the selected startup policy, active configuration, limited target and
+ * instantaneous executed velocity; and a new SELECT_CONFIG command sets the startup policy.  The
+ * v5→v6 change is a breaking revision: the handshake rejects an incompatible version with
+ * INCOMPATIBLE_PROTOCOL. */
+#define PROTO_VERSION 6
 
 /* Stable command ids (MOUNT v4, ASTRO01_AUDIT.md I.2).  id 6 is the unified TRACKING; id 7 is
  * retired (unassigned). */
@@ -36,6 +38,7 @@
 #define PROTO_CMD_PARK              15
 #define PROTO_CMD_UNPARK            16
 #define PROTO_CMD_RESET             17
+#define PROTO_CMD_SELECT_CONFIG     18
 
 /* Stable result codes (MOUNT v4, ASTRO01_AUDIT.md I.5). */
 #define PROTO_RESULT_OK                    0
@@ -283,9 +286,6 @@ void proto_handle_handshake(uint32_t id, const proto_csv_field_t *fields, int n)
 
 void proto_handle_caps(uint32_t id, const proto_csv_field_t *fields, int n);
 
-/* Conservative 9-decimal wire representation of the static effective manual capability:
- * never exceeds the mechanical value; 0 for an unrepresentably-small or non-positive value. */
-double proto_manual_dps_wire(float v);
 void proto_handle_state(uint32_t id, const proto_csv_field_t *fields, int n);
 void proto_handle_config_get(uint32_t id, const proto_csv_field_t *fields, int n);
 void proto_handle_config_limits(uint32_t id, const proto_csv_field_t *fields, int n);
@@ -301,3 +301,4 @@ void proto_handle_set_home(uint32_t id, const proto_csv_field_t *fields, int n);
 void proto_handle_park(uint32_t id, const proto_csv_field_t *fields, int n);
 void proto_handle_unpark(uint32_t id, const proto_csv_field_t *fields, int n);
 void proto_handle_reset(uint32_t id, const proto_csv_field_t *fields, int n);
+void proto_handle_select_config(uint32_t id, const proto_csv_field_t *fields, int n);

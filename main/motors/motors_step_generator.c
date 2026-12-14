@@ -22,6 +22,8 @@
 static void IRAM_ATTR motion_reset(gen_axis_t *ax) {
     ax->running = false;
     ax->finite = false;
+    ax->transition = false;
+    ax->transition_d1 = 0;
     ax->seg = 0;
     ax->t = 0;
     ax->p = 0;
@@ -54,7 +56,8 @@ static bool gen_base_desired(const gen_axis_t *ax, int64_t *out) {
     if (!ax->running) {
         return curve_q_from_int64(ax->executed, out);
     }
-    const int64_t rel = (ax->finite && ax->seg >= ax->traj.count) ? ax->dest_q : ax->p;
+    const int64_t rel = (ax->finite && !ax->transition && ax->seg >= ax->traj.count)
+                        ? ax->dest_q : ax->p;
     return !__builtin_add_overflow(ax->origin_q, rel, out);
 }
 
@@ -128,10 +131,37 @@ bool gen_axis_load_velocity(gen_axis_t *ax, double velocity, double h, uint32_t 
     return true;
 }
 
+bool gen_axis_load_transition(gen_axis_t *ax, const curve_trajectory_t *traj,
+                              int64_t v1_d1, uint32_t quantum) {
+    if (traj == NULL || quantum == 0 || quantum >= (1u << 27) || traj->count == 0) {
+        return false;
+    }
+    /* A pending limit termination is never erased by a replacement. */
+    if (ax->finish == GEN_FINISH_LIMIT) {
+        return true;
+    }
+    /* Re-adopt the current desired position for continuity (before motion_reset). */
+    if (!gen_base_desired(ax, &ax->origin_q)) {
+        return false;
+    }
+    motion_reset(ax);
+    ax->running = true;
+    ax->finite = true;
+    ax->transition = true;
+    ax->transition_d1 = v1_d1;
+    ax->traj = *traj;   /* copied: the caller's stack frame may be gone */
+    ax->quantum = quantum;
+    ax->seg = 0;
+    ax->t = 0;
+    ax->p = 0;
+    ax->d1 = traj->seg[0].d1_start;
+    return true;
+}
+
 /* Arm a PulseGuide correction; refused during a finite trajectory. */
 bool gen_axis_guide(gen_axis_t *ax, int64_t guide_d1, int64_t duration) {
-    if (ax->running && ax->finite) {
-        return false;   /* no PulseGuide during a finite trajectory */
+    if (ax->running && ax->finite && !ax->transition) {
+        return false;   /* no PulseGuide during a position trajectory */
     }
     return curve_guide_start(&ax->guide, guide_d1, ax->now, duration);
 }
@@ -181,12 +211,22 @@ static bool IRAM_ATTR gen_advance(gen_axis_t *ax, int64_t ticks) {
             }
         }
     }
+    /* A velocity-transition curve that just expired continues at its terminal velocity: consume
+     * any remaining elapsed ticks at that velocity so execution time is never lost at the
+     * transition boundary (a zero remainder is a no-op).  A zero terminal velocity (controlled
+     * stop) stays finite so gen_axis_step finalizes the stop once the position settles. */
+    if (ax->transition && ax->transition_d1 != 0 && ax->seg >= ax->traj.count) {
+        ax->transition = false;
+        ax->finite = false;   /* open-ended continuation at the terminal velocity */
+        ax->d1 = ax->transition_d1;
+        return curve_advance_n(&ax->p, &ax->d1, 0, ticks);
+    }
     return true;
 }
 
 /* Relative desired position (destination boundary for finite, raw for open). */
 static int64_t IRAM_ATTR gen_relative_desired(const gen_axis_t *ax) {
-    if (!ax->finite) {
+    if (!ax->finite || ax->transition) {
         return ax->p;
     }
     if (ax->seg >= ax->traj.count) {
@@ -297,13 +337,26 @@ IRAM_ATTR bool gen_axis_step(gen_axis_t *ax, int axis, int64_t elapsed, int64_t 
         }
     }
 
+    /* True while a temporary timed guide is still producing displacement. */
+    bool guide_active = (ax->guide.d1 != 0)
+                        && ((ax->now - ax->guide.start) < ax->guide.duration);
+
     /* A finite trajectory truncated by a limit finishes as soon as it is clamped and settled,
      * symmetrically with the non-finite path below — the other axis must not keep moving until
      * the originally planned trajectory expires (D18 global termination). */
     if (ax->finite && ax->limited && !ax->pulse_high && mag < quantum_q) {
         ax->running = false;
         ax->finish = GEN_FINISH_LIMIT;
-    } else if (ax->finite && ax->seg >= ax->traj.count && !ax->pulse_high) {
+    } else if (ax->finite && ax->transition && ax->seg >= ax->traj.count
+               && !ax->pulse_high && mag < quantum_q && !guide_active) {
+        /* Controlled stop: the transition's terminal velocity is zero and the executed position
+         * has fully settled (no recoverable debt, no in-flight pulse, no active guide).  The
+         * nonzero-terminal-velocity continuation is handled inside gen_advance, which already
+         * switched the axis to open-ended motion, so this branch only ever sees a stop. */
+        ax->transition = false;
+        ax->running = false;
+        ax->finish = GEN_FINISH_DESTINATION;
+    } else if (ax->finite && !ax->transition && ax->seg >= ax->traj.count && !ax->pulse_high) {
         int64_t executed_q_after;
         if (!curve_q_from_int64(ax->executed, &executed_q_after)) {
             return gen_axis_fault(ax, GEN_FAULT_POSITION_RANGE);
@@ -339,8 +392,6 @@ IRAM_ATTR bool gen_axis_step(gen_axis_t *ax, int axis, int64_t elapsed, int64_t 
      * debt), no pulse is in flight and no temporary guide is still pushing it.
      * Otherwise it holds the clamped position and resumes once the guide expires
      * or the velocity reverses. */
-    bool guide_active = (ax->guide.d1 != 0)
-                        && ((ax->now - ax->guide.start) < ax->guide.duration);
     if (!ax->finite && ax->limited && !ax->pulse_high
         && mag < quantum_q && !guide_active) {
         ax->running = false;

@@ -47,7 +47,9 @@ class StepGeneratorTests(unittest.TestCase):
         cls.lib.gen_driver_stop.restype = None
         cls.lib.gen_driver_set_max_pending.argtypes = [C.c_int64]
         cls.lib.gen_driver_set_max_pending.restype = None
-        for name in ("executed", "pending", "n_total"):
+        cls.lib.gen_driver_load_transition.argtypes = [C.c_int64, C.c_int64, C.c_int64, C.c_uint32]
+        cls.lib.gen_driver_load_transition.restype = C.c_int
+        for name in ("executed", "pending", "n_total", "d1"):
             getattr(cls.lib, "gen_driver_" + name).restype = C.c_int64
         for name in ("pulse_count", "last_dir", "dir", "pulse_high", "running", "finish"):
             getattr(cls.lib, "gen_driver_" + name).restype = C.c_int
@@ -292,6 +294,48 @@ class StepGeneratorTests(unittest.TestCase):
         self.assertEqual(self.load(500, quantum=(1 << 27)), 0)
         self.assertEqual(self.load(500, quantum=(1 << 28)), 0)
         self.assertEqual(self.lib.gen_driver_load_velocity(1000.0, H, (1 << 27)), 0)
+
+    # ── Velocity-transition curve (MA10 CP3) ────────────────────────────────
+
+    def test_transition_small_not_rejected(self):
+        # A sub-magnitude velocity change yields a single-tick curve, never a rejection.
+        self.assertEqual(self.lib.gen_driver_load_transition(0, 5, 10, 1), 1)
+        self.assertEqual(self.lib.gen_driver_n_total(), 1)
+
+    def test_transition_non_divisible_ticks(self):
+        # v0=100 -> v1=155 at d2_mag=10: ceil(55/10)=6 ticks, |d2| = round(55/6)=9 <= 10.
+        self.assertEqual(self.lib.gen_driver_load_transition(100, 155, 10, 1), 1)
+        self.assertEqual(self.lib.gen_driver_n_total(), 6)
+
+    def test_transition_reversal_direction(self):
+        # A reversal decelerates through zero and accelerates to the opposite-sign terminal
+        # velocity (not the original sign).
+        self.assertEqual(self.lib.gen_driver_load_transition(100, -100, 10, 1), 2)
+        n = self.lib.gen_driver_n_total()
+        self.assertEqual(n, 20)   # 10 decel + 10 accel ticks
+        self.drive(n)
+        self.assertEqual(self.lib.gen_driver_d1(), -100)
+        self.assertEqual(self.lib.gen_driver_running(), 1)
+
+    def test_transition_continuation_no_stop(self):
+        # A nonzero terminal velocity continues as an open velocity after the curve expires,
+        # with the generator velocity snapped to the requested terminal velocity.
+        self.assertEqual(self.lib.gen_driver_load_transition(0, 100, 10, 1), 1)
+        n = self.lib.gen_driver_n_total()
+        self.assertEqual(n, 10)
+        self.drive(n + 5)   # past the curve end
+        self.assertEqual(self.lib.gen_driver_d1(), 100)
+        self.assertEqual(self.lib.gen_driver_running(), 1)
+
+    def test_transition_controlled_stop(self):
+        # A zero terminal velocity stops the axis (DESTINATION finish) once the curve expires
+        # and the executed position settles; it is never left running at zero velocity.
+        self.assertEqual(self.lib.gen_driver_load_transition(100, 0, 10, 1), 1)
+        n = self.lib.gen_driver_n_total()
+        self.assertEqual(n, 10)
+        self.drive(n + 5)
+        self.assertEqual(self.lib.gen_driver_running(), 0)
+        self.assertEqual(self.lib.gen_driver_finish(), 1)   # GEN_FINISH_DESTINATION
 
     @staticmethod
     def q(v):

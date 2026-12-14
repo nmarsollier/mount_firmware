@@ -19,6 +19,7 @@
  * the stub starts pre-configured at that same resolution. */
 static uint16_t s_microsteps = MOTORS_MAX_MICROSTEPS;
 static TmcChopMode s_chop_mode = TMC_CHOP_STEALTH;
+static uint32_t s_hybrid_threshold = 0;
 static bool s_reinit_fail = false;
 static bool s_microsteps_fail = false;
 
@@ -50,6 +51,7 @@ esp_err_t tmc2209_set_microsteps(uint16_t microsteps) {
 void host_tmc_reset(void) {
     s_microsteps = MOTORS_MAX_MICROSTEPS;
     s_chop_mode = TMC_CHOP_STEALTH;
+    s_hybrid_threshold = 0;
     s_reinit_fail = false;
     s_microsteps_fail = false;
 }
@@ -60,11 +62,23 @@ uint16_t tmc2209_get_microsteps(void) {
 
 esp_err_t tmc2209_set_chop_mode(TmcChopMode mode) {
     s_chop_mode = mode;
+    if (mode == TMC_CHOP_STEALTH) {
+        s_hybrid_threshold = 0;
+    }
     return ESP_OK;
 }
 
 TmcChopMode tmc2209_get_chop_mode(void) {
     return s_chop_mode;
+}
+
+esp_err_t tmc2209_set_hybrid_threshold(uint32_t tpwmthrs) {
+    s_hybrid_threshold = tpwmthrs;
+    return ESP_OK;
+}
+
+uint32_t tmc2209_get_hybrid_threshold(void) {
+    return s_hybrid_threshold;
 }
 
 esp_err_t tmc2209_reinit(uint16_t microsteps) {

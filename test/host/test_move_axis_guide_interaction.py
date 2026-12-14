@@ -87,53 +87,54 @@ class MoveAxisGuideInteractionTests(unittest.TestCase):
         self.assertEqual(h.lib.host_guiding(), 0, "RA guide cancelled by DEC MoveAxis")
 
     def test_invalid_moveaxis_preserves_guides(self):
-        # An invalid nonzero MoveAxis (above the manual ceiling) preserves the guides.
+        # A malformed (non-finite) MoveAxis is rejected and preserves the guides.
         h = self.h
         self.assertEqual(self._tracking(), MOTOR_OK)
         self.assertEqual(self._guide(0), MOTOR_OK)
         self.assertEqual(h.lib.host_guiding(), 1)
-        self.assertEqual(self._authorize(0, 3.0, 42), MOTOR_ERR_OUT_OF_RANGE)
+        self.assertEqual(self._authorize(0, float("nan"), 42), MOTOR_ERR_OUT_OF_RANGE)
         self.assertEqual(h.lib.host_guiding(), 1, "guide preserved")
 
     def test_invalid_moveaxis_preserves_simultaneous_guides(self):
-        # An invalid nonzero MoveAxis preserves simultaneous guiding on both axes.
+        # A malformed (non-finite) MoveAxis is rejected and preserves simultaneous guiding.
         h = self.h
         self.assertEqual(self._tracking(), MOTOR_OK)
         self.assertEqual(self._guide(0), MOTOR_OK)
         self.assertEqual(self._guide(1), MOTOR_OK)
         self.assertEqual(h.lib.host_guiding(), 1)
-        self.assertEqual(self._authorize(0, 3.0, 42), MOTOR_ERR_OUT_OF_RANGE)
+        self.assertEqual(self._authorize(0, float("nan"), 42), MOTOR_ERR_OUT_OF_RANGE)
         self.assertEqual(h.lib.host_guiding(), 1, "both guides preserved")
 
     def test_moveaxis_saturated_when_base_plus_manual_exceeds_ceiling(self):
         # A manual velocity individually within range is saturated when its combination with the
-        # base exceeds the ceiling (D-MA09-01): base 1.5 + manual 1.5 -> saturated to 1.0, giving
-        # effective 2.5 (the Dynamic ceiling).  A valid nonzero MoveAxis still cancels the guide.
+        # base exceeds the active ceiling: the manual is re-saturated to the remaining capacity.
+        # A valid nonzero MoveAxis still cancels the guide.
         h = self.h
-        self.assertEqual(self._tracking(1.5, 0.0), MOTOR_OK)          # Dynamic base 1.5
-        self.assertEqual(self._guide(0, 0.5, 2000), MOTOR_OK)
+        ceiling = h.fine_velocity_dps()
+        self.assertEqual(self._tracking(ceiling - 0.2, 0.0), MOTOR_OK)  # Fine base
+        self.assertEqual(self._guide(0, 0.1, 2000), MOTOR_OK)            # Fine-compatible guide
         self.assertEqual(h.lib.host_guiding(), 1)
-        self.assertEqual(self._authorize(0, 1.5, 42), MOTOR_OK)       # saturated, not rejected
+        self.assertEqual(self._authorize(0, ceiling, 42), MOTOR_OK)     # manual saturated to 0.2
         self.assertEqual(h.lib.host_guiding(), 0, "guide cancelled by a valid MoveAxis")
         self.assertEqual(h.lib.host_move_axis_auth_id(0), 42, "authorization established")
         self.assertEqual(h.lib.host_move_axis_ra_active(), 1, "saturated manual applied")
-        self.assertAlmostEqual(h.lib.host_ra_velocity_dps(), 2.5, places=6,
-                               msg="effective = base 1.5 + saturated manual 1.0")
+        self.assertAlmostEqual(h.lib.host_ra_velocity_dps(), ceiling, places=6,
+                               msg="effective = base + saturated manual == Fine ceiling")
 
     def test_moveaxis_saturated_to_fine_ceiling(self):
-        # CP3 saturates: a manual velocity above the Fine ceiling is saturated to the available
-        # capacity (base 0.004 + manual 0.3 -> effective ~0.26, the Fine ceiling), and the valid
-        # nonzero MoveAxis cancels the active guide.  The configuration stays Fine.
+        # A manual velocity above the Fine ceiling is saturated to the available capacity, and the
+        # valid nonzero MoveAxis cancels the active guide.  The configuration stays Fine.
         h = self.h
         self.assertEqual(self._tracking(0.004, 0.0), MOTOR_OK)   # Fine
         self.assertEqual(self._guide(0, 0.1, 1000), MOTOR_OK)    # Fine-compatible guide
         self.assertEqual(h.lib.host_guiding(), 1)
-        self.assertEqual(self._authorize(0, 0.3, 42), MOTOR_OK)  # saturated, not rejected
+        above = h.fine_velocity_dps() * 1.5
+        self.assertEqual(self._authorize(0, above, 42), MOTOR_OK)  # saturated, not rejected
         self.assertEqual(h.lib.host_guiding(), 0, "guide cancelled by a valid MoveAxis")
         self.assertEqual(h.lib.host_move_axis_auth_id(0), 42, "authorization established")
         self.assertEqual(h.lib.host_move_axis_ra_active(), 1, "saturated manual applied")
         self.assertEqual(h.lib.host_continuous_config(), 0, "Fine configuration preserved")
-        self.assertAlmostEqual(h.lib.host_ra_velocity_dps(), self.h.fine_max_dps(), places=6,
+        self.assertAlmostEqual(h.lib.host_ra_velocity_dps(), h.fine_velocity_dps(), places=6,
                                msg="effective velocity saturated to the Fine ceiling")
 
     def test_moveaxis_candidate_validation_uses_post_cancellation(self):

@@ -301,6 +301,83 @@ bool curve_plan_finite(int64_t distance, double v_max, double a_accel,
     return true;
 }
 
+/* Plan a velocity transition from v0_d1 to v1_d1 at acceleration magnitude d2_mag.  Each leg
+ * rounds its tick count up and re-derives its second difference so the magnitude never exceeds
+ * d2_mag while the terminal velocity lands on the requested value (a non-divisible difference is
+ * rounded to the nearest tick without exceeding d2_mag).  The first tick of every leg starts at
+ * the half-acceleration term v0 + d2/2, the existing finite-difference convention, so velocity —
+ * not the per-tick displacement — is continuous at the replacement boundary.  A reversal
+ * decelerates through zero before accelerating to the opposite-sign terminal velocity. */
+bool curve_plan_velocity_transition(int64_t v0_d1, int64_t v1_d1, int64_t d2_mag,
+                                    curve_trajectory_t *traj) {
+    if (traj == NULL || d2_mag <= 0) {
+        return false;
+    }
+    traj_clear(traj);
+    if (v0_d1 == v1_d1) {
+        return true;   /* already at the target velocity: empty curve */
+    }
+
+    uint8_t c = 0;
+    if ((v0_d1 > 0 && v1_d1 < 0) || (v0_d1 < 0 && v1_d1 > 0)) {
+        /* Reversal: decelerate through zero, then accelerate toward the opposite-sign terminal
+         * velocity.  The accel leg's second difference takes v1's sign (the opposite direction). */
+        const int64_t mag0 = (v0_d1 > 0) ? v0_d1 : -v0_d1;
+        const int64_t mag1 = (v1_d1 > 0) ? v1_d1 : -v1_d1;
+        const int64_t n0 = (mag0 + d2_mag - 1) / d2_mag;
+        const int64_t n1 = (mag1 + d2_mag - 1) / d2_mag;
+        if (n0 < 1 || n1 < 1) {
+            return false;
+        }
+        /* The first reversal segment must decelerate the current signed velocity toward zero, so
+         * its second difference opposes v0's sign (negative for a positive v0, positive for a
+         * negative v0).  The second segment then accelerates toward v1's sign. */
+        const int64_t d2_0 = (v0_d1 > 0 ? -1 : 1) * q_div_round(mag0, n0); /* toward zero */
+        const int64_t d2_1 = (v1_d1 > 0 ? 1 : -1) * q_div_round(mag1, n1); /* toward v1   */
+        traj->seg[c++] = (curve_segment_t){ .n = n0, .d1_start = v0_d1 + d2_0 / 2, .d2 = d2_0 };
+        traj->seg[c++] = (curve_segment_t){ .n = n1, .d1_start = d2_1 / 2, .d2 = d2_1 };
+    } else {
+        int64_t delta;
+        if (__builtin_sub_overflow(v1_d1, v0_d1, &delta)) {
+            return false;
+        }
+        if (delta == 0 || delta == INT64_MIN) {
+            return false;
+        }
+        const int64_t mag = (delta > 0) ? delta : -delta;
+        const int64_t n = (mag + d2_mag - 1) / d2_mag;   /* ceil, >= 1 */
+        const int64_t d2 = (delta > 0 ? 1 : -1) * q_div_round(mag, n);   /* |d2| <= d2_mag */
+        traj->seg[c++] = (curve_segment_t){ .n = n, .d1_start = v0_d1 + d2 / 2, .d2 = d2 };
+    }
+    traj->count = c;
+
+    /* Raw integral and tick count for the timing shape (no destination check: a transition is
+     * not destination-snapped). */
+    int64_t disp = 0;
+    int64_t n_total = 0;
+    for (uint8_t i = 0; i < c; i++) {
+        int64_t p = 0;
+        int64_t d1 = traj->seg[i].d1_start;
+        if (!curve_advance_n(&p, &d1, traj->seg[i].d2, traj->seg[i].n)) {
+            traj_clear(traj);
+            return false;
+        }
+        if (__builtin_add_overflow(disp, p, &disp)) {
+            traj_clear(traj);
+            return false;
+        }
+        if (__builtin_add_overflow(n_total, traj->seg[i].n, &n_total)) {
+            traj_clear(traj);
+            return false;
+        }
+    }
+    traj->disp = disp;
+    traj->n_total = n_total;
+    traj->destination = disp / CURVE_Q_ONE;   /* travelled distance (diagnostic) */
+    traj->v_peak_d1 = v1_d1;
+    return true;
+}
+
 /* Raw integral at tick `t` (the timing shape, independent of destination). */
 bool curve_trajectory_integral(const curve_trajectory_t *traj, int64_t t, int64_t *out) {
     if (out == NULL) {

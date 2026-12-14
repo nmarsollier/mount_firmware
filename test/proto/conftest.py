@@ -1,4 +1,4 @@
-"""Fixtures and helpers for the MOUNT v5 serial protocol suite (all mounts).
+"""Fixtures and helpers for the MOUNT v6 serial protocol suite (all mounts).
 
 Test selection is driven by the capabilities the mount declares via CAPS:
 
@@ -9,7 +9,7 @@ Test selection is driven by the capabilities the mount declares via CAPS:
 
 A test declares its requirements with ``@pytest.mark.requires`` (boolean
 capabilities) and ``@pytest.mark.geometry`` (declared geometry); when the
-connected mount does not satisfy them the test is skipped with a reason.  MOUNT v5
+connected mount does not satisfy them the test is skipped with a reason.  MOUNT v6
 exposes mechanical capabilities and executed positions only (D31/D32): positions
 are asserted in degrees, never canonical steps; there is no astronomical
 coordinate, site/time or tracking-mode logic in this harness.
@@ -26,9 +26,9 @@ import profiles
 
 PROFILE_PATH = os.path.join(os.path.dirname(__file__), "profile.json")
 
-# ── deferred astronomical CDC tests (MOUNT v5 moved astronomy to the gateway) ─
+# ── deferred astronomical CDC tests (MOUNT v6 moved astronomy to the gateway) ─
 #
-# MOUNT v5 removes astronomical coordinates, site/time, sidereal time, celestial guide
+# MOUNT v6 removes astronomical coordinates, site/time, sidereal time, celestial guide
 # directions, tracking modes and pier-side from the wire (D06/D07/D08/D34).  The CDC tests
 # that asserted those v2 behaviours are preserved on disk (their historical coverage is
 # mapped in docs/audit/ASTRO01_AUDIT.md) but are excluded from collection: their requirements are
@@ -154,7 +154,7 @@ def _incompatible_reason(node, caps):
     """Return a skip reason when the node's markers are incompatible with caps."""
     marker = node.get_closest_marker("requires")
     if marker:
-        # MOUNT v5 CAPS carries no boolean capability flags: capability tests use
+        # MOUNT v6 CAPS carries no boolean capability flags: capability tests use
         # geometry/limits, so `requires` markers are no longer meaningful here.
         pass
     marker = node.get_closest_marker("geometry")
@@ -197,7 +197,7 @@ def wait_slewing(proto, timeout=10):
 def wait_manual_active(proto, axis, timeout=10):
     """Wait until the given axis's MoveAxis manual component is active.
 
-    MOUNT v5 does not report the high-level state as SLEWING for a MoveAxis-initiated continuous
+    MOUNT v6 does not report the high-level state as SLEWING for a MoveAxis-initiated continuous
     session (the session is TRACKING); the per-axis manual-component flag is the authoritative
     indicator that MOVE_AXIS was admitted and the manual correction is running.  ``axis`` is
     ``"ra"`` or ``"dec"``.
@@ -239,7 +239,7 @@ def wait_not_moving(proto, timeout=90):
 # ── mechanical position helpers ───────────────────────────────────
 
 def axis_position(proto):
-    """Executed mechanical axis position in degrees (MOUNT v5 STATE)."""
+    """Executed mechanical axis position in degrees (MOUNT v6 STATE)."""
     st = proto.state()
     return {"ra_deg": st["ra_deg"], "dec_deg": st["dec_deg"]}
 
@@ -285,17 +285,16 @@ def _safe_stop(proto):
 def _home_timeout(proto, st):
     """Home duration from the current axis distance and the public slew ceiling/ramp.
 
-    SLEW_TO drives at max_slew_dps; the fine correction that lands exactly on the
-    origin runs at the finest resolution and may be slower, so a fixed margin is
-    added on top of the closed-form slew model.  Uses only public capabilities
-    (max_slew_dps + accel/decel), not the internal step scale (E496).
+    SLEW_TO drives at high_velocity_dps (the finite slew uses High throughout); the fine
+    correction that lands exactly on the origin runs at the finest resolution and may be
+    slower, so a fixed margin is added on top of the closed-form slew model.  Uses only public
+    capabilities (high_velocity_dps + accel_dps2), not the internal step scale (E496).
     """
     try:
         caps = proto.caps()
-        max_slew = caps["max_slew_dps"]
-        ramp = {"accel_dps2": caps["slew"]["accel_dps2"],
-                "decel_dps2": caps["slew"]["decel_dps2"]}
-        duration = goto_time(abs(st["ra_deg"]), abs(st["dec_deg"]), max_slew, ramp)
+        max_slew = caps["high_velocity_dps"]
+        duration = goto_time(abs(st["ra_deg"]), abs(st["dec_deg"]), max_slew,
+                             caps["accel_dps2"])
     except Exception:
         return 120.0
     return max(duration + 30.0, 60.0)

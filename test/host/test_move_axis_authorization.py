@@ -66,8 +66,9 @@ class MoveAxisAuthorizationTests(unittest.TestCase):
         steps_per_dps = self.h.lib.host_gear_ratio() / self.h.lib.host_full_step_deg()
         return self.h.pulse_budget_hz() / (steps_per_dps * mres)
 
-    def _rejecting_velocity(self):
-        return self._capacity() * 2.0
+    def _above_ceiling_velocity(self):
+        """A velocity above the effective High ceiling (saturated, not rejected)."""
+        return self.h.high_velocity_dps() * 2.0
 
     def _wait_move(self, axis):
         getter = self.h.lib.host_ra_steps if axis == 0 else self.h.lib.host_dec_steps
@@ -217,52 +218,39 @@ class MoveAxisAuthorizationTests(unittest.TestCase):
         self.assertEqual(self._renew(0, 42), MOTOR_ERR_INVALID_AUTHORIZATION)
         self.assertEqual(self._renew(0, 43), MOTOR_OK)
 
-    def test_rejected_replacement_preserves_previous(self):
+    def test_saturated_replacement_replaces_previous(self):
         h = self.h
         self.assertEqual(self._authorize(0, 1.0, 42), MOTOR_OK)
-        deadline0 = self._auth_deadline(0)
-        reject = self._rejecting_velocity()
-        self.assertEqual(self._authorize(0, reject, 43), MOTOR_ERR_OUT_OF_RANGE)
-        self.assertEqual(self._auth_id(0), 42, "auth id preserved")
-        self.assertEqual(self._auth_deadline(0), deadline0, "deadline preserved")
-        self.assertEqual(self._renew(0, 42), MOTOR_OK, "previous authorization still valid")
+        self.assertEqual(self._authorize(0, self._above_ceiling_velocity(), 43), MOTOR_OK)
+        self.assertEqual(self._auth_id(0), 43, "replacement authorization established")
 
-    # ── MoveAxis functional ceiling (E522) ───────────────────────────────────
+    # ── MoveAxis effective ceiling (MA10 saturation) ─────────────────────────
 
     def test_ceiling_admits_signed_within_range(self):
-        # Both signs within the functional ceiling are admitted.
-        self.assertEqual(self._authorize(0, +1.5, 42), MOTOR_OK)
+        # Both signs within the effective ceiling are admitted.
+        self.assertEqual(self._authorize(0, +0.5, 42), MOTOR_OK)
         self.assertEqual(self._authorize(0, 0.0, 0), MOTOR_OK)
-        self.assertEqual(self._authorize(0, -1.5, 43), MOTOR_OK)
-        self.assertEqual(self._authorize(0, 0.0, 0), MOTOR_OK)
-
-    def test_ceiling_inclusive_boundary(self):
-        # The boundary ±2.0 deg/s is inclusive (admitted, not rejected).
-        self.assertEqual(self._authorize(0, +2.0, 42), MOTOR_OK)
-        self.assertEqual(self._authorize(0, 0.0, 0), MOTOR_OK)
-        self.assertEqual(self._authorize(0, -2.0, 43), MOTOR_OK)
+        self.assertEqual(self._authorize(0, -0.5, 43), MOTOR_OK)
         self.assertEqual(self._authorize(0, 0.0, 0), MOTOR_OK)
 
-    def test_ceiling_rejects_immediately_above(self):
-        # Values immediately above the ceiling are OUT_OF_RANGE, on both signs, with no side
-        # effect (no session, no authorization, no movement).
+    def test_ceiling_saturates_immediately_above(self):
+        # Values immediately above the effective High ceiling are saturated (admitted), never
+        # rejected: the session is established with the saturated velocity and an authorization.
         h = self.h
-        self.assertEqual(self._authorize(0, 2.01, 42), MOTOR_ERR_OUT_OF_RANGE)
-        self.assertEqual(self._authorize(0, -2.01, 42), MOTOR_ERR_OUT_OF_RANGE)
-        self.assertEqual(self._auth_id(0), 0, "no authorization established")
-        self.assertEqual(h.lib.host_ra_steps(), 0, "no movement")
+        above = h.high_velocity_dps() * 1.1
+        self.assertEqual(self._authorize(0, above, 42), MOTOR_OK)
+        self.assertEqual(self._auth_id(0), 42, "authorization established")
+        self.assertLessEqual(abs(h.lib.host_ra_velocity_dps()),
+                             h.high_velocity_dps() + 1e-6,
+                             "admitted velocity must be saturated to the High ceiling")
 
-    def test_ceiling_rejected_replacement_preserves_authorization(self):
-        # A rejected above-ceiling replacement preserves the existing authorization, its
-        # deadline and its renewability (E522: rejection must not modify existing valid motion
-        # or authorization).
+    def test_saturated_replacement_replaces_authorization(self):
+        # An above-ceiling replacement is saturated (admitted) and replaces the existing
+        # authorization.
         h = self.h
         self.assertEqual(self._authorize(0, 1.0, 42), MOTOR_OK)
-        deadline0 = self._auth_deadline(0)
-        self.assertEqual(self._authorize(0, 2.5, 43), MOTOR_ERR_OUT_OF_RANGE)
-        self.assertEqual(self._auth_id(0), 42, "auth id preserved")
-        self.assertEqual(self._auth_deadline(0), deadline0, "deadline preserved")
-        self.assertEqual(self._renew(0, 42), MOTOR_OK, "previous authorization still valid")
+        self.assertEqual(self._authorize(0, h.high_velocity_dps() * 1.1, 43), MOTOR_OK)
+        self.assertEqual(self._auth_id(0), 43, "replacement authorization established")
 
     def test_ceiling_rejects_nonfinite(self):
         # A non-finite velocity is OUT_OF_RANGE before any side effect (finite-value

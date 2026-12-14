@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Smoke-test the mount serial protocol (CSV, MOUNT v5) over USB CDC-ACM.
+"""Smoke-test the mount serial protocol (CSV, MOUNT v6) over USB CDC-ACM.
 
 Usage:
     pip install pyserial
@@ -32,7 +32,7 @@ def main():
     caps = c.caps()
     check("capabilities name", isinstance(caps["name"], str) and caps["name"])
     check("capabilities geometry", caps["geometry"] in ("german", "fork"))
-    check("capabilities continuous ceiling", caps["max_continuous_dps"] > 0)
+    check("capabilities continuous ceiling", caps["high_velocity_dps"] > 0)
 
     state = c.state()
     check("state boot_id", state["boot_id"] == caps["boot_id"])

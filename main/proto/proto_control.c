@@ -117,3 +117,29 @@ void proto_handle_move_axis_renew(uint32_t id, const proto_csv_field_t *fields, 
     proto_csv_put_u32(&w, dec_out);
     proto_action_finish(PROTO_CMD_MOVE_AXIS_RENEW, id, args, 2, buf);
 }
+
+/* ── SELECT_CONFIG (startup policy) ───────────────────────────────── */
+
+void proto_handle_select_config(uint32_t id, const proto_csv_field_t *fields, int n) {
+    if (n != 3) {
+        proto_send_result(PROTO_CMD_SELECT_CONFIG, id, PROTO_RESULT_INVALID_REQUEST);
+        return;
+    }
+    uint32_t policy = 0;
+    if (!proto_csv_field_u32(&fields[2], &policy)) {
+        proto_send_result(PROTO_CMD_SELECT_CONFIG, id, PROTO_RESULT_INVALID_REQUEST);
+        return;
+    }
+    if (policy > 1) {
+        proto_send_result(PROTO_CMD_SELECT_CONFIG, id, PROTO_RESULT_INVALID_REQUEST);
+        return;
+    }
+    double args[1] = { (double) policy };
+    if (!proto_action_admit(PROTO_CMD_SELECT_CONFIG, id, args, 1)) {
+        return;
+    }
+    /* The startup policy is a preference: a change never reconfigures an active session, it only
+     * affects the next session started from REST (configuration immutability). */
+    motors_set_startup_policy((int) policy);
+    proto_action_finish_result(PROTO_CMD_SELECT_CONFIG, id, args, 1, MOTOR_OK);
+}

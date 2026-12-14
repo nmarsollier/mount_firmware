@@ -75,7 +75,7 @@ class ControlOperationsTests(unittest.TestCase):
         h = self.h
         self._tracking(0.5, 0.0)
         self.assertEqual(h.lib.host_tracking_stop(), MOTOR_OK)
-        self.assertEqual(h.lib.host_status(), STATUS_READY)
+        h.wait_status(STATUS_READY)
         self.assertEqual(h.lib.host_tracking_maintained(), 0, "session closed")
         self.assertEqual(h.lib.host_termination_reason(), TERM_STOPPED)
 
@@ -106,6 +106,7 @@ class ControlOperationsTests(unittest.TestCase):
         self.assertEqual(h.lib.host_move_axis_authorize(0, 0.5, 42), MOTOR_OK)
         self.assertEqual(h.lib.host_move_axis_auth_id(0), 42)
         self.assertEqual(h.lib.host_tracking_stop(), MOTOR_OK)
+        h.wait_status(STATUS_READY)
         self.assertEqual(h.lib.host_move_axis_auth_id(0), 0, "authorization invalidated")
         self.assertEqual(h.lib.host_move_axis_ra_active(), 0, "manual component cleared")
         self.assertEqual(h.lib.host_status(), STATUS_READY)
@@ -118,7 +119,7 @@ class ControlOperationsTests(unittest.TestCase):
         self.assertEqual(h.lib.host_status(), STATUS_TRACKING)
         self.assertEqual(h.lib.host_tracking_maintained(), 0)
         self.assertEqual(h.lib.host_tracking_stop(), MOTOR_OK)
-        self.assertEqual(h.lib.host_status(), STATUS_READY)
+        h.wait_status(STATUS_READY)
         self.assertEqual(h.lib.host_move_axis_auth_id(0), 0)
         self.assertEqual(h.lib.host_move_axis_ra_active(), 0)
 
@@ -128,6 +129,7 @@ class ControlOperationsTests(unittest.TestCase):
         self.assertEqual(h.lib.host_motors_guide(0, 0.1, 2000), MOTOR_OK)
         self.assertEqual(h.lib.host_guiding(), 1)
         self.assertEqual(h.lib.host_tracking_stop(), MOTOR_OK)
+        h.wait_status(STATUS_READY)
         self.assertEqual(h.lib.host_guiding(), 0, "timed guide cancelled")
         self.assertEqual(h.lib.host_status(), STATUS_READY)
 
@@ -177,7 +179,7 @@ class ControlOperationsTests(unittest.TestCase):
         h = self.h
         self._start_slew(20.0, 0.0)
         self.assertEqual(h.lib.host_motors_stop(), MOTOR_OK)
-        self.assertEqual(h.lib.host_status(), STATUS_READY)
+        h.wait_status(STATUS_READY)
         self.assertEqual(h.lib.host_positioning_completed(), 0)
         self.assertEqual(h.lib.host_termination_reason(), TERM_STOPPED)
 
@@ -219,7 +221,7 @@ class ControlOperationsTests(unittest.TestCase):
         self.assertEqual(h.lib.host_slew_and_track(8.0, 0.0, 0.5, 0.0, 10), MOTOR_OK)
         h.wait_status(STATUS_SLEWING)
         self.assertEqual(h.lib.host_motors_stop(), MOTOR_OK)
-        self.assertEqual(h.lib.host_status(), STATUS_READY)
+        h.wait_status(STATUS_READY)
         self.assertEqual(h.lib.host_tracking_maintained(), 0, "no tracking restoration")
         self.assertEqual(h.lib.host_positioning_completed(), 0)
 

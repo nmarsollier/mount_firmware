@@ -1,4 +1,4 @@
-"""Physical-position diagnostic — short, independently runnable scenarios (MOUNT v4).
+"""Physical-position diagnostic — short, independently runnable scenarios (MOUNT v6).
 
 These tests **do not redefine HOME** and **do not clear ``position_uncertain``**: they use
 ``home_to_origin`` (SLEW_TO(0,0)) exclusively to return to the existing origin.  Each scenario
@@ -24,9 +24,8 @@ import pytest
 
 from conftest import axis_position, home_to_origin, wait_not_moving, wait_until
 
-# The MoveAxis functional ceiling (deg/s), distinct from max_continuous_dps (D31/E520).  The
-# diagnostic drives at a conservative fraction of this ceiling.
-_MOVE_AXIS_MAX_DPS = 2.0
+# The diagnostic drives at a conservative fraction of the effective Fine ceiling
+# (fine_velocity_dps), so the manual rate is always admissible without saturation.
 
 _DELTA_DEG = 3.0          # short round-trip displacement (degrees)
 _REPEATS = 3              # repeats of the slew round-trip scenario
@@ -148,7 +147,7 @@ def test_diag_move_axis_continuous(proto, caps):
     existing HOME.  The net is not exactly zero (double-buffer debt + time asymmetry): it is
     recorded, not assumed symmetric."""
     home_to_origin(proto)
-    v = 0.3 * _MOVE_AXIS_MAX_DPS   # an arbitrary small manual rate
+    v = 0.3 * caps["fine_velocity_dps"]   # an arbitrary small manual rate
     dur = 1.0
     rec = {
         "scenario": "move axis continuous",
@@ -186,7 +185,7 @@ def test_diag_move_axis_continuous(proto, caps):
 def test_diag_simultaneous(proto, caps):
     """E. Simultaneous MoveAxis on both axes, return and counters."""
     home_to_origin(proto)
-    v = 0.4 * _MOVE_AXIS_MAX_DPS
+    v = 0.4 * caps["fine_velocity_dps"]
     rec = {
         "scenario": "simultaneous RA+DEC",
         "rate_dps": v,

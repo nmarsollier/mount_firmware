@@ -56,6 +56,21 @@ int gen_driver_guide(int64_t d1, int64_t duration) {
     return gen_axis_guide(&g_ax, d1, duration) ? 1 : 0;
 }
 
+/* Plan a velocity transition and load it as a hot replacement.  Returns the segment count
+ * (-1 on a planning/load failure, 0 for an empty curve). */
+int gen_driver_load_transition(int64_t v0_d1, int64_t v1_d1, int64_t d2_mag, uint32_t quantum) {
+    g_pulse_count = 0;
+    g_last_dir = 0;
+    if (!curve_plan_velocity_transition(v0_d1, v1_d1, d2_mag, &g_traj)) {
+        return -1;
+    }
+    if (g_traj.count == 0) {
+        gen_axis_stop(&g_ax);
+        return 0;
+    }
+    return gen_axis_load_transition(&g_ax, &g_traj, v1_d1, quantum) ? (int) g_traj.count : -1;
+}
+
 void gen_driver_set_limits(int64_t min, int64_t max) {
     gen_axis_set_limits(&g_ax, min, max);
 }
@@ -69,6 +84,7 @@ void gen_driver_stop(void) { gen_axis_stop(&g_ax); }
 
 int64_t gen_driver_executed(void) { return g_ax.executed; }
 int64_t gen_driver_n_total(void) { return g_traj.n_total; }
+int64_t gen_driver_d1(void) { return g_ax.d1; }
 int gen_driver_pulse_count(void) { return g_pulse_count; }
 int gen_driver_last_dir(void) { return g_last_dir; }
 int gen_driver_dir(void) { return g_ax.dir; }

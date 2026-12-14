@@ -1,4 +1,4 @@
-"""TRK — Tracking (unified) and tracking stop (MOUNT v4).
+"""TRK — Tracking (unified) and tracking stop (MOUNT v6).
 
 Astronomical mode selection and celestial RA stability belong to Go; mechanical execution
 (admitted signed velocity, displacement, termination) remains the firmware's responsibility.
@@ -7,7 +7,6 @@ import time
 
 import pytest
 
-from client import DeviceError, RESULT_OUT_OF_RANGE
 from conftest import wait_until
 
 
@@ -23,7 +22,7 @@ def test_tracking_establishes_maintained_session(proto):
     assert st["state"] == "tracking"
     assert st["tracking_maintained"] is True
     proto.tracking_stop()
-    assert proto.state()["state"] == "ready"
+    _wait_ready(proto)
 
 
 def test_tracking_updates_base(proto):
@@ -38,18 +37,24 @@ def test_tracking_updates_base(proto):
 def test_tracking_stop_returns_to_ready(proto):
     proto.tracking(0.004, 0.0)
     proto.tracking_stop()
-    st = proto.state()
-    assert st["state"] == "ready"
+    st = _wait_ready(proto)
     assert st["tracking_maintained"] is False
 
 
 def test_tracking_restart_after_stop(proto):
     proto.tracking(0.004, 0.0)
     proto.tracking_stop()
-    assert proto.state()["state"] == "ready"
+    _wait_ready(proto)
     proto.tracking(0.004, 0.0)
     assert proto.state()["state"] == "tracking"
     proto.tracking_stop()
+
+
+def _wait_ready(proto):
+    """TRACKING_STOP installs a controlled stop finalized asynchronously by the coordinator;
+    wait for the session to close (MA10 CP3)."""
+    return wait_until(lambda: proto.state(), lambda st: st["state"] == "ready", 5.0,
+                      "tracking stop to reach READY")
 
 
 def _assert_displacement(proto, velocity, window):
@@ -93,16 +98,16 @@ def test_tracking_sustained_with_state_queries(proto):
     proto.tracking_stop()
 
 
-def test_rejected_update_preserves_session(proto):
-    """A rejected TRACKING base update preserves the active session and the admitted velocity."""
-    proto.tracking(0.004, 0.0)
-    with pytest.raises(DeviceError) as exc:
-        proto.tracking(10.0, 0.0)   # > 2.5 deg/s ceiling
-    assert exc.value.code == RESULT_OUT_OF_RANGE
+def test_above_ceiling_update_saturated(proto, caps):
+    """A TRACKING base update above the active ceiling is saturated (never rejected, MA10), and
+    the session survives with the base bounded by the active (Fine) configuration ceiling."""
+    proto.tracking(0.004, 0.0)   # establishes Fine
+    proto.tracking(caps["high_velocity_dps"] * 2.0, 0.0)   # above every ceiling -> saturated
     st = proto.state()
-    assert st["state"] == "tracking", "a rejected update must not end the session"
-    assert abs(st["ra_velocity_dps"] - 0.004) < 0.001, \
-        "a rejected update must preserve the admitted velocity"
+    assert st["state"] == "tracking", "a saturated update must not end the session"
+    assert st["active_config"] == "fine", "the active configuration is immutable"
+    assert abs(st["ra_velocity_dps"]) <= caps["fine_velocity_dps"] + 1e-6, \
+        "base saturated to the active (Fine) ceiling"
     proto.tracking_stop()
 
 
