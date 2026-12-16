@@ -29,10 +29,10 @@ bool motors_capability_compute(double full_step_deg, double gear_ratio,
     if (!motors_mres_supported(mres)) {
         return false;
     }
-    if (!(full_step_deg > 0.0) || !isfinite(full_step_deg)
-        || !(gear_ratio > 0.0) || !isfinite(gear_ratio)
-        || !(max_rpm > 0.0) || !isfinite(max_rpm)
-        || !(step_budget_hz > 0.0) || !isfinite(step_budget_hz)) {
+    if (!motors_positive_finite(full_step_deg)
+        || !motors_positive_finite(gear_ratio)
+        || !motors_positive_finite(max_rpm)
+        || !motors_positive_finite(step_budget_hz)) {
         return false;
     }
     /* Independent mechanical restriction: 0 = none; positive finite = applicable;
@@ -40,7 +40,7 @@ bool motors_capability_compute(double full_step_deg, double gear_ratio,
     bool has_mech;
     if (v_mech_dps == 0.0) {
         has_mech = false;
-    } else if (v_mech_dps > 0.0 && isfinite(v_mech_dps)) {
+    } else if (motors_positive_finite(v_mech_dps)) {
         has_mech = true;
     } else {
         return false;
@@ -52,8 +52,8 @@ bool motors_capability_compute(double full_step_deg, double gear_ratio,
 
     /* Raw per-constraint RPM ceilings (unrounded). */
     const double rpm_config = max_rpm;
-    const double rpm_step = 60.0 * step_budget_hz / pulses_per_rev;
-    const double rpm_mech = has_mech ? gear_ratio * v_mech_dps / 6.0 : 0.0;
+    const double rpm_step = MOTORS_SECONDS_PER_MINUTE * step_budget_hz / pulses_per_rev;
+    const double rpm_mech = has_mech ? gear_ratio * v_mech_dps / MOTORS_DPS_PER_RPM : 0.0;
 
     /* Effective RPM = min(config, STEP, mech); deterministic tie-break: the more
      * restrictive hardware constraint wins (MECH over STEP over RPM). */
@@ -77,18 +77,18 @@ bool motors_capability_compute(double full_step_deg, double gear_ratio,
     if (factor == MOTORS_LIMIT_MECH) {
         v_limit = v_mech_dps;
     } else if (factor == MOTORS_LIMIT_STEP) {
-        v_limit = 6.0 * rpm_step / gear_ratio;
+        v_limit = MOTORS_DPS_PER_RPM * rpm_step / gear_ratio;
     } else {
-        v_limit = 6.0 * rpm_config / gear_ratio;
+        v_limit = MOTORS_DPS_PER_RPM * rpm_config / gear_ratio;
     }
 
     /* A double→float cast can round upward past a ceiling, so report the floats
      * conservatively: walk down one float ULP at a time until the ceiling holds. */
-    float velocity_f = (float) (6.0 * rpm_eff / gear_ratio);
+    float velocity_f = (float) (MOTORS_DPS_PER_RPM * rpm_eff / gear_ratio);
     while ((double) velocity_f > v_limit) {
         velocity_f = nextafterf(velocity_f, 0.0f);
     }
-    float step_hz_f = (float) (rpm_eff * pulses_per_rev / 60.0);
+    float step_hz_f = (float) (rpm_eff * pulses_per_rev / MOTORS_SECONDS_PER_MINUTE);
     while ((double) step_hz_f > step_budget_hz) {
         step_hz_f = nextafterf(step_hz_f, 0.0f);
     }
@@ -115,11 +115,11 @@ bool motors_fine_high_validate_for(uint16_t fine_mres, uint16_t high_mres,
     if (high_mres > fine_mres) {
         return false;
     }
-    if (!(fine_max_rpm > 0.0f) || !isfinite(fine_max_rpm)
-        || !(high_max_rpm > 0.0f) || !isfinite(high_max_rpm)
-        || !(hybrid_threshold_rpm > 0.0f) || !isfinite(hybrid_threshold_rpm)
-        || !(gear_ratio > 0.0) || !isfinite(gear_ratio)
-        || !(full_step_deg > 0.0) || !isfinite(full_step_deg)) {
+    if (!motors_positive_finite(fine_max_rpm)
+        || !motors_positive_finite(high_max_rpm)
+        || !motors_positive_finite(hybrid_threshold_rpm)
+        || !motors_positive_finite(gear_ratio)
+        || !motors_positive_finite(full_step_deg)) {
         return false;
     }
 
@@ -149,8 +149,7 @@ bool motors_fine_high_validate(void) {
             (double) mount_profile.gear_ratio, (double) mount_profile.full_step_deg)) {
         return false;
     }
-    if (!(mount_profile.max_transition_time_s > 0.0f)
-        || !isfinite(mount_profile.max_transition_time_s)) {
+    if (!motors_positive_finite(mount_profile.max_transition_time_s)) {
         return false;
     }
     /* Derived capabilities (velocity, resolution) and the derived symmetric acceleration must be
@@ -159,14 +158,14 @@ bool motors_fine_high_validate(void) {
     const float high_v = motors_high_velocity_dps();
     const float fine_r = motors_fine_resolution_arcsec();
     const float high_r = motors_high_resolution_arcsec();
-    if (!(fine_v > 0.0f) || !isfinite(fine_v)
-        || !(high_v > 0.0f) || !isfinite(high_v)
-        || !(fine_r > 0.0f) || !isfinite(fine_r)
-        || !(high_r > 0.0f) || !isfinite(high_r)) {
+    if (!motors_positive_finite(fine_v)
+        || !motors_positive_finite(high_v)
+        || !motors_positive_finite(fine_r)
+        || !motors_positive_finite(high_r)) {
         return false;
     }
     const float accel = motors_continuous_accel_dps2();
-    if (!(accel > 0.0f) || !isfinite(accel)) {
+    if (!motors_positive_finite(accel)) {
         return false;
     }
     /* The nominal hybrid threshold must yield a representable TPWMTHRS value. */
@@ -186,8 +185,7 @@ float motors_continuous_accel_dps2(void) {
      * effective MoveAxis velocity is the High configuration's effective velocity (MoveAxis
      * auto-selects High for fast motion), computed from the actual effective capability —
      * not the nominal motor RPM alone. */
-    if (!(mount_profile.max_transition_time_s > 0.0f)
-        || !isfinite(mount_profile.max_transition_time_s)) {
+    if (!motors_positive_finite(mount_profile.max_transition_time_s)) {
         return 0.0f;
     }
     motors_capability_t high;
@@ -244,7 +242,8 @@ uint32_t motors_hybrid_tpwmthrs(void) {
      * full steps per motor rev and fCLK the nominal TMC2209 clock. */
     const double full_steps_per_rev = 360.0 / (double) mount_profile.full_step_deg;
     const double f256 = full_steps_per_rev
-                        * (double) mount_profile.hybrid_threshold_rpm * 256.0 / 60.0;
+                        * (double) mount_profile.hybrid_threshold_rpm * 256.0
+                        / MOTORS_SECONDS_PER_MINUTE;
     const double tpwmthrs = (double) TMC2209_NOMINAL_CLK_HZ / f256;
     if (!(tpwmthrs >= 1.0) || !isfinite(tpwmthrs) || tpwmthrs > 0xFFFFF) {
         return 0u;

@@ -63,7 +63,7 @@ bool motors_microsteps_fits_for(double max_speed_dps, double steps_per_dps,
 
 /* Pulse-budget ceiling for an explicit scale, conservative and verified admissible. */
 double motors_pulse_budget_dps(double steps_per_dps, uint16_t microsteps) {
-    if (!(steps_per_dps > 0.0) || !isfinite(steps_per_dps) || microsteps == 0) {
+    if (!motors_positive_finite(steps_per_dps) || microsteps == 0) {
         return 0.0;
     }
     double ceiling = (double) GEN_NORMAL_PULSE_HZ / (steps_per_dps * (double) microsteps);

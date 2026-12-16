@@ -156,7 +156,7 @@ static bool plan_finite_axis(int64_t distance, float v_max_dps,
     if (distance == 0) {
         return true;
     }
-    if (v_max_dps <= 0.0f || !isfinite(v_max_dps)) {
+    if (!motors_positive_finite(v_max_dps)) {
         return false;
     }
     /* Symmetric acceleration derived centrally from the effective maximum MoveAxis velocity and
@@ -328,7 +328,7 @@ static float continuous_config_ceiling(continuous_config_t config) {
  * StealthChop (fine) and SpreadCycle (rapid) speed regimes.  Derived from the profile's
  * hybrid_threshold_rpm, never from an instantaneous chopper read or a new parameter. */
 static double continuous_rapid_threshold_dps(void) {
-    return 6.0 * (double) mount_profile.hybrid_threshold_rpm
+    return MOTORS_DPS_PER_RPM * (double) mount_profile.hybrid_threshold_rpm
            / (double) mount_profile.gear_ratio;
 }
 
@@ -1430,7 +1430,7 @@ static bool apply_fine_correction(void) {
     const uint32_t quantum = (uint32_t) MOTORS_AXIS_CANONICAL_MICROSTEPS
                              / (uint32_t) mount_profile.fine_mres;
     const float v_corr = motors_fine_velocity_dps();
-    if (!(v_corr > 0.0f) || !isfinite(v_corr)) {
+    if (!motors_positive_finite(v_corr)) {
         return false;
     }
     if (!continuous_config_apply(CONTINUOUS_CONFIG_FINE)) {

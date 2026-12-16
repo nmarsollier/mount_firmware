@@ -51,6 +51,19 @@ typedef enum {
 #define MOTORS_MAX_MICROSTEPS 128
 
 /*
+ * MOTORS_DPS_PER_RPM: degrees-per-second per motor revolution-per-minute
+ * (360 deg/rev / 60 s/min = 6).  An axis driven at `rpm` motor turns per
+ * minute moves at MOTORS_DPS_PER_RPM * rpm / gear_ratio degrees/second.
+ */
+#define MOTORS_DPS_PER_RPM        6.0
+
+/*
+ * MOTORS_SECONDS_PER_MINUTE: per-minute <-> per-second factor (60 s/min),
+ * converting pulse rates (Hz) to/from RPM.
+ */
+#define MOTORS_SECONDS_PER_MINUTE 60.0
+
+/*
  * Authoritative snapshot of the motors module's view of the mount.
  *
  * Position fields are absolute microstep counters (int64_t) for zero

@@ -6,6 +6,8 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 
+#include <math.h>
+
 /* Q28.36 fixed point: 36 fractional bits over signed int64.
  * One canonical step == CURVE_Q_ONE.  Integer range is +/-2^27 canonical steps;
  * ULP is 2^-36 (~1.455e-11 canonical steps). */
@@ -15,6 +17,14 @@
 /* Largest accepted |distance| (canonical steps).  Bounds the `2*|distance|`
  * numerator of the peak-velocity solve below 2^63. */
 #define CURVE_MAX_DISTANCE ((int64_t)1 << 25)
+
+/* ── Numeric validation ──────────────────────────────────────────────────── */
+
+/* True when x is a usable positive finite magnitude: rejects zero, negatives,
+ * NaN and ±inf.  Shared by the motors module to admit physical parameters. */
+static inline bool motors_positive_finite(double x) {
+    return x > 0.0 && isfinite(x);
+}
 
 /* ── Fixed-point conversions (checked) ───────────────────────────────────── */
 
