@@ -61,7 +61,14 @@ void host_init(void) {
 }
 
 void host_reset(void) {
-    motors_stop_begin();
+    /* Serialise the reset against the coordinator.  Every function below takes only the
+     * state or generator lock, never the control mutex, so this cannot recurse. */
+    if (!motors_control_lock()) {
+        return;
+    }
+    portENTER_CRITICAL(&motors_state_lock);
+    motors_slew_and_track_clear_locked();
+    portEXIT_CRITICAL(&motors_state_lock);
     motors_continuous_reset();
     motors_continuous_set_policy(CONTINUOUS_POLICY_FINE);   /* tests start with the default policy */
     /* Clear the generator fault latch BEFORE waking the coordinator, so the previous
@@ -102,14 +109,12 @@ void host_reset(void) {
     host_step_clear();
 
     /* Re-assert READY after all fault/error clearing, so a stale coordinator fault
-     * observation that raced this reset is overwritten before admission is reopened
-     * (E471). */
+     * observation that raced this reset is overwritten (E471). */
     portENTER_CRITICAL(&motors_state_lock);
     motors_state.status = MOTORS_STATUS_READY;
     portEXIT_CRITICAL(&motors_state_lock);
 
-    /* Reopen command admission after the reset. */
-    motors_admission_open();
+    motors_control_unlock();
 }
 
 void host_wait_idle(void) {
@@ -455,6 +460,12 @@ void host_move_axis_expire_now(int axis) {
 /* Test-only: force a non-finite axis's limit finish. */
 void host_gen_force_limit_finish(int axis) {
     gen_hw_force_limit_finish(axis);
+}
+
+/* Test-only: wedge (1) or clear (0) both axes' pulse so the generator never reports
+ * electrical rest, making the immediate-stop rest wait time out deterministically. */
+void host_gen_force_stuck_pulse(int stuck) {
+    gen_hw_force_stuck_pulse(stuck != 0);
 }
 
 /* Test-only: atomically (under the control mutex) force a limit finish and expire the

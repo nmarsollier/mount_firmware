@@ -227,6 +227,12 @@ static continuous_policy_t s_continuous_policy = CONTINUOUS_POLICY_FINE;  /* sta
 static float s_target_ra_dps, s_target_dec_dps;   /* limited target velocity (saturated B+M) */
 static bool  s_continuous_stopping;               /* a controlled session stop is in progress */
 static bool  s_stop_requested;                    /* the STOP command requested a controlled stop */
+/* Pending SlewAndTrack tracking intent (D17), established atomically with operation
+ * admission and consumed by the coordinator after successful positioning.  Guarded by
+ * motors_state_lock. */
+static bool  s_slew_and_track_pending;
+static float s_slew_and_track_ra_dps;
+static float s_slew_and_track_dec_dps;
 static bool  s_fine_pending;                      /* a residual Fine correction is pending after the High move */
 static bool  s_fine_active;                       /* the residual Fine correction is currently executing */
 static int64_t s_fine_dest_ra;                    /* definitive Fine-representable RA destination (invariant) */
@@ -269,6 +275,21 @@ static void lifecycle_mark_positioning_completed(void) {
     portENTER_CRITICAL(&motors_state_lock);
     s_positioning_completed = true;
     portEXIT_CRITICAL(&motors_state_lock);
+}
+
+/* True while a finite positioning operation is active (admitted and not yet cancelled by a
+ * stop or completed), assuming motors_state_lock is held.  A finite positioning is SLEWING
+ * and not in a controlled stop (s_stop_requested). */
+static bool finite_positioning_active_locked(void) {
+    return motors_state.status == MOTORS_STATUS_SLEWING
+           && !s_stop_requested;
+}
+
+/* Clear the pending SlewAndTrack intent, assuming motors_state_lock is held. */
+void motors_slew_and_track_clear_locked(void) {
+    s_slew_and_track_pending = false;
+    s_slew_and_track_ra_dps = 0.0f;
+    s_slew_and_track_dec_dps = 0.0f;
 }
 
 /* Signed active timed-correction velocity (deg/s) from a snapshot; 0 when inactive.
@@ -525,13 +546,8 @@ bool motors_controlled_stop(void) {
     if (!ok) {
         return false;
     }
-    portENTER_CRITICAL(&motors_admission_lock);
-    motors_active_op = false;
-    motors_slew_and_track_pending = false;
-    motors_slew_and_track_ra_dps = 0.0f;
-    motors_slew_and_track_dec_dps = 0.0f;
-    portEXIT_CRITICAL(&motors_admission_lock);
     portENTER_CRITICAL(&motors_state_lock);
+    motors_slew_and_track_clear_locked();
     s_stop_requested = true;
     /* The controlled stop's terminal velocity is zero: clear the reported limited target so STATE
      * never shows the superseded target while the stopping trajectory executes. */
@@ -931,13 +947,6 @@ float motors_exec_velocity_dps(int axis) {
  * authorization is established, so a rejected request leaves the previous authorization,
  * deadline, and components untouched.  Acquires the control mutex internally. */
 MotorResultCode motors_move_axis_authorize(int axis, float velocity_dps, uint32_t auth_id) {
-    if (motors_status_is_error(motors_state.status)) {
-        return MOTOR_ERR_HARDWARE_ERROR;
-    }
-    /* PARKED blocks manual movement (D28); never establish motion from PARKED. */
-    if (motors_status_is_parked(motors_state.status)) {
-        return MOTOR_ERR_PARKED;
-    }
     if (axis != AXIS_RA && axis != AXIS_DEC) {
         return MOTOR_ERR_INVALID_AXIS;
     }
@@ -956,9 +965,22 @@ MotorResultCode motors_move_axis_authorize(int axis, float velocity_dps, uint32_
     if (!motors_control_lock()) {
         return MOTOR_ERR_HARDWARE_ERROR;
     }
+    if (motors_status_is_error(motors_state.status)) {
+        motors_control_unlock();
+        return MOTOR_ERR_HARDWARE_ERROR;
+    }
+    /* PARKED blocks manual movement (D28); never establish motion from PARKED. */
+    if (motors_status_is_parked(motors_state.status)) {
+        motors_control_unlock();
+        return MOTOR_ERR_PARKED;
+    }
     /* E472: refuse during an active finite operation so a manual correction can never
      * overwrite a running finite positioning trajectory (D28). */
-    if (motors_active_op) {
+    bool positioning;
+    portENTER_CRITICAL(&motors_state_lock);
+    positioning = finite_positioning_active_locked();
+    portEXIT_CRITICAL(&motors_state_lock);
+    if (positioning) {
         motors_control_unlock();
         return MOTOR_ERR_BUSY;
     }
@@ -1337,9 +1359,6 @@ MotorResultCode motors_continuous_start(bool maintained,
     if (active) {
         return MOTOR_ERR_BUSY;
     }
-    if (!motors_motion_admit(true, false)) {
-        return MOTOR_ERR_BUSY;
-    }
     gen_hw_stop();
     if (!motors_wait_generator_rest()) {
         motors_enter_hardware_fault("continuous rest timeout");
@@ -1403,14 +1422,10 @@ static bool tracking_establish(float ra_dps, float dec_dps,
  * ========================================================================= */
 
 /* Restore the state after a rejected slew admission (an infeasible request or a
- * planning failure, NOT a hardware fault): clear the active-operation marker and
- * return to READY.  The finite positioning already replaced the previous
- * continuous session, so a rejected slew does not restore tracking (SLEW_AND_TRACK
- * is the tracking-preserving operation). */
+ * planning failure, NOT a hardware fault): return to READY.  The finite positioning
+ * already replaced the previous continuous session, so a rejected slew does not restore
+ * tracking (SLEW_AND_TRACK is the tracking-preserving operation). */
 static void slew_reject_cleanup(void) {
-    portENTER_CRITICAL(&motors_admission_lock);
-    motors_active_op = false;
-    portEXIT_CRITICAL(&motors_admission_lock);
     portENTER_CRITICAL(&motors_state_lock);
     if (!motors_status_is_error(motors_state.status)) {
         motors_state.status = MOTORS_STATUS_READY;
@@ -1454,10 +1469,6 @@ static bool apply_fine_correction(void) {
 static MotorResultCode slew_body(float ra_target_deg, float dec_target_deg,
                                  float ra_speed, float dec_speed,
                                  bool relative, float ra_delta, float dec_delta) {
-    /* A go-to is exclusive and requires an open admission gate. */
-    if (!motors_motion_admit(true, true)) {
-        return MOTOR_ERR_BUSY;
-    }
     /* Reset the residual-correction state; recomputed below from the Fine-representable
      * destination. */
     s_fine_pending = false;
@@ -1471,9 +1482,6 @@ static MotorResultCode slew_body(float ra_target_deg, float dec_target_deg,
      * generator: a finite positioning must not erase a limit the coordinator has
      * yet to process (D18/K.3.137).  Defer to the coordinator's limit branch. */
     if (gen_hw_stop_check_limit()) {
-        portENTER_CRITICAL(&motors_admission_lock);
-        motors_active_op = false;
-        portEXIT_CRITICAL(&motors_admission_lock);
         return MOTOR_ERR_BUSY;
     }
 
@@ -1666,20 +1674,20 @@ MotorResultCode motors_slew_and_track(float ra_axis_deg, float dec_axis_deg,
      * this operation's identity. */
     lifecycle_set_operation(operation_id);
 
-    /* An asynchronous fault that invalidated the operation after primary publication must not
-     * be followed by stale pending intent or a lifecycle reset to NONE (E477/E479). */
+    /* Check ERROR and establish the pending tracking intent in one state_lock section, so an
+     * asynchronous fault that invalidated the operation after primary publication cannot be
+     * followed by a stale pending intent or a lifecycle reset to NONE (E477/E479).  The fixed
+     * configuration selection is firmware-owned. */
+    portENTER_CRITICAL(&motors_state_lock);
     if (motors_has_hardware_fault() || motors_status_is_error(motors_state.status)) {
+        portEXIT_CRITICAL(&motors_state_lock);
         motors_control_unlock();
         return MOTOR_ERR_HARDWARE_ERROR;
     }
-
-    /* Establish the pending tracking intent atomically with the successful admission (only
-     * when no fault intervened).  The fixed configuration selection is firmware-owned. */
-    portENTER_CRITICAL(&motors_admission_lock);
-    motors_slew_and_track_pending = true;
-    motors_slew_and_track_ra_dps = tracking_ra_dps;
-    motors_slew_and_track_dec_dps = tracking_dec_dps;
-    portEXIT_CRITICAL(&motors_admission_lock);
+    s_slew_and_track_pending = true;
+    s_slew_and_track_ra_dps = tracking_ra_dps;
+    s_slew_and_track_dec_dps = tracking_dec_dps;
+    portEXIT_CRITICAL(&motors_state_lock);
 
     motors_control_unlock();
     return MOTOR_OK;
@@ -2027,9 +2035,6 @@ void motors_mark_termination_reason(motors_termination_reason_t reason) {
 
 /* Apply a short PulseGuide correction on one axis. */
 MotorResultCode motors_motion_guide(int axis, float offset_dps, uint32_t duration_ms) {
-    if (motors_status_is_error(motors_state.status)) {
-        return MOTOR_ERR_HARDWARE_ERROR;
-    }
     if (axis != AXIS_RA && axis != AXIS_DEC) {
         return MOTOR_ERR_INVALID_AXIS;
     }
@@ -2037,6 +2042,10 @@ MotorResultCode motors_motion_guide(int axis, float offset_dps, uint32_t duratio
         return MOTOR_ERR_OUT_OF_RANGE;
     }
     if (!motors_control_lock()) {
+        return MOTOR_ERR_HARDWARE_ERROR;
+    }
+    if (motors_status_is_error(motors_state.status)) {
+        motors_control_unlock();
         return MOTOR_ERR_HARDWARE_ERROR;
     }
     /* PulseGuide requires maintained tracking and no active manual component on either
@@ -2055,13 +2064,6 @@ MotorResultCode motors_motion_guide(int axis, float offset_dps, uint32_t duratio
         motors_control_unlock();
         return MOTOR_ERR_NOT_READY;   /* projects to INVALID_STATE */
     }
-    /* A guide is refused while another operation is active, so the microstep
-     * resolution is never switched mid-operation. */
-    if (!motors_guide_admit()) {
-        motors_control_unlock();
-        return MOTOR_ERR_BUSY;
-    }
-
     double h = gen_hw_tick_period();
 
     /* Quantize the candidate correction first, so the admission check below uses the
@@ -2192,14 +2194,9 @@ static void coordinator_finalize(void) {
             return;
         }
         motors_continuous_reset();
-        portENTER_CRITICAL(&motors_admission_lock);
-        motors_active_op = false;
-        motors_slew_and_track_pending = false;
-        motors_slew_and_track_ra_dps = 0.0f;
-        motors_slew_and_track_dec_dps = 0.0f;
-        portEXIT_CRITICAL(&motors_admission_lock);
-        motors_mark_termination_reason(MOTORS_TERM_LIMIT);
         portENTER_CRITICAL(&motors_state_lock);
+        motors_slew_and_track_clear_locked();
+        motors_mark_termination_reason_locked(MOTORS_TERM_LIMIT);
         if (!motors_status_is_error(motors_state.status)) {
             motors_state.status = MOTORS_STATUS_READY;
         }
@@ -2332,12 +2329,12 @@ static void coordinator_finalize(void) {
     bool active;
     bool pending;
     float track_ra, track_dec;
-    portENTER_CRITICAL(&motors_admission_lock);
-    active = motors_active_op;
-    pending = motors_slew_and_track_pending;
-    track_ra = motors_slew_and_track_ra_dps;
-    track_dec = motors_slew_and_track_dec_dps;
-    portEXIT_CRITICAL(&motors_admission_lock);
+    portENTER_CRITICAL(&motors_state_lock);
+    active = finite_positioning_active_locked();
+    pending = s_slew_and_track_pending;
+    track_ra = s_slew_and_track_ra_dps;
+    track_dec = s_slew_and_track_dec_dps;
+    portEXIT_CRITICAL(&motors_state_lock);
 
     /* Finite-operation completion only: the generator has reached the High-grid
      * destination it was loaded with, and its executed counter is the single source
@@ -2370,16 +2367,11 @@ static void coordinator_finalize(void) {
         /* No residual remains: fall through to finalization without a correction. */
     }
 
-    portENTER_CRITICAL(&motors_admission_lock);
-    motors_active_op = false;
-    motors_slew_and_track_pending = false;
-    motors_slew_and_track_ra_dps = 0.0f;
-    motors_slew_and_track_dec_dps = 0.0f;
-    portEXIT_CRITICAL(&motors_admission_lock);
-
-    /* The finite operation (principal + residual correction) is complete: clear the correction
-     * indicator so the snapshot reports the post-completion configuration. */
+    /* The finite operation (principal + residual correction) is complete: clear the pending
+     * SlewAndTrack intent and the correction indicator so the snapshot reports the
+     * post-completion configuration. */
     portENTER_CRITICAL(&motors_state_lock);
+    motors_slew_and_track_clear_locked();
     s_fine_active = false;
     portEXIT_CRITICAL(&motors_state_lock);
 

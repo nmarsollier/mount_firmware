@@ -132,6 +132,7 @@ class Harness:
         self._bind("host_gen_set_ra_max_limit", None, [C.c_float])
         self._bind("host_gen_set_dec_max_limit", None, [C.c_float])
         self._bind("host_gen_force_limit_finish", None, [C.c_int])
+        self._bind("host_gen_force_stuck_pulse", None, [C.c_int])
         self._bind("host_force_limit_and_expire", None, [C.c_int])
         self._bind("host_force_limit_and_set_base", C.c_int, [C.c_int, C.c_float, C.c_float])
         self._bind("host_force_limit_and_stop_and_wait", C.c_int, [C.c_int])

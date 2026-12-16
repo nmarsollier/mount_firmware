@@ -358,6 +358,10 @@ void gen_hw_guide_cancel_all(void);
 /* Host-test-only: force a non-finite axis's limit finish (running=false, finish=LIMIT) so
  * the coordinator's non-finite limit branch is exercised deterministically. */
 void gen_hw_force_limit_finish(int axis);
+/* Host-test-only: wedge (true) or clear (false) both axes' in-progress pulse so the
+ * generator never reports electrical rest, making the immediate-stop rest wait time out
+ * deterministically. */
+void gen_hw_force_stuck_pulse(bool stuck);
 #endif
 
 /* Set the operational position limits on one axis. */
@@ -431,45 +435,16 @@ double motors_axis_steps_to_deg(int64_t steps);
  * executes it autonomously.  A small coordinator task finalizes finite moves,
  * handles faults and restores tracking.
  *
- * Admission serialises producers against STOP; a single active-operation flag
- * keeps a discrete operation exclusive for its whole life.
+ * Producers are serialised against STOP by the control mutex and the ERROR status;
+ * an active finite positioning is derived from the SLEWING status together with the
+ * stop-requested flag.
  */
-
-/* A discrete operation (slew/home) is active, from publication to completion. */
-extern volatile bool motors_active_op;
-
-/* Pending SlewAndTrack tracking intent (D17), established atomically with operation
- * admission and consumed by the coordinator after successful positioning.  Guarded by
- * motors_admission_lock. */
-extern volatile bool  motors_slew_and_track_pending;
-extern volatile float motors_slew_and_track_ra_dps;
-extern volatile float motors_slew_and_track_dec_dps;
 
 /* Spinlock guarding the published state (motors_state). */
 extern portMUX_TYPE motors_state_lock;
 
-/* Spinlock guarding request admission. */
-extern portMUX_TYPE motors_admission_lock;
-
-/* ── Admission ───────────────────────────────────────────────────────────── */
-
-/* Close admission and drop the transient motion state (STOP entry). */
-void motors_stop_begin(void);
-/* Close admission unless a STOP already did. */
-void motors_admission_close(void);
-/* Reopen admission unless the motors are in ERROR. */
-bool motors_admission_open(void);
-/* Reopen admission unconditionally. */
-void motors_admission_open_locked(void);
-
-/* Admit a new motion: the gate must be open and, when `exclusive`, no discrete
- * operation may be active; optionally mark a discrete operation active.  Returns
- * false when refused. */
-bool motors_motion_admit(bool exclusive, bool mark_active);
-
-/* Admit a PulseGuide: only when no discrete operation and no MoveAxis session is
- * active, so the microstep resolution is never switched mid-operation. */
-bool motors_guide_admit(void);
+/* Clear the pending SlewAndTrack intent, assuming motors_state_lock is held. */
+void motors_slew_and_track_clear_locked(void);
 
 /* ── Direct motion functions ──────────────────────────────────────────────── */
 

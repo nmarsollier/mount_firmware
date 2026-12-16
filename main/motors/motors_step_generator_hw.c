@@ -537,6 +537,20 @@ void gen_hw_force_limit_finish(int axis) {
     s_axis[axis].finish = GEN_FINISH_LIMIT;
     portEXIT_CRITICAL(&s_lock);
 }
+
+/* Host-test-only: wedge (true) or clear (false) both axes' in-progress pulse so the
+ * generator never reports electrical rest.  While wedged, `s_last_rising_us` is pushed
+ * far into the future so the cleanup phase never fires the falling edge and the emission
+ * guard never fires a new rising edge, making the immediate-stop rest wait time out
+ * deterministically.  Clearing restores a sane last-rising timestamp. */
+void gen_hw_force_stuck_pulse(bool stuck) {
+    portENTER_CRITICAL(&s_lock);
+    for (int axis = 0; axis < 2; axis++) {
+        s_axis[axis].pulse_high = stuck;
+        s_last_rising_us[axis] = stuck ? INT64_MAX : 0;
+    }
+    portEXIT_CRITICAL(&s_lock);
+}
 #endif
 
 /* Set operational limits on one axis. */

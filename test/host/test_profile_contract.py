@@ -21,7 +21,7 @@ EXPECTED = {
     "bft": {"gear": 500, "full_step_deg": 0.9,
             "dir_positive": (0, 0),
             "fine_mres": 32, "high_mres": 4,
-            "fine_max_rpm": 80.0, "high_max_rpm": 500.0,
+            "fine_max_rpm": 80.0, "high_max_rpm": 350.0,
             "hybrid_threshold_rpm": 100.0, "max_transition_time_s": 2.0,
             "ra_hard": (-100.0, 100.0), "dec_hard": (-135.0, 50.0)},
     "monturita": {"gear": 4.0, "full_step_deg": 0.9,

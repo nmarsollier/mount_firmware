@@ -144,7 +144,7 @@ All three profiles use `max_transition_time_s = 2.0 s` and `hybrid_threshold_rpm
 | Profile | θ | R | Fine MRES / RPM | High MRES / RPM |
 |---|---:|---:|---|---|
 | H300 | 0.9 | 300 | 64 / 80 | 4 / 350 |
-| BFT | 0.9 | 500 | 32 / 80 | 4 / 500 |
+| BFT | 0.9 | 500 | 32 / 80 | 4 / 350 |
 | Monturita | 0.9 | 4 | 128 / 2/3 | 128 / 40/3 |
 
 Derived effective capabilities (nominal, experimental):
@@ -152,7 +152,7 @@ Derived effective capabilities (nominal, experimental):
 | Profile | Fine V_eff (deg/s) | High V_eff (deg/s) | Fine res (″) | High res (″) | A (deg/s²) |
 |---|---:|---:|---:|---:|---:|
 | H300 | 0.9375 | 7.0 | 0.16875 | 2.7 | 3.5 |
-| BFT | 0.96 | 6.0 | 0.2025 | 1.62 | 3.0 |
+| BFT | 0.96 | 4.2 | 0.2025 | 1.62 | 2.1 |
 | Monturita | 1.0 | 20.0 | 6.328125 | 6.328125 | 10.0 |
 
 For H300: Fine is STEP-limited (`R_step` = 46.875 RPM < 80), High is RPM-limited (`R_step` = 750 RPM

@@ -125,12 +125,12 @@ class CapsTests(unittest.TestCase):
         c = make_client([
             "0,1,0,6,0,bft,0.1.0,12345\n",
             "1,2,0,BFT,1,0.000000,-100.000000,100.000000,-135.000000,50.000000,"
-            "-100.000000,100.000000,-135.000000,50.000000,0.960000000,6.000000000,"
-            "0.202500,1.620000,3.000000\n",
+            "-100.000000,100.000000,-135.000000,50.000000,0.960000000,4.200000000,"
+            "0.202500,1.620000,2.100000\n",
         ])
         caps = c.caps()
         self.assertEqual(caps["fine_velocity_dps"], 0.96)
-        self.assertEqual(caps["high_velocity_dps"], 6.0)
+        self.assertEqual(caps["high_velocity_dps"], 4.2)
         self.assertEqual(caps["geometry"], "fork")
 
     def test_rejects_wrong_caps_arity(self):

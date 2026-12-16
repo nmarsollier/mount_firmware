@@ -48,7 +48,12 @@ MotorResultCode motors_set_current_as_home(void) {
     gen_hw_set_executed(AXIS_RA, 0);
     gen_hw_set_executed(AXIS_DEC, 0);
     motors_limits_save();
-    if (!motors_admission_open()) {
+    /* A fault latched after the earlier check (e.g., during the persist) must not be
+     * reported as a clean success. */
+    portENTER_CRITICAL(&motors_state_lock);
+    bool error = motors_status_is_error(motors_state.status);
+    portEXIT_CRITICAL(&motors_state_lock);
+    if (error) {
         motors_control_unlock();
         return MOTOR_ERR_HARDWARE_ERROR;
     }
