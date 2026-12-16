@@ -35,11 +35,11 @@ class TrackingResolutionTests(unittest.TestCase):
 
     def _above_fine_within_high(self):
         """A base velocity above the Fine ceiling but within the High ceiling."""
-        return self.h.high_velocity_dps() * 0.5
+        return self.h.high_max_velocity_dps() * 0.5
 
     def _above_fine_guide(self):
         """A guide offset that composes over the Fine ceiling (still within High)."""
-        return self.h.fine_velocity_dps() + 0.5
+        return self.h.fine_max_velocity_dps() + 0.5
 
     # ── initial configuration selection ────────────────────────────────
     def test_tracking_selects_fine_for_ordinary_rate(self):
@@ -71,7 +71,7 @@ class TrackingResolutionTests(unittest.TestCase):
         self._start_tracking()
         steps_per_dps = (self.h.lib.host_gear_ratio()
                          / self.h.lib.host_full_step_deg())
-        self.assertLessEqual(self.h.fine_velocity_dps() * steps_per_dps * self.h.fine_mres(),
+        self.assertLessEqual(self.h.fine_max_velocity_dps() * steps_per_dps * self.h.fine_mres(),
                              self.h.pulse_budget_hz())
 
     # ── session stability ──────────────────────────────────────────────

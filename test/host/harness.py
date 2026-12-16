@@ -147,13 +147,13 @@ class Harness:
         self._bind("host_high_max_rpm", C.c_float, [])
         self._bind("host_hybrid_threshold_rpm", C.c_float, [])
         self._bind("host_max_transition_time_s", C.c_float, [])
-        self._bind("host_continuous_accel_dps2", C.c_float, [])
-        self._bind("host_fine_velocity_dps", C.c_float, [])
-        self._bind("host_high_velocity_dps", C.c_float, [])
+        self._bind("host_accel_dps2", C.c_float, [])
+        self._bind("host_fine_max_velocity_dps", C.c_float, [])
+        self._bind("host_high_max_velocity_dps", C.c_float, [])
         self._bind("host_fine_resolution_arcsec", C.c_float, [])
         self._bind("host_high_resolution_arcsec", C.c_float, [])
-        self._bind("host_fine_high_validate", C.c_int, [])
-        self._bind("host_fine_high_validate_for", C.c_int,
+        self._bind("host_validate_motion_profile", C.c_int, [])
+        self._bind("host_validate_fine_high_params", C.c_int,
                    [C.c_int, C.c_int, C.c_float, C.c_float, C.c_float,
                     C.c_double, C.c_double])
         self._bind("host_capability_compute", C.c_int,
@@ -166,8 +166,6 @@ class Harness:
         self._bind("host_curve_peak_velocity", C.c_double, [C.c_int64, C.c_double, C.c_double, C.c_double])
         self._bind("host_plan_transition", C.c_int,
                    [C.c_int64, C.c_int64, C.c_int64, C.POINTER(C.c_int64), C.POINTER(C.c_int64)])
-        self._bind("host_microsteps_min", C.c_int, [])
-        self._bind("host_microsteps_max", C.c_int, [])
         self._bind("host_pulse_budget_hz", C.c_int, [])
         self._bind("host_gear_ratio", C.c_float, [])
         self._bind("host_full_step_deg", C.c_float, [])
@@ -192,12 +190,6 @@ class Harness:
     def canonical_microsteps(self):
         """Canonical internal resolution (firmware-wide constant)."""
         return self.lib.host_canonical_microsteps()
-
-    def microsteps_min(self):
-        return self.lib.host_microsteps_min()
-
-    def microsteps_max(self):
-        return self.lib.host_microsteps_max()
 
     def pulse_budget_hz(self):
         return self.lib.host_pulse_budget_hz()
@@ -227,17 +219,17 @@ class Harness:
         """Full 0→max-velocity transition time (MA10)."""
         return self.lib.host_max_transition_time_s()
 
-    def continuous_accel_dps2(self):
+    def accel_dps2(self):
         """Derived symmetric acceleration magnitude (deg/s^2, MA10)."""
-        return self.lib.host_continuous_accel_dps2()
+        return self.lib.host_accel_dps2()
 
-    def fine_velocity_dps(self):
+    def fine_max_velocity_dps(self):
         """Fine effective velocity ceiling (deg/s, MA10)."""
-        return self.lib.host_fine_velocity_dps()
+        return self.lib.host_fine_max_velocity_dps()
 
-    def high_velocity_dps(self):
+    def high_max_velocity_dps(self):
         """High effective velocity ceiling (deg/s, MA10)."""
-        return self.lib.host_high_velocity_dps()
+        return self.lib.host_high_max_velocity_dps()
 
     def fine_resolution_arcsec(self):
         """Fine nominal angular resolution (arcsec/pulse, MA10)."""
@@ -247,15 +239,15 @@ class Harness:
         """High nominal angular resolution (arcsec/pulse, MA10)."""
         return self.lib.host_high_resolution_arcsec()
 
-    def fine_high_validate(self):
+    def validate_motion_profile(self):
         """Whether the compiled profile's MA10 Fine/High parameters are feasible."""
-        return bool(self.lib.host_fine_high_validate())
+        return bool(self.lib.host_validate_motion_profile())
 
-    def fine_high_validate_for(self, fine_mres, high_mres, fine_max_rpm,
+    def validate_fine_high_params(self, fine_mres, high_mres, fine_max_rpm,
                                high_max_rpm, hybrid_threshold_rpm,
                                gear, full_step):
         """Parameterized Fine/High validation core (synthetic scenarios)."""
-        return bool(self.lib.host_fine_high_validate_for(
+        return bool(self.lib.host_validate_fine_high_params(
             fine_mres, high_mres, fine_max_rpm, high_max_rpm,
             hybrid_threshold_rpm, gear, full_step))
 

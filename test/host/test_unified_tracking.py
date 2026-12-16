@@ -79,7 +79,7 @@ class UnifiedTrackingTests(unittest.TestCase):
 
         In the Dynamic configuration the pulse budget has headroom above the continuous
         ceiling (max_continuous_dps), so the ceiling is the binding rejection."""
-        return min(self._capacity(), self.h.lib.host_high_velocity_dps())
+        return min(self._capacity(), self.h.lib.host_high_max_velocity_dps())
 
     def _above_ceiling_velocity(self):
         """2× the active capacity: a blunt rejection that exceeds every combination."""
@@ -121,7 +121,7 @@ class UnifiedTrackingTests(unittest.TestCase):
         # at the ceiling is admitted; one above it is rejected before any side effect.
         h = self.h
         self._begin()
-        ceiling = h.lib.host_high_velocity_dps()
+        ceiling = h.lib.host_high_max_velocity_dps()
         self.assertEqual(self._apply(ceiling, 0.0, 0.0, 0.0), MOTOR_OK)
         self._wait_move(0)
         self.assertEqual(self._apply(ceiling * 1.1, 0.0, 0.0, 0.0),

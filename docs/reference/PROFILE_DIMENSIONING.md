@@ -34,8 +34,8 @@ Firmware-wide constants (authoritative production values):
 - `f_BUDGET = GEN_NORMAL_PULSE_HZ = 20 000 Hz` per axis (half of the 40 000 emission
   opportunities/s the GPTimer provides, leaving recovery headroom — `GEN_EMIT_US = 25 µs`).
 - `CANONICAL = MOTORS_AXIS_CANONICAL_MICROSTEPS = 256`.
-- Supported physical MRES: `MOTORS_MIN_MICROSTEPS = 2` to `MOTORS_MAX_MICROSTEPS = 128`; a
-  supported resolution is a power of two in that range that divides 256 (`motors_mres_supported`).
+- Supported physical MRES: the powers of two `{2, 4, 8, 16, 32, 64, 128}` — the only resolutions
+  the motors layer accepts (enforced by `motors_capability_compute` and the startup validation).
 
 ## 2. Mandatory formulas
 
@@ -134,7 +134,7 @@ acceleration and deceleration.
 4. Choose the hybrid chopper threshold `hybrid_threshold_rpm`.
 5. Choose `max_transition_time_s` (initial criterion: **2.0 s** for a rest↔`V_eff(High)` transition).
 6. Verify, for each configuration and axis, `f_eff ≤ f_BUDGET` (the `motors_microsteps_fits_for`
-   predicate; `motors_fine_high_validate` is the startup gate).
+   predicate; `motors_validate_motion_profile` is the startup gate).
 7. Verify `High V_eff ≥ Fine V_eff` and High MRES ≤ Fine MRES.
 
 ## 5. Worked examples (current profiles)
@@ -143,7 +143,7 @@ All three profiles use `max_transition_time_s = 2.0 s` and `hybrid_threshold_rpm
 
 | Profile | θ | R | Fine MRES / RPM | High MRES / RPM |
 |---|---:|---:|---|---|
-| H300 | 0.9 | 300 | 32 / 80 | 4 / 500 |
+| H300 | 0.9 | 300 | 64 / 80 | 4 / 350 |
 | BFT | 0.9 | 500 | 32 / 80 | 4 / 500 |
 | Monturita | 0.9 | 4 | 128 / 2/3 | 128 / 40/3 |
 
@@ -151,12 +151,12 @@ Derived effective capabilities (nominal, experimental):
 
 | Profile | Fine V_eff (deg/s) | High V_eff (deg/s) | Fine res (″) | High res (″) | A (deg/s²) |
 |---|---:|---:|---:|---:|---:|
-| H300 | 1.6 | 10.0 | 0.3375 | 2.7 | 5.0 |
+| H300 | 0.9375 | 7.0 | 0.16875 | 2.7 | 3.5 |
 | BFT | 0.96 | 6.0 | 0.2025 | 1.62 | 3.0 |
 | Monturita | 1.0 | 20.0 | 6.328125 | 6.328125 | 10.0 |
 
-For H300: Fine is RPM-limited (`R_step` = 93.75 RPM > 80), High is RPM-limited (`R_step` = 750 RPM
-> 500).  BFT Fine/High are likewise RPM-limited; Monturita High is RPM-limited (its low `R` keeps
+For H300: Fine is STEP-limited (`R_step` = 46.875 RPM < 80), High is RPM-limited (`R_step` = 750 RPM
+> 350).  BFT Fine/High are likewise RPM-limited; Monturita High is RPM-limited (its low `R` keeps
 `f_STEP` far below the budget).
 
 ## 6. Monturita rationale

@@ -100,7 +100,7 @@ class Cp3DefectTests(unittest.TestCase):
     def test_executed_velocity_acceleration_bounded(self):
         import time
         h = self.h
-        accel = h.lib.host_continuous_accel_dps2()
+        accel = h.lib.host_accel_dps2()
         h.lib.host_continuous_set_policy(HIGH)
         self.assertEqual(h.lib.host_tracking_start(4.0, 0.0, 1), 0)
         h.wait_status(STATUS_TRACKING)

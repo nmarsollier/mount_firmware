@@ -35,11 +35,11 @@ void proto_handle_caps(uint32_t id, const proto_csv_field_t *fields, int n) {
     proto_csv_put_f32(&w, mount_profile.hardware.axes[AXIS_RA].default_max_deg, 6);
     proto_csv_put_f32(&w, mount_profile.hardware.axes[AXIS_DEC].default_min_deg, 6);
     proto_csv_put_f32(&w, mount_profile.hardware.axes[AXIS_DEC].default_max_deg, 6);
-    proto_csv_put_f32(&w, motors_fine_velocity_dps(), 9);
-    proto_csv_put_f32(&w, motors_high_velocity_dps(), 9);
+    proto_csv_put_f32(&w, motors_fine_max_velocity_dps(), 9);
+    proto_csv_put_f32(&w, motors_high_max_velocity_dps(), 9);
     proto_csv_put_f32(&w, motors_fine_resolution_arcsec(), 6);
     proto_csv_put_f32(&w, motors_high_resolution_arcsec(), 6);
-    proto_csv_put_f32(&w, motors_continuous_accel_dps2(), 6);
+    proto_csv_put_f32(&w, motors_accel_dps2(), 6);
 
     proto_send_writer(&w);
 }

@@ -110,7 +110,7 @@ class MoveAxisGuideInteractionTests(unittest.TestCase):
         # base exceeds the active ceiling: the manual is re-saturated to the remaining capacity.
         # A valid nonzero MoveAxis still cancels the guide.
         h = self.h
-        ceiling = h.fine_velocity_dps()
+        ceiling = h.fine_max_velocity_dps()
         self.assertEqual(self._tracking(ceiling - 0.2, 0.0), MOTOR_OK)  # Fine base
         self.assertEqual(self._guide(0, 0.1, 2000), MOTOR_OK)            # Fine-compatible guide
         self.assertEqual(h.lib.host_guiding(), 1)
@@ -128,13 +128,13 @@ class MoveAxisGuideInteractionTests(unittest.TestCase):
         self.assertEqual(self._tracking(0.004, 0.0), MOTOR_OK)   # Fine
         self.assertEqual(self._guide(0, 0.1, 1000), MOTOR_OK)    # Fine-compatible guide
         self.assertEqual(h.lib.host_guiding(), 1)
-        above = h.fine_velocity_dps() * 1.5
+        above = h.fine_max_velocity_dps() * 1.5
         self.assertEqual(self._authorize(0, above, 42), MOTOR_OK)  # saturated, not rejected
         self.assertEqual(h.lib.host_guiding(), 0, "guide cancelled by a valid MoveAxis")
         self.assertEqual(h.lib.host_move_axis_auth_id(0), 42, "authorization established")
         self.assertEqual(h.lib.host_move_axis_ra_active(), 1, "saturated manual applied")
         self.assertEqual(h.lib.host_continuous_config(), 0, "Fine configuration preserved")
-        self.assertAlmostEqual(h.lib.host_ra_velocity_dps(), h.fine_velocity_dps(), places=6,
+        self.assertAlmostEqual(h.lib.host_ra_velocity_dps(), h.fine_max_velocity_dps(), places=6,
                                msg="effective velocity saturated to the Fine ceiling")
 
     def test_moveaxis_candidate_validation_uses_post_cancellation(self):
@@ -283,12 +283,13 @@ class MoveAxisGuideInteractionTests(unittest.TestCase):
         # A partially executed guide, cancelled by MoveAxis, must not produce a backward
         # position jump: the already-emitted guide steps are consolidated, never undone.
         h = self.h
-        self.assertEqual(self._tracking(0.5, 0.0), MOTOR_OK)
-        self.assertEqual(self._guide(0, 0.5, 2000), MOTOR_OK)
+        ceiling = h.fine_max_velocity_dps()
+        self.assertEqual(self._tracking(ceiling * 0.4, 0.0), MOTOR_OK)         # base within Fine
+        self.assertEqual(self._guide(0, ceiling * 0.4, 2000), MOTOR_OK)        # base+guide < ceiling
         self.assertEqual(h.lib.host_guiding(), 1)
         time.sleep(0.3)   # let the guide emit part of its displacement
         ra_peak = h.lib.host_ra_steps()
-        self.assertEqual(self._authorize(0, 0.5, 42), MOTOR_OK)
+        self.assertEqual(self._authorize(0, ceiling * 0.4, 42), MOTOR_OK)      # cancels guide
         self.assertEqual(h.lib.host_guiding(), 0, "guide cancelled")
         self.assertGreaterEqual(h.lib.host_ra_steps(), ra_peak,
                                 "executed position must not jump backward")
@@ -297,17 +298,18 @@ class MoveAxisGuideInteractionTests(unittest.TestCase):
         # The guide-to-manual transition preserves the base and operation identity, applies
         # the manual component, and keeps the resolution and chopper fixed.
         h = self.h
-        self.assertEqual(self._tracking(0.5, 0.0, op_id=7), MOTOR_OK)   # base 0.5
-        self.assertEqual(self._guide(0, 0.5, 2000), MOTOR_OK)           # guide 0.5
+        ceiling = h.fine_max_velocity_dps()
+        self.assertEqual(self._tracking(ceiling * 0.4, 0.0, op_id=7), MOTOR_OK)  # base within Fine
+        self.assertEqual(self._guide(0, ceiling * 0.4, 2000), MOTOR_OK)           # guide
         mres = h.lib.host_microsteps_active()
         chop = h.lib.host_chop_mode()
-        self.assertEqual(self._authorize(0, 0.5, 42), MOTOR_OK)         # cancels guide, manual 0.5
+        self.assertEqual(self._authorize(0, ceiling * 0.4, 42), MOTOR_OK)         # cancels guide, manual
         self.assertEqual(h.lib.host_guiding(), 0, "guide cancelled")
         self.assertEqual(h.lib.host_operation_id(), 7, "operation identity preserved")
         self.assertEqual(h.lib.host_move_axis_auth_id(0), 42, "authorization established")
         self.assertEqual(h.lib.host_move_axis_ra_active(), 1, "manual component active")
-        self.assertAlmostEqual(h.lib.host_ra_velocity_dps(), 1.0, places=6,
-                               msg="effective velocity = base 0.5 + manual 0.5")
+        self.assertAlmostEqual(h.lib.host_ra_velocity_dps(), ceiling * 0.8, places=6,
+                               msg="effective velocity = base + manual, both fractions of Fine")
         self.assertEqual(h.lib.host_microsteps_active(), mres, "MRES fixed")
         self.assertEqual(h.lib.host_chop_mode(), chop, "chopper fixed")
 

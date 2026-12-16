@@ -6,7 +6,7 @@
  * motor RPM as the minimum of the configured RPM, the STEP-generation budget and any
  * independent mechanical restriction, plus the associated angular velocity, STEP
  * frequency, nominal resolution, pulse-budget utilization and the limiting factor.
- * The symmetric acceleration magnitude is derived separately (motors_continuous_accel_dps2).
+ * The symmetric acceleration magnitude is derived separately (motors_accel_dps2).
  *
  * This is the single authority for effective mechanical capabilities: production motion and the
  * protocol consume these derived values; the gateway never recomputes them.
@@ -19,6 +19,19 @@
 
 #include <math.h>
 
+#include "esp_log.h"
+
+static const char *TAG = "MOTORS_CAPABILITIES";
+
+static bool valid_mres(uint16_t mres) {
+    const bool valid = mres == 2 || mres == 4 || mres == 8 ||
+                       mres == 16 || mres == 32 || mres == 64 || mres == 128;
+    if (!valid) {
+        ESP_LOGE(TAG, "Invalid MRES: %u", (unsigned) mres);
+    }
+    return valid;
+}
+
 bool motors_capability_compute(double full_step_deg, double gear_ratio,
                                uint16_t mres, double max_rpm,
                                double v_mech_dps, double step_budget_hz,
@@ -26,8 +39,8 @@ bool motors_capability_compute(double full_step_deg, double gear_ratio,
     if (out == NULL) {
         return false;
     }
-    if (!motors_mres_supported(mres)) {
-        return false;
+    if (!valid_mres(mres)) {
+        return false; /* division by zero in pulses-per-rev and resolution */
     }
     if (!motors_positive_finite(full_step_deg)
         || !motors_positive_finite(gear_ratio)
@@ -103,13 +116,14 @@ bool motors_capability_compute(double full_step_deg, double gear_ratio,
     return true;
 }
 
-bool motors_fine_high_validate_for(uint16_t fine_mres, uint16_t high_mres,
+bool motors_validate_fine_high_params(uint16_t fine_mres, uint16_t high_mres,
                                    float fine_max_rpm, float high_max_rpm,
                                    float hybrid_threshold_rpm,
                                    double gear_ratio, double full_step_deg) {
-    if (!motors_mres_supported(fine_mres) || !motors_mres_supported(high_mres)) {
+    if (!valid_mres(fine_mres) || !valid_mres(high_mres)) {
         return false;
     }
+
     /* High is the fast/coarse regime: never finer than Fine (equality is valid,
      * e.g. Monturita at 128 in both). */
     if (high_mres > fine_mres) {
@@ -141,12 +155,12 @@ bool motors_fine_high_validate_for(uint16_t fine_mres, uint16_t high_mres,
     return true;
 }
 
-bool motors_fine_high_validate(void) {
-    if (!motors_fine_high_validate_for(
-            mount_profile.fine_mres, mount_profile.high_mres,
-            mount_profile.fine_max_rpm, mount_profile.high_max_rpm,
-            mount_profile.hybrid_threshold_rpm,
-            (double) mount_profile.gear_ratio, (double) mount_profile.full_step_deg)) {
+bool motors_validate_motion_profile(void) {
+    if (!motors_validate_fine_high_params(
+        mount_profile.fine_mres, mount_profile.high_mres,
+        mount_profile.fine_max_rpm, mount_profile.high_max_rpm,
+        mount_profile.hybrid_threshold_rpm,
+        (double) mount_profile.gear_ratio, (double) mount_profile.full_step_deg)) {
         return false;
     }
     if (!motors_positive_finite(mount_profile.max_transition_time_s)) {
@@ -154,8 +168,8 @@ bool motors_fine_high_validate(void) {
     }
     /* Derived capabilities (velocity, resolution) and the derived symmetric acceleration must be
      * positive and finite — an unrepresentable derived value is an infeasible profile. */
-    const float fine_v = motors_fine_velocity_dps();
-    const float high_v = motors_high_velocity_dps();
+    const float fine_v = motors_fine_max_velocity_dps();
+    const float high_v = motors_high_max_velocity_dps();
     const float fine_r = motors_fine_resolution_arcsec();
     const float high_r = motors_high_resolution_arcsec();
     if (!motors_positive_finite(fine_v)
@@ -164,7 +178,7 @@ bool motors_fine_high_validate(void) {
         || !motors_positive_finite(high_r)) {
         return false;
     }
-    const float accel = motors_continuous_accel_dps2();
+    const float accel = motors_accel_dps2();
     if (!motors_positive_finite(accel)) {
         return false;
     }
@@ -180,7 +194,7 @@ bool motors_fine_high_validate(void) {
     return true;
 }
 
-float motors_continuous_accel_dps2(void) {
+float motors_accel_dps2(void) {
     /* Acceleration = effective maximum MoveAxis velocity / transition time.  The maximum
      * effective MoveAxis velocity is the High configuration's effective velocity (MoveAxis
      * auto-selects High for fast motion), computed from the actual effective capability —
@@ -190,9 +204,9 @@ float motors_continuous_accel_dps2(void) {
     }
     motors_capability_t high;
     if (!motors_capability_compute(
-            (double) mount_profile.full_step_deg, (double) mount_profile.gear_ratio,
-            mount_profile.high_mres, (double) mount_profile.high_max_rpm,
-            0.0, (double) GEN_NORMAL_PULSE_HZ, &high)) {
+        (double) mount_profile.full_step_deg, (double) mount_profile.gear_ratio,
+        mount_profile.high_mres, (double) mount_profile.high_max_rpm,
+        0.0, (double) GEN_NORMAL_PULSE_HZ, &high)) {
         return 0.0f;
     }
     return (float) ((double) high.velocity_dps
@@ -203,22 +217,23 @@ float motors_continuous_accel_dps2(void) {
  * untouched) for an invalid configuration. */
 static bool motors_config_capability(continuous_config_t config, motors_capability_t *out) {
     const uint16_t mres = (config == CONTINUOUS_CONFIG_FINE)
-                          ? mount_profile.fine_mres : mount_profile.high_mres;
+                              ? mount_profile.fine_mres
+                              : mount_profile.high_mres;
     const double max_rpm = (config == CONTINUOUS_CONFIG_FINE)
-                           ? (double) mount_profile.fine_max_rpm
-                           : (double) mount_profile.high_max_rpm;
+                               ? (double) mount_profile.fine_max_rpm
+                               : (double) mount_profile.high_max_rpm;
     return motors_capability_compute((double) mount_profile.full_step_deg,
                                      (double) mount_profile.gear_ratio,
                                      mres, max_rpm, 0.0,
                                      (double) GEN_NORMAL_PULSE_HZ, out);
 }
 
-float motors_fine_velocity_dps(void) {
+float motors_fine_max_velocity_dps(void) {
     motors_capability_t cap;
     return motors_config_capability(CONTINUOUS_CONFIG_FINE, &cap) ? cap.velocity_dps : 0.0f;
 }
 
-float motors_high_velocity_dps(void) {
+float motors_high_max_velocity_dps(void) {
     motors_capability_t cap;
     return motors_config_capability(CONTINUOUS_CONFIG_HIGH, &cap) ? cap.velocity_dps : 0.0f;
 }

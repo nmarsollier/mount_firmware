@@ -33,10 +33,10 @@ class SaturationTests(unittest.TestCase):
         self.h.reset()
 
     def _fine_ceiling(self):
-        return self.h.fine_velocity_dps()
+        return self.h.fine_max_velocity_dps()
 
     def _high_ceiling(self):
-        return self.h.high_velocity_dps()
+        return self.h.high_max_velocity_dps()
 
     def _begin(self, base_ra=0.0, base_dec=0.0):
         self.assertEqual(self.h.lib.host_tracking_start(base_ra, base_dec, 1), MOTOR_OK)

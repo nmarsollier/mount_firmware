@@ -162,7 +162,7 @@ static bool plan_finite_axis(int64_t distance, float v_max_dps,
     /* Symmetric acceleration derived centrally from the effective maximum MoveAxis velocity and
      * the transition time (the single acceleration authority), shared by finite and continuous
      * motion. */
-    const double accel = (double) motors_continuous_accel_dps2();
+    const double accel = (double) motors_accel_dps2();
     if (accel <= 0.0) {
         return false;
     }
@@ -288,31 +288,29 @@ static uint16_t continuous_config_mres(continuous_config_t config) {
            ? mount_profile.fine_mres : mount_profile.high_mres;
 }
 
-/* Apply a mechanical configuration's MRES and chopper mode to both drivers (at rest).  Returns
- * false on a failed switch (which latches a hardware fault). */
-static bool continuous_config_apply(continuous_config_t config) {
-    return motors_microsteps_apply(continuous_config_mres(config))
-           && motors_chop_apply(config == CONTINUOUS_CONFIG_FINE
-                                ? TMC_CHOP_STEALTH : TMC_CHOP_HYBRID);
-}
-static float continuous_config_ceiling(continuous_config_t config) {
-    /* The effective ceiling is the centralized capability velocity (min of motor RPM and the
-     * STEP budget; no independent mechanical restriction applies to continuous motion). */
-    motors_capability_t cap;
-    const double full_step = (double) mount_profile.full_step_deg;
-    const double gear = (double) mount_profile.gear_ratio;
-    if (config == CONTINUOUS_CONFIG_FINE) {
-        if (motors_capability_compute(full_step, gear, mount_profile.fine_mres,
-                                      (double) mount_profile.fine_max_rpm,
-                                      0.0, (double) GEN_NORMAL_PULSE_HZ, &cap)) {
-            return cap.velocity_dps;
-        }
-    } else if (motors_capability_compute(full_step, gear, mount_profile.high_mres,
-                                         (double) mount_profile.high_max_rpm,
-                                         0.0, (double) GEN_NORMAL_PULSE_HZ, &cap)) {
-        return cap.velocity_dps;
+static bool motors_config_apply(continuous_config_t config) {
+    const uint16_t mres = continuous_config_mres(config);
+    const uint16_t active = tmc2209_get_microsteps();
+
+    if (active == 0) {
+        motors_enter_hardware_fault("TMC resolution unverified");
+        return false;
     }
-    return 0.0f;
+
+    if (active != mres && tmc2209_set_microsteps(mres) != ESP_OK) {
+        motors_enter_hardware_fault("Microstep switch failed");
+        return false;
+    }
+
+    return motors_chop_apply(config == CONTINUOUS_CONFIG_FINE
+                             ? TMC_CHOP_STEALTH
+                             : TMC_CHOP_HYBRID);
+}
+
+static float continuous_config_ceiling(continuous_config_t config) {
+    return config == CONTINUOUS_CONFIG_FINE
+        ? motors_fine_max_velocity_dps()
+        : motors_high_max_velocity_dps();
 }
 
 /* ── Continuous velocity publication (transition + preventive braking) ─────
@@ -335,7 +333,7 @@ static double continuous_rapid_threshold_dps(void) {
 /* Axis acceleration magnitude (deg/s^2), derived centrally from the effective maximum MoveAxis
  * velocity and the configured transition time. */
 static double continuous_accel_dps2(void) {
-    return (double) motors_continuous_accel_dps2();
+    return (double) motors_accel_dps2();
 }
 
 /* Signed velocity (deg/s) to Q steps/tick. */
@@ -683,11 +681,9 @@ static bool continuous_reachable_fits(float base, float manual, double timed,
 }
 
 bool motors_continuous_begin(bool maintained, continuous_config_t config) {
-    /* Apply the fixed configuration's resolution (the CP1 validation guarantees it is a
-     * supported MRES) and StealthChop. */
-    if (!motors_microsteps_apply(continuous_config_mres(config))
-        || !motors_chop_apply(config == CONTINUOUS_CONFIG_FINE
-                              ? TMC_CHOP_STEALTH : TMC_CHOP_HYBRID)) {
+    /* Apply the fixed configuration's resolution and chopper mode (the startup validation
+     * guarantees both resolutions are supported). */
+    if (!motors_config_apply(config)) {
         return false;
     }
     apply_generator_limits();
@@ -1429,11 +1425,11 @@ static void slew_reject_cleanup(void) {
 static bool apply_fine_correction(void) {
     const uint32_t quantum = (uint32_t) MOTORS_AXIS_CANONICAL_MICROSTEPS
                              / (uint32_t) mount_profile.fine_mres;
-    const float v_corr = motors_fine_velocity_dps();
+    const float v_corr = motors_fine_max_velocity_dps();
     if (!motors_positive_finite(v_corr)) {
         return false;
     }
-    if (!continuous_config_apply(CONTINUOUS_CONFIG_FINE)) {
+    if (!motors_config_apply(CONTINUOUS_CONFIG_FINE)) {
         return false;
     }
 
@@ -1547,7 +1543,7 @@ static MotorResultCode slew_body(float ra_target_deg, float dec_target_deg,
      * the profile High MRES with hybrid chopper.  Its destination is quantized onto the High grid
      * (quantum below); the residual Fine correction then refines the reached position to the
      * Fine-representable destination. */
-    const float speed_cap = motors_high_velocity_dps();
+    const float speed_cap = motors_high_max_velocity_dps();
     const float ra_v = fminf(ra_speed, speed_cap);
     const float dec_v = fminf(dec_speed, speed_cap);
     const uint32_t quantum = (uint32_t) MOTORS_AXIS_CANONICAL_MICROSTEPS
@@ -1572,7 +1568,7 @@ static MotorResultCode slew_body(float ra_target_deg, float dec_target_deg,
         return MOTOR_ERR_OUT_OF_RANGE;
     }
 
-    if (!continuous_config_apply(CONTINUOUS_CONFIG_HIGH)) {
+    if (!motors_config_apply(CONTINUOUS_CONFIG_HIGH)) {
         return MOTOR_ERR_HARDWARE_ERROR;
     }
     apply_generator_limits();
@@ -1656,7 +1652,7 @@ MotorResultCode motors_slew_and_track(float ra_axis_deg, float dec_axis_deg,
      * positioning speed (E474: no gateway-controlled finite speed).  slew_body resets the
      * lifecycle for this new principal operation. */
     MotorResultCode rc = slew_body(ra_axis_deg, dec_axis_deg,
-                                   motors_high_velocity_dps(), motors_high_velocity_dps(),
+                                   motors_high_max_velocity_dps(), motors_high_max_velocity_dps(),
                                    false, 0.0f, 0.0f);
     if (rc != MOTOR_OK) {
         motors_control_unlock();
@@ -1721,7 +1717,7 @@ MotorResultCode motors_slew_to(float ra_axis_deg, float dec_axis_deg, uint32_t o
     }
 
     MotorResultCode rc = slew_body(ra_axis_deg, dec_axis_deg,
-                                   motors_high_velocity_dps(), motors_high_velocity_dps(),
+                                   motors_high_max_velocity_dps(), motors_high_max_velocity_dps(),
                                    false, 0.0f, 0.0f);
     if (rc != MOTOR_OK) {
         motors_control_unlock();

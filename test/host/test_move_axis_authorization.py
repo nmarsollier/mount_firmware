@@ -68,7 +68,7 @@ class MoveAxisAuthorizationTests(unittest.TestCase):
 
     def _above_ceiling_velocity(self):
         """A velocity above the effective High ceiling (saturated, not rejected)."""
-        return self.h.high_velocity_dps() * 2.0
+        return self.h.high_max_velocity_dps() * 2.0
 
     def _wait_move(self, axis):
         getter = self.h.lib.host_ra_steps if axis == 0 else self.h.lib.host_dec_steps
@@ -237,11 +237,11 @@ class MoveAxisAuthorizationTests(unittest.TestCase):
         # Values immediately above the effective High ceiling are saturated (admitted), never
         # rejected: the session is established with the saturated velocity and an authorization.
         h = self.h
-        above = h.high_velocity_dps() * 1.1
+        above = h.high_max_velocity_dps() * 1.1
         self.assertEqual(self._authorize(0, above, 42), MOTOR_OK)
         self.assertEqual(self._auth_id(0), 42, "authorization established")
         self.assertLessEqual(abs(h.lib.host_ra_velocity_dps()),
-                             h.high_velocity_dps() + 1e-6,
+                             h.high_max_velocity_dps() + 1e-6,
                              "admitted velocity must be saturated to the High ceiling")
 
     def test_saturated_replacement_replaces_authorization(self):
@@ -249,7 +249,7 @@ class MoveAxisAuthorizationTests(unittest.TestCase):
         # authorization.
         h = self.h
         self.assertEqual(self._authorize(0, 1.0, 42), MOTOR_OK)
-        self.assertEqual(self._authorize(0, h.high_velocity_dps() * 1.1, 43), MOTOR_OK)
+        self.assertEqual(self._authorize(0, h.high_max_velocity_dps() * 1.1, 43), MOTOR_OK)
         self.assertEqual(self._auth_id(0), 43, "replacement authorization established")
 
     def test_ceiling_rejects_nonfinite(self):

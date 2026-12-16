@@ -203,8 +203,8 @@ class SlewAndTrackTests(unittest.TestCase):
         # fixed Slew MRES so the tracking establishment performs a real (and
         # failable) MRES switch after the injection is armed.
         h = self.h
-        max_slew = h.lib.host_high_velocity_dps()
-        accel = h.lib.host_continuous_accel_dps2()
+        max_slew = h.lib.host_high_max_velocity_dps()
+        accel = h.lib.host_accel_dps2()
         primary_mres = h.high_mres()
         track_mres = h.high_mres()
         if track_mres == primary_mres:

@@ -639,12 +639,6 @@ uint32_t motors_steps_per_pulse(void);
  * source of truth for the pulse-budget formula. */
 bool motors_microsteps_fits(double max_speed_dps, uint16_t microsteps);
 
-/* True when `microsteps` is a supported physical resolution: a power of two within the
- * motors range (MOTORS_MIN..MAX_MICROSTEPS) that divides the canonical unit, so every
- * emitted pulse advances an integer number of canonical steps.  Shared by the fixed-config
- * validation and the MA10 capability calculation. */
-bool motors_mres_supported(uint16_t microsteps);
-
 /* ── Pure mechanical-capability cores (parameterized by scale) ─────────────
  *
  * These share the pulse-budget and MRES computation between the admission check and the
@@ -664,9 +658,6 @@ bool motors_microsteps_fits_for(double max_speed_dps, double steps_per_dps,
  * |v| whose STEP rate fits the normal pulse budget, rounded conservatively (verified against
  * motors_microsteps_fits_for so it is always admissible).  0 for an invalid scale/resolution. */
 double motors_pulse_budget_dps(double steps_per_dps, uint16_t microsteps);
-
-/* Apply a microstep resolution to both drivers (no-op when already verified). */
-bool motors_microsteps_apply(uint16_t microsteps);
 
 /* Apply a chopper mode to both drivers (no-op when already verified). */
 bool motors_chop_apply(TmcChopMode mode);
@@ -697,7 +688,8 @@ typedef struct {
 /* Compute the effective capability of a single configuration from the MA10 physical
  * parameters.  `v_mech_dps` is an independent mechanical velocity ceiling (deg/s):
  * `0` means "no restriction", a positive finite value is applicable, and a negative or
- * non-finite value is invalid input.  Returns false on invalid input (unsupported MRES,
+ * non-finite value is invalid input.  `mres` must be one of the supported resolutions
+ * {2, 4, 8, 16, 32, 64, 128}.  Returns false on invalid input (an unsupported MRES, a
  * non-positive/non-finite scale or ceiling, or an invalid mechanical restriction), leaving
  * *out untouched.  The reported velocity and STEP frequency are floats rounded
  * conservatively (never exceeding their ceiling), since a double-to-float cast can otherwise
@@ -710,14 +702,15 @@ bool motors_capability_compute(double full_step_deg, double gear_ratio,
 /* Validate a MA10 Fine/High parameter tuple: supported resolutions, High not finer
  * than Fine, positive finite ceilings/threshold, and High effective capacity not below
  * Fine effective capacity.  Reuses motors_capability_compute. */
-bool motors_fine_high_validate_for(uint16_t fine_mres, uint16_t high_mres,
+bool motors_validate_fine_high_params(uint16_t fine_mres, uint16_t high_mres,
                                    float fine_max_rpm, float high_max_rpm,
                                    float hybrid_threshold_rpm,
                                    double gear_ratio, double full_step_deg);
 
-/* Validate the compiled profile's MA10 Fine/High parameters.  Read-only; not wired
- * into startup admission during CP1 (the parameters are experimental). */
-bool motors_fine_high_validate(void);
+/* Validate the compiled profile's MA10 Fine/High parameters.  This is the effective
+ * startup validation, wired into motors_init() before any motion is admitted: a failure
+ * latches a hardware fault and refuses to operate. */
+bool motors_validate_motion_profile(void);
 
 /* Compute the hybrid chopper threshold (TPWMTHRS) from the profile's nominal hybrid
  * threshold RPM and full-step angle, using the nominal TMC2209 clock.  0 = invalid or

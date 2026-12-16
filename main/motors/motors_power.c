@@ -77,9 +77,9 @@ void motors_update_power(bool power_ok) {
         return;
     }
 
-    if (tmc2209_reinit(MOTORS_MAX_MICROSTEPS) == ESP_OK) {
+    if (tmc2209_reinit(mount_profile.fine_mres) == ESP_OK) {
         ESP_LOGI(TAG, "TMC power restored — motors back to READY");
-        /* tmc2209_reinit() re-configured both drivers at the finest allowed
+        /* tmc2209_reinit() re-configured both drivers at the profile's Fine
          * resolution and recorded it, so the microstep state is already in sync. */
         /* Serialize the final READY + reopen transition with STOP/PARK: once
          * READY is published a STOP could legitimately begin, and this recovery

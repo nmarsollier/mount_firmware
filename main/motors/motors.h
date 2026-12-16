@@ -33,22 +33,11 @@ typedef enum {
 } MotorsStatus;
 
 /*
- * Renewable MoveAxis authorization validity (ms), per D24/D30 (experimental; not
- * proven).  A manual correction is authorized for this long from its admission or
- * last successful renewal; the gateway renews at its own ~100 ms cadence (the
- * firmware does not schedule renewals).  The validity interval is half-open:
- * `now < deadline` admits a renewal, `now >= deadline` is expired.
+ * Renewable MoveAxis authorization lifetime (ms).
+ * The gateway renews the authorization approximately every 100 ms.
+ * On expiration, the associated manual motion component is removed.
  */
 #define MOTORS_MOVE_AXIS_AUTH_MS 250
-
-/*
- * Allowed physical microstep range on the TMC2209 drivers.  The canonical
- * internal position unit (MOTORS_AXIS_CANONICAL_MICROSTEPS) is independent of this:
- * each emitted pulse moves MOTORS_AXIS_CANONICAL_MICROSTEPS / active_microsteps
- * canonical steps.  The drivers boot at the finest allowed resolution.
- */
-#define MOTORS_MIN_MICROSTEPS   2
-#define MOTORS_MAX_MICROSTEPS 128
 
 /*
  * MOTORS_DPS_PER_RPM: degrees-per-second per motor revolution-per-minute
@@ -173,7 +162,7 @@ uint16_t motors_microsteps_active(void);
  * planning and braking distance, exposed so the protocol can report it without duplicating the
  * derivation.
  */
-float motors_continuous_accel_dps2(void);
+float motors_accel_dps2(void);
 
 /*
  * Effective per-configuration capabilities (MA10), computed centrally from the physical profile
@@ -181,8 +170,8 @@ float motors_continuous_accel_dps2(void);
  * is the nominal angular resolution (arcsec/pulse).  These are the authoritative capability values
  * the protocol exposes; the panel never recomputes them.  0 for an invalid configuration.
  */
-float motors_fine_velocity_dps(void);
-float motors_high_velocity_dps(void);
+float motors_fine_max_velocity_dps(void);
+float motors_high_max_velocity_dps(void);
 float motors_fine_resolution_arcsec(void);
 float motors_high_resolution_arcsec(void);
 

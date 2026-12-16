@@ -79,7 +79,7 @@ class ProfileInvariantTests(unittest.TestCase):
 
     def test_derived_acceleration_positive_finite(self):
         # The finite/continuous acceleration is now the centrally derived magnitude.
-        accel = self.h.continuous_accel_dps2()
+        accel = self.h.accel_dps2()
         self.assertTrue(math.isfinite(accel) and accel > 0,
                         "derived acceleration must be positive and finite")
 
