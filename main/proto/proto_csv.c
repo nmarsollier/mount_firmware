@@ -323,29 +323,14 @@ void proto_csv_put_u32(proto_csv_writer_t *w, uint32_t v) {
     proto_csv_writer_append(w, "%lu", (unsigned long) v);
 }
 
-void proto_csv_put_u64(proto_csv_writer_t *w, uint64_t v) {
-    proto_csv_comma(w);
-    proto_csv_writer_append(w, "%llu", (unsigned long long) v);
-}
-
 void proto_csv_put_i64(proto_csv_writer_t *w, int64_t v) {
     proto_csv_comma(w);
     proto_csv_writer_append(w, "%lld", (long long) v);
 }
 
-void proto_csv_put_i32(proto_csv_writer_t *w, int32_t v) {
-    proto_csv_comma(w);
-    proto_csv_writer_append(w, "%d", (int) v);
-}
-
 void proto_csv_put_f32(proto_csv_writer_t *w, float v, int decimals) {
     proto_csv_comma(w);
     proto_csv_writer_append(w, "%.*f", decimals, (double) v);
-}
-
-void proto_csv_put_f64(proto_csv_writer_t *w, double v, int decimals) {
-    proto_csv_comma(w);
-    proto_csv_writer_append(w, "%.*f", decimals, v);
 }
 
 void proto_csv_put_enum(proto_csv_writer_t *w, int v) {

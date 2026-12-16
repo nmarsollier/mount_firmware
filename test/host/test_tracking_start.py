@@ -96,9 +96,12 @@ class TrackingStartTests(unittest.TestCase):
         # Establishing the base over an active MoveAxis (manual) session preserves the
         # manual correction and its renewable authorization, and marks the session maintained.
         h = self.h
-        self.assertEqual(h.lib.host_move_axis_authorize(0, 0.5, 42), MOTOR_OK)
+        ceiling = h.fine_max_velocity_dps()
+        manual = ceiling * 0.4   # manual fraction leaves room for the base
+        self.assertEqual(h.lib.host_move_axis_authorize(0, manual, 42), MOTOR_OK)
         self.assertEqual(h.lib.host_tracking_maintained(), 0, "MoveAxis session is non-maintained")
-        self.assertEqual(self._tracking(1.0, 0.0), MOTOR_OK)
+        base = ceiling * 0.4     # base + manual stays within the Fine ceiling
+        self.assertEqual(self._tracking(base, 0.0), MOTOR_OK)
         self.assertEqual(h.lib.host_status(), STATUS_TRACKING)
         self.assertEqual(h.lib.host_tracking_maintained(), 1, "now maintained")
         self.assertEqual(h.lib.host_move_axis_auth_id(0), 42, "manual authorization preserved")
@@ -120,7 +123,7 @@ class TrackingStartTests(unittest.TestCase):
         # maintained flag is preserved.
         h = self.h
         self.assertEqual(self._tracking(0.5, 0.0), MOTOR_OK)
-        self.assertEqual(self._tracking(h.high_velocity_dps() * 1.5, 0.0), MOTOR_OK)
+        self.assertEqual(self._tracking(h.high_max_velocity_dps() * 1.5, 0.0), MOTOR_OK)
         self.assertEqual(h.lib.host_status(), STATUS_TRACKING, "session survives")
         self.assertEqual(h.lib.host_tracking_maintained(), 1, "maintained flag preserved")
         self._wait_move(0)
@@ -130,11 +133,11 @@ class TrackingStartTests(unittest.TestCase):
         # configuration is immutable (stays Fine).
         h = self.h
         self.assertEqual(self._tracking(0.5, 0.0), MOTOR_OK)
-        above = h.high_velocity_dps() * 1.5
+        above = h.high_max_velocity_dps() * 1.5
         self.assertEqual(self._tracking(above, 0.0), MOTOR_OK)
         self.assertEqual(h.lib.host_continuous_config(), 0, "active configuration stays Fine")
         self.assertAlmostEqual(abs(h.lib.host_ra_velocity_dps()),
-                               h.fine_velocity_dps(), places=6,
+                               h.fine_max_velocity_dps(), places=6,
                                msg="saturated base must equal the active Fine ceiling")
 
     def test_saturated_update_promotes_moveaxis_session(self):
@@ -144,7 +147,7 @@ class TrackingStartTests(unittest.TestCase):
         h = self.h
         self.assertEqual(h.lib.host_move_axis_authorize(0, 0.5, 42), MOTOR_OK)
         self.assertEqual(h.lib.host_tracking_maintained(), 0)
-        ceiling = h.fine_velocity_dps()
+        ceiling = h.fine_max_velocity_dps()
         self.assertEqual(self._tracking(ceiling - 0.2, 0.0), MOTOR_OK)
         self.assertEqual(h.lib.host_tracking_maintained(), 1, "promoted to maintained")
         self.assertEqual(h.lib.host_move_axis_auth_id(0), 42, "manual authorization preserved")
@@ -156,7 +159,7 @@ class TrackingStartTests(unittest.TestCase):
         # preserved (the manual is re-saturated but not cancelled).
         h = self.h
         self.assertEqual(h.lib.host_move_axis_authorize(0, 0.5, 42), MOTOR_OK)  # Fine session
-        ceiling = h.fine_velocity_dps()
+        ceiling = h.fine_max_velocity_dps()
         self.assertEqual(self._tracking(ceiling - 0.2, 0.0), MOTOR_OK)
         self.assertEqual(h.lib.host_tracking_maintained(), 1, "session promoted to maintained")
         self.assertEqual(h.lib.host_move_axis_auth_id(0), 42, "manual authorization preserved")
@@ -203,11 +206,11 @@ class TrackingStartTests(unittest.TestCase):
         h = self.h
         # A base velocity above the effective High ceiling is saturated to the High ceiling,
         # never rejected (MA10 saturation).
-        above = h.high_velocity_dps() * 2.0
+        above = h.high_max_velocity_dps() * 2.0
         self.assertEqual(self._tracking(above, 0.0), MOTOR_OK)
         self.assertEqual(h.lib.host_status(), STATUS_TRACKING)
         self.assertLessEqual(abs(h.lib.host_ra_velocity_dps()),
-                             h.high_velocity_dps() + 1e-6)
+                             h.high_max_velocity_dps() + 1e-6)
 
 
 if __name__ == "__main__":

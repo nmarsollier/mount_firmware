@@ -6,6 +6,8 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 
+#include <math.h>
+
 /* Q28.36 fixed point: 36 fractional bits over signed int64.
  * One canonical step == CURVE_Q_ONE.  Integer range is +/-2^27 canonical steps;
  * ULP is 2^-36 (~1.455e-11 canonical steps). */
@@ -15,6 +17,14 @@
 /* Largest accepted |distance| (canonical steps).  Bounds the `2*|distance|`
  * numerator of the peak-velocity solve below 2^63. */
 #define CURVE_MAX_DISTANCE ((int64_t)1 << 25)
+
+/* ── Numeric validation ──────────────────────────────────────────────────── */
+
+/* True when x is a usable positive finite magnitude: rejects zero, negatives,
+ * NaN and ±inf.  Shared by the motors module to admit physical parameters. */
+static inline bool motors_positive_finite(double x) {
+    return x > 0.0 && isfinite(x);
+}
 
 /* ── Fixed-point conversions (checked) ───────────────────────────────────── */
 
@@ -304,12 +314,14 @@ void gen_hw_set_executed(int axis, int64_t steps);
 /* True while a generator fault is latched (inhibits emission on both axes). */
 bool gen_hw_fault(void);
 
+#ifdef HOST_TEST
 /* Reason of the first latched generator fault (GEN_FAULT_NONE when no fault). */
 gen_fault_reason_t gen_hw_fault_reason(void);
 
 /* Clear the latched generator fault.  The real firmware only does this on reboot
  * (gen_hw_init); the host harness calls it to reset the latch between tests. */
 void gen_hw_clear_fault(void);
+#endif
 
 /* Emit the first latched generator fault's diagnostic exactly once.  Call from
  * the coordinator, outside any critical section. */
@@ -324,8 +336,6 @@ void gen_hw_clear_error(void);
 /* Load a motion on one axis.  Rejected while a fault is latched. */
 bool gen_hw_load_trajectory(int axis, const curve_trajectory_t *traj, uint32_t quantum);
 bool gen_hw_load_velocity(int axis, double velocity, double h, uint32_t quantum);
-bool gen_hw_load_transition(int axis, const curve_trajectory_t *traj,
-                            int64_t v1_d1, uint32_t quantum);
 
 /* Plan and install a velocity transition from the axis's instantaneous velocity (recovered with
  * the finite-difference half-acceleration term) to v1_d1, atomically under the generator lock so
@@ -348,6 +358,10 @@ void gen_hw_guide_cancel_all(void);
 /* Host-test-only: force a non-finite axis's limit finish (running=false, finish=LIMIT) so
  * the coordinator's non-finite limit branch is exercised deterministically. */
 void gen_hw_force_limit_finish(int axis);
+/* Host-test-only: wedge (true) or clear (false) both axes' in-progress pulse so the
+ * generator never reports electrical rest, making the immediate-stop rest wait time out
+ * deterministically. */
+void gen_hw_force_stuck_pulse(bool stuck);
 #endif
 
 /* Set the operational position limits on one axis. */
@@ -421,51 +435,16 @@ double motors_axis_steps_to_deg(int64_t steps);
  * executes it autonomously.  A small coordinator task finalizes finite moves,
  * handles faults and restores tracking.
  *
- * Admission serialises producers against STOP; a single active-operation flag
- * keeps a discrete operation exclusive for its whole life.
+ * Producers are serialised against STOP by the control mutex and the ERROR status;
+ * an active finite positioning is derived from the SLEWING status together with the
+ * stop-requested flag.
  */
-
-/* A discrete operation (slew/home) is active, from publication to completion. */
-extern volatile bool motors_active_op;
-
-/* Pending SlewAndTrack tracking intent (D17), established atomically with operation
- * admission and consumed by the coordinator after successful positioning.  Guarded by
- * motors_admission_lock. */
-extern volatile bool  motors_slew_and_track_pending;
-extern volatile float motors_slew_and_track_ra_dps;
-extern volatile float motors_slew_and_track_dec_dps;
 
 /* Spinlock guarding the published state (motors_state). */
 extern portMUX_TYPE motors_state_lock;
 
-/* Spinlock guarding request admission. */
-extern portMUX_TYPE motors_admission_lock;
-
-/* ── Admission ───────────────────────────────────────────────────────────── */
-
-/* Close admission and drop the transient motion state (STOP entry). */
-void motors_stop_begin(void);
-/* Close admission unless a STOP already did. */
-void motors_admission_close(void);
-/* Reopen admission unless the motors are in ERROR. */
-bool motors_admission_open(void);
-/* Reopen admission unconditionally. */
-void motors_admission_open_locked(void);
-
-/* Admit a new motion: the gate must be open and, when `exclusive`, no discrete
- * operation may be active; optionally mark a discrete operation active.  Returns
- * false when refused. */
-bool motors_motion_admit(bool exclusive, bool mark_active);
-
-/* Admit a PulseGuide: only when no discrete operation and no MoveAxis session is
- * active, so the microstep resolution is never switched mid-operation. */
-bool motors_guide_admit(void);
-
-/* ── Direct motion functions ──────────────────────────────────────────────── */
-
-/* Arm a PulseGuide correction on one axis.  Requires maintained tracking and no active
- * manual component on either axis (D28/§12); rejected with INVALID_STATE otherwise. */
-MotorResultCode motors_motion_guide(int axis, float offset_dps, uint32_t duration_ms);
+/* Clear the pending SlewAndTrack intent, assuming motors_state_lock is held. */
+void motors_slew_and_track_clear_locked(void);
 
 /* ── Unified continuous session ──────────────────────────────────────────── */
 
@@ -559,11 +538,10 @@ typedef struct {
  * internally. */
 void motors_move_axis_expire_check(void);
 
-/* Read-only authorization observability (tests/diagnostics); each acquires the control
- * mutex briefly. */
+#ifdef HOST_TEST
+/* Read-only authorization observability; each acquires the control mutex briefly. */
 uint32_t motors_move_axis_auth_id(int axis);
 int64_t motors_move_axis_auth_deadline(int axis);
-#ifdef HOST_TEST
 /* Host-test-only: mark one axis's renewable authorization as expired (deadline in the past). */
 void motors_move_axis_auth_expire_now(int axis);
 #endif
@@ -629,12 +607,6 @@ uint32_t motors_steps_per_pulse(void);
  * source of truth for the pulse-budget formula. */
 bool motors_microsteps_fits(double max_speed_dps, uint16_t microsteps);
 
-/* True when `microsteps` is a supported physical resolution: a power of two within the
- * motors range (MOTORS_MIN..MAX_MICROSTEPS) that divides the canonical unit, so every
- * emitted pulse advances an integer number of canonical steps.  Shared by the fixed-config
- * validation and the MA10 capability calculation. */
-bool motors_mres_supported(uint16_t microsteps);
-
 /* ── Pure mechanical-capability cores (parameterized by scale) ─────────────
  *
  * These share the pulse-budget and MRES computation between the admission check and the
@@ -649,14 +621,6 @@ double motors_steps_per_dps(double gear_ratio, double full_step_deg);
  * pulse-budget formula, multiplication form). */
 bool motors_microsteps_fits_for(double max_speed_dps, double steps_per_dps,
                                 uint16_t microsteps);
-
-/* Pulse-budget velocity ceiling (deg/s) at `microsteps` for an explicit scale: the largest
- * |v| whose STEP rate fits the normal pulse budget, rounded conservatively (verified against
- * motors_microsteps_fits_for so it is always admissible).  0 for an invalid scale/resolution. */
-double motors_pulse_budget_dps(double steps_per_dps, uint16_t microsteps);
-
-/* Apply a microstep resolution to both drivers (no-op when already verified). */
-bool motors_microsteps_apply(uint16_t microsteps);
 
 /* Apply a chopper mode to both drivers (no-op when already verified). */
 bool motors_chop_apply(TmcChopMode mode);
@@ -687,7 +651,8 @@ typedef struct {
 /* Compute the effective capability of a single configuration from the MA10 physical
  * parameters.  `v_mech_dps` is an independent mechanical velocity ceiling (deg/s):
  * `0` means "no restriction", a positive finite value is applicable, and a negative or
- * non-finite value is invalid input.  Returns false on invalid input (unsupported MRES,
+ * non-finite value is invalid input.  `mres` must be one of the supported resolutions
+ * {2, 4, 8, 16, 32, 64, 128}.  Returns false on invalid input (an unsupported MRES, a
  * non-positive/non-finite scale or ceiling, or an invalid mechanical restriction), leaving
  * *out untouched.  The reported velocity and STEP frequency are floats rounded
  * conservatively (never exceeding their ceiling), since a double-to-float cast can otherwise
@@ -700,14 +665,15 @@ bool motors_capability_compute(double full_step_deg, double gear_ratio,
 /* Validate a MA10 Fine/High parameter tuple: supported resolutions, High not finer
  * than Fine, positive finite ceilings/threshold, and High effective capacity not below
  * Fine effective capacity.  Reuses motors_capability_compute. */
-bool motors_fine_high_validate_for(uint16_t fine_mres, uint16_t high_mres,
+bool motors_validate_fine_high_params(uint16_t fine_mres, uint16_t high_mres,
                                    float fine_max_rpm, float high_max_rpm,
                                    float hybrid_threshold_rpm,
                                    double gear_ratio, double full_step_deg);
 
-/* Validate the compiled profile's MA10 Fine/High parameters.  Read-only; not wired
- * into startup admission during CP1 (the parameters are experimental). */
-bool motors_fine_high_validate(void);
+/* Validate the compiled profile's MA10 Fine/High parameters.  This is the effective
+ * startup validation, wired into motors_init() before any motion is admitted: a failure
+ * latches a hardware fault and refuses to operate. */
+bool motors_validate_motion_profile(void);
 
 /* Compute the hybrid chopper threshold (TPWMTHRS) from the profile's nominal hybrid
  * threshold RPM and full-step angle, using the nominal TMC2209 clock.  0 = invalid or
@@ -738,8 +704,10 @@ void motors_enter_hardware_fault(const char *reason);
 bool motors_has_hardware_fault(void);
 /* Return to READY after a recoverable fault, when no hardware fault is latched. */
 void motors_recover_to_ready(void);
+#ifdef HOST_TEST
 /* Clear the latched hardware fault (host test harness only). */
 void motors_reset_hardware_fault(void);
+#endif
 /* Mark the current ERROR as caused by power loss (recoverable). */
 void motors_mark_power_fault(void);
 

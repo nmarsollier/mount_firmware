@@ -2,8 +2,8 @@
  *
  * Stop all motor movement immediately.
  *
- * The stop is a barrier: admission closes and the running motion aborts, then
- * READY is published only after the generator confirms rest.
+ * The stop is a barrier: the running motion aborts and READY is published only
+ * after the generator confirms rest.
  */
 #include "motors.h"
 #include "motors_internal.h"
@@ -11,10 +11,10 @@
 /*
  * Full stop request shared by STOP/PARK and the limits/reset paths.
  *
- * Closes admission, aborts the running motion and waits for the generator to
- * confirm rest.  On MOTOR_OK the caller still holds admission closed and must
- * publish the final state and reopen admission.  On a timeout rest is NOT
- * confirmed and admission is left closed — never reopened without rest.
+ * Drops any pending SlewAndTrack continuation, aborts the running motion and waits for
+ * the generator to confirm rest.  On a timeout the generator did not reach rest and the
+ * stop is a hardware fault, never a clean ready.  On MOTOR_OK the caller publishes the
+ * final state.
  */
 MotorResultCode motors_stop_and_wait(void) {
     /* A limit termination already pending in the generator is a safety event in
@@ -27,24 +27,28 @@ MotorResultCode motors_stop_and_wait(void) {
     }
 
     /* STOP must remain capable of terminating movement even while ERROR is latched
-     * (D25): always close admission and stop the generator, but never clear the fault
-     * latch, restore position certainty or resume tracking here. */
-    motors_stop_begin();
+     * (D25): always stop the generator and drop any pending continuation, but never
+     * clear the fault latch, restore position certainty or resume tracking here. */
+    portENTER_CRITICAL(&motors_state_lock);
+    motors_slew_and_track_clear_locked();
+    portEXIT_CRITICAL(&motors_state_lock);
     motors_motion_stop();
 
-    /* Confirm the generator's mathematical and electrical rest directly. */
+    /* Confirm the generator's mathematical and electrical rest directly.  A stop that
+     * cannot confirm rest is a hardware fault (consistent with the other rest timeouts),
+     * never a clean ready. */
     if (!motors_wait_generator_rest()) {
-        return MOTOR_ERR_NOT_READY;
+        motors_enter_hardware_fault("stop rest timeout");
+        return MOTOR_ERR_HARDWARE_ERROR;
     }
 
     /* A hardware fault during the stop (or a pre-existing ERROR) must never be reported
-     * as a clean stop.  Admission stays closed — a fault does not authorise new motion. */
+     * as a clean stop. */
     if (motors_status_is_error(motors_state.status)) {
         return MOTOR_ERR_HARDWARE_ERROR;
     }
 
-    /* Rest confirmed and clean — admission stays closed until the caller
-     * publishes the final state. */
+    /* Rest confirmed and clean — the caller publishes the final state. */
     return MOTOR_OK;
 }
 
@@ -98,11 +102,6 @@ MotorResultCode motors_stop(void) {
          ? MOTOR_ERR_HARDWARE_ERROR : MOTOR_OK;
     portEXIT_CRITICAL(&motors_state_lock);
 
-    /* Reopen admission only when no ERROR is latched.  A fault that landed after
-     * the status check above keeps admission closed and is reported here. */
-    if (!motors_admission_open()) {
-        rc = MOTOR_ERR_HARDWARE_ERROR;
-    }
     motors_control_unlock();
     return rc;
 }

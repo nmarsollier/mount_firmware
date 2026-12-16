@@ -106,15 +106,15 @@ class CapsTests(unittest.TestCase):
         c = make_client([
             "0,1,0,6,0,H300,0.1.0,12345\n",
             "1,2,0,H300,0,90.000000,-180.000000,180.000000,-180.000000,180.000000,"
-            "-100.000000,100.000000,-150.000000,150.000000,1.600000000,10.000000000,"
-            "0.337500,2.700000,5.000000\n",
+            "-100.000000,100.000000,-150.000000,150.000000,0.937500000,7.000000000,"
+            "0.168750,2.700000,3.500000\n",
         ])
         caps = c.caps()
-        self.assertEqual(caps["fine_velocity_dps"], 1.6)
-        self.assertEqual(caps["high_velocity_dps"], 10.0)
-        self.assertEqual(caps["fine_resolution_arcsec"], 0.3375)
+        self.assertEqual(caps["fine_velocity_dps"], 0.9375)
+        self.assertEqual(caps["high_velocity_dps"], 7.0)
+        self.assertEqual(caps["fine_resolution_arcsec"], 0.16875)
         self.assertEqual(caps["high_resolution_arcsec"], 2.7)
-        self.assertEqual(caps["accel_dps2"], 5.0)
+        self.assertEqual(caps["accel_dps2"], 3.5)
         self.assertEqual(caps["geometry"], "german")
         self.assertEqual(caps["ra_reference_offset_deg"], 90.0)
         # The mechanical and default limit field positions are preserved.
@@ -125,12 +125,12 @@ class CapsTests(unittest.TestCase):
         c = make_client([
             "0,1,0,6,0,bft,0.1.0,12345\n",
             "1,2,0,BFT,1,0.000000,-100.000000,100.000000,-135.000000,50.000000,"
-            "-100.000000,100.000000,-135.000000,50.000000,0.960000000,6.000000000,"
-            "0.202500,1.620000,3.000000\n",
+            "-100.000000,100.000000,-135.000000,50.000000,0.960000000,4.200000000,"
+            "0.202500,1.620000,2.100000\n",
         ])
         caps = c.caps()
         self.assertEqual(caps["fine_velocity_dps"], 0.96)
-        self.assertEqual(caps["high_velocity_dps"], 6.0)
+        self.assertEqual(caps["high_velocity_dps"], 4.2)
         self.assertEqual(caps["geometry"], "fork")
 
     def test_rejects_wrong_caps_arity(self):
@@ -149,14 +149,14 @@ class StateTests(unittest.TestCase):
         c = make_client([
             "0,1,0,6,0,H300,0.1.0,12345\n",
             "2,2,0,2,1.000000,2.000000,1,0,0,0,0,1,0,1,42,1,1,7,12345,"
-            "1.600000000,0.000000000,0,0,1.600000000,0.000000000,1.600000000,0.000000000\n",
+            "0.937500000,0.000000000,0,0,0.937500000,0.000000000,0.937500000,0.000000000\n",
         ])
         st = c.state()
         self.assertEqual(st["state"], "tracking")
         self.assertEqual(st["selected_policy"], "fine")
         self.assertEqual(st["active_config"], "fine")
-        self.assertEqual(st["ra_limited_dps"], 1.6)
-        self.assertEqual(st["ra_exec_dps"], 1.6)
+        self.assertEqual(st["ra_limited_dps"], 0.9375)
+        self.assertEqual(st["ra_exec_dps"], 0.9375)
         self.assertEqual(st["termination_reason"], "completed")
 
     def test_parses_active_config_none(self):

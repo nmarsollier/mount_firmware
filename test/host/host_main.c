@@ -61,7 +61,14 @@ void host_init(void) {
 }
 
 void host_reset(void) {
-    motors_stop_begin();
+    /* Serialise the reset against the coordinator.  Every function below takes only the
+     * state or generator lock, never the control mutex, so this cannot recurse. */
+    if (!motors_control_lock()) {
+        return;
+    }
+    portENTER_CRITICAL(&motors_state_lock);
+    motors_slew_and_track_clear_locked();
+    portEXIT_CRITICAL(&motors_state_lock);
     motors_continuous_reset();
     motors_continuous_set_policy(CONTINUOUS_POLICY_FINE);   /* tests start with the default policy */
     /* Clear the generator fault latch BEFORE waking the coordinator, so the previous
@@ -102,25 +109,22 @@ void host_reset(void) {
     host_step_clear();
 
     /* Re-assert READY after all fault/error clearing, so a stale coordinator fault
-     * observation that raced this reset is overwritten before admission is reopened
-     * (E471). */
+     * observation that raced this reset is overwritten (E471). */
     portENTER_CRITICAL(&motors_state_lock);
     motors_state.status = MOTORS_STATUS_READY;
     portEXIT_CRITICAL(&motors_state_lock);
 
-    /* Reopen command admission after the reset. */
-    motors_admission_open();
+    motors_control_unlock();
 }
 
 void host_wait_idle(void) {
     (void) motors_wait_generator_rest();
 }
 
-/* Direct motors-layer guide — bypasses the mount rate validation so the final
- * pulse-budget defense can be exercised with an arbitrary offset.  Returns the
- * MotorResultCode (0 = ok). */
+/* Direct motors-layer guide — arms a PulseGuide correction so the pulse-budget defense can be
+ * exercised with an arbitrary offset.  Returns the MotorResultCode (0 = ok). */
 int host_motors_guide(int axis, float offset_dps, uint32_t duration_ms) {
-    return (int) motors_motion_guide(axis, offset_dps, duration_ms);
+    return (int) motors_pulse_guide_start(axis, offset_dps, duration_ms);
 }
 
 /* Mechanical scale — read from the compiled profile so the contract test can
@@ -159,10 +163,6 @@ int host_plan_transition(int64_t v0, int64_t v1, int64_t d2_mag,
     return (int) traj.count;
 }
 
-/* Allowed physical microstep range (firmware-wide constants). */
-int host_microsteps_min(void) { return (int) MOTORS_MIN_MICROSTEPS; }
-int host_microsteps_max(void) { return (int) MOTORS_MAX_MICROSTEPS; }
-
 /* Normal per-axis pulse budget the selector targets (Hz). */
 int host_pulse_budget_hz(void) { return (int) GEN_NORMAL_PULSE_HZ; }
 
@@ -179,9 +179,9 @@ float host_fine_max_rpm(void) { return mount_profile.fine_max_rpm; }
 float host_high_max_rpm(void) { return mount_profile.high_max_rpm; }
 float host_hybrid_threshold_rpm(void) { return mount_profile.hybrid_threshold_rpm; }
 float host_max_transition_time_s(void) { return mount_profile.max_transition_time_s; }
-float host_continuous_accel_dps2(void) { return motors_continuous_accel_dps2(); }
-float host_fine_velocity_dps(void) { return motors_fine_velocity_dps(); }
-float host_high_velocity_dps(void) { return motors_high_velocity_dps(); }
+float host_accel_dps2(void) { return motors_accel_dps2(); }
+float host_fine_max_velocity_dps(void) { return motors_fine_max_velocity_dps(); }
+float host_high_max_velocity_dps(void) { return motors_high_max_velocity_dps(); }
 float host_fine_resolution_arcsec(void) { return motors_fine_resolution_arcsec(); }
 float host_high_resolution_arcsec(void) { return motors_high_resolution_arcsec(); }
 
@@ -196,12 +196,12 @@ int host_capability_compute(double full_step_deg, double gear_ratio,
 }
 
 /* MA10 Fine/High validation (compiled profile + parameterized core). */
-int host_fine_high_validate(void) { return motors_fine_high_validate() ? 1 : 0; }
-int host_fine_high_validate_for(int fine_mres, int high_mres,
+int host_validate_motion_profile(void) { return motors_validate_motion_profile() ? 1 : 0; }
+int host_validate_fine_high_params(int fine_mres, int high_mres,
                                 float fine_max_rpm, float high_max_rpm,
                                 float hybrid_threshold_rpm,
                                 double gear_ratio, double full_step_deg) {
-    return motors_fine_high_validate_for((uint16_t) fine_mres, (uint16_t) high_mres,
+    return motors_validate_fine_high_params((uint16_t) fine_mres, (uint16_t) high_mres,
                                          fine_max_rpm, high_max_rpm,
                                          hybrid_threshold_rpm,
                                          gear_ratio, full_step_deg) ? 1 : 0;
@@ -372,7 +372,7 @@ int host_continuous_begin_dynamic(void) {
     if (!motors_control_lock()) {
         return 0;
     }
-    MotorResultCode rc = motors_continuous_start(true, motors_high_velocity_dps() * 0.5f,
+    MotorResultCode rc = motors_continuous_start(true, motors_high_max_velocity_dps() * 0.5f,
                                                  0.0f, 0.0f, 0.0f, 0);
     if (rc == MOTOR_OK) {
         rc = motors_continuous_apply(0.0f, 0.0f, 0.0f, 0.0f);
@@ -459,6 +459,12 @@ void host_move_axis_expire_now(int axis) {
 /* Test-only: force a non-finite axis's limit finish. */
 void host_gen_force_limit_finish(int axis) {
     gen_hw_force_limit_finish(axis);
+}
+
+/* Test-only: wedge (1) or clear (0) both axes' pulse so the generator never reports
+ * electrical rest, making the immediate-stop rest wait time out deterministically. */
+void host_gen_force_stuck_pulse(int stuck) {
+    gen_hw_force_stuck_pulse(stuck != 0);
 }
 
 /* Test-only: atomically (under the control mutex) force a limit finish and expire the

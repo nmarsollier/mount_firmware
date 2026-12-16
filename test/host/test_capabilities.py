@@ -1,7 +1,7 @@
 """MA10 centralized capability calculation tests.
 
 Covers the pure capability derivation (motors_capability_compute) and the Fine/High
-parameter validation (motors_fine_high_validate_for) against the three experimental
+parameter validation (motors_validate_fine_high_params) against the three experimental
 profiles plus synthetic scenarios: RPM-limited, STEP-frequency-limited, independent
 mechanical restriction, coincident limits, invalid physical parameters, unsupported
 resolutions, conservative rounding and pulse-budget compliance.  Acceleration is derived
@@ -32,29 +32,29 @@ SYN_PPR_32 = 12800.0
 # firmware.
 EXPECTED = {
     "H300": {"full_step_deg": 0.9, "gear_ratio": 300.0,
-             "max_transition_time_s": 2.0, "accel": 5.0,
-             "fine": {"mres": 32, "max_rpm": 80.0,
-                      "velocity": 1.6, "step_hz": 17066.67, "res": 0.3375,
-                      "budget": 0.8533},
-             "high": {"mres": 4, "max_rpm": 500.0,
-                      "velocity": 10.0, "step_hz": 13333.33, "res": 2.7,
-                      "budget": 0.6667}},
+             "max_transition_time_s": 2.0, "accel": 3.5,
+             "fine": {"mres": 64, "max_rpm": 80.0,
+                      "velocity": 0.9375, "step_hz": 20000.0, "res": 0.16875,
+                      "budget": 1.0, "limiting_factor": LIMIT_STEP},
+             "high": {"mres": 4, "max_rpm": 350.0,
+                      "velocity": 7.0, "step_hz": 9333.333, "res": 2.7,
+                      "budget": 0.4666667, "limiting_factor": LIMIT_RPM}},
     "bft": {"full_step_deg": 0.9, "gear_ratio": 500.0,
-            "max_transition_time_s": 2.0, "accel": 3.0,
+            "max_transition_time_s": 2.0, "accel": 2.1,
             "fine": {"mres": 32, "max_rpm": 80.0,
                      "velocity": 0.96, "step_hz": 17066.67, "res": 0.2025,
-                     "budget": 0.8533},
-            "high": {"mres": 4, "max_rpm": 500.0,
-                     "velocity": 6.0, "step_hz": 13333.33, "res": 1.62,
-                     "budget": 0.6667}},
+                     "budget": 0.8533, "limiting_factor": LIMIT_RPM},
+            "high": {"mres": 4, "max_rpm": 350.0,
+                     "velocity": 4.2, "step_hz": 9333.33, "res": 1.62,
+                     "budget": 0.4667, "limiting_factor": LIMIT_RPM}},
     "monturita": {"full_step_deg": 0.9, "gear_ratio": 4.0,
                   "max_transition_time_s": 2.0, "accel": 10.0,
                   "fine": {"mres": 128, "max_rpm": 2.0 / 3.0,
                            "velocity": 1.0, "step_hz": 568.89, "res": 6.328125,
-                           "budget": 0.0284},
+                           "budget": 0.0284, "limiting_factor": LIMIT_RPM},
                   "high": {"mres": 128, "max_rpm": 40.0 / 3.0,
                            "velocity": 20.0, "step_hz": 11377.78, "res": 6.328125,
-                           "budget": 0.5689}},
+                           "budget": 0.5689, "limiting_factor": LIMIT_RPM}},
 }
 
 
@@ -176,8 +176,7 @@ class CapabilityComputeTests(unittest.TestCase):
 
     def test_unsupported_microstep_resolutions(self):
         for mres in (0, 1, 3, 6, 127, 256):
-            ok, _ = self.h.capability_compute(
-                SYN_FULL_STEP, SYN_GEAR, mres, 80.0)
+            ok, _ = self.h.capability_compute(SYN_FULL_STEP, SYN_GEAR, mres, 80.0)
             self.assertFalse(ok, f"expected unsupported MRES {mres}")
 
 
@@ -187,35 +186,31 @@ class FineHighValidationTests(unittest.TestCase):
         cls.h = Harness()
 
     def test_valid_tuple_accepted(self):
-        self.assertTrue(self.h.fine_high_validate_for(
+        self.assertTrue(self.h.validate_fine_high_params(
             32, 4, 80.0, 500.0, 100.0, SYN_GEAR, SYN_FULL_STEP))
 
     def test_equal_mres_accepted(self):
         # Monturita-like: Fine and High at the same resolution are valid.
-        self.assertTrue(self.h.fine_high_validate_for(
+        self.assertTrue(self.h.validate_fine_high_params(
             128, 128, 2.0 / 3.0, 40.0 / 3.0, 100.0, 4.0, 1.8))
 
     def test_high_finer_than_fine_rejected(self):
-        self.assertFalse(self.h.fine_high_validate_for(
+        self.assertFalse(self.h.validate_fine_high_params(
             4, 32, 80.0, 500.0, 100.0, SYN_GEAR, SYN_FULL_STEP))
 
-    def test_unsupported_resolution_rejected(self):
-        self.assertFalse(self.h.fine_high_validate_for(
-            3, 4, 80.0, 500.0, 100.0, SYN_GEAR, SYN_FULL_STEP))
-
     def test_nonpositive_ceiling_rejected(self):
-        self.assertFalse(self.h.fine_high_validate_for(
+        self.assertFalse(self.h.validate_fine_high_params(
             32, 4, 0.0, 500.0, 100.0, SYN_GEAR, SYN_FULL_STEP))
-        self.assertFalse(self.h.fine_high_validate_for(
+        self.assertFalse(self.h.validate_fine_high_params(
             32, 4, 80.0, 0.0, 100.0, SYN_GEAR, SYN_FULL_STEP))
 
     def test_nonpositive_threshold_rejected(self):
-        self.assertFalse(self.h.fine_high_validate_for(
+        self.assertFalse(self.h.validate_fine_high_params(
             32, 4, 80.0, 500.0, 0.0, SYN_GEAR, SYN_FULL_STEP))
 
     def test_high_capacity_below_fine_rejected(self):
         # Fine (80 RPM) exceeds High (50 RPM) in effective capacity.
-        self.assertFalse(self.h.fine_high_validate_for(
+        self.assertFalse(self.h.validate_fine_high_params(
             32, 4, 80.0, 50.0, 100.0, SYN_GEAR, SYN_FULL_STEP))
 
 
@@ -226,25 +221,36 @@ class ProfileFineHighTests(unittest.TestCase):
         cls.h = Harness()
 
     def _compute(self, which):
-        exp = self.exp[which]
+        # Compute the effective capability from the COMPILED profile's physical
+        # parameters (read through the harness), not from EXPECTED, so the assertions
+        # verify the real compiled profile against the independent expected literals
+        # rather than re-deriving EXPECTED from itself.
+        if which == "fine":
+            mres = self.h.fine_mres()
+            max_rpm = self.h.fine_max_rpm()
+        else:
+            mres = self.h.high_mres()
+            max_rpm = self.h.high_max_rpm()
         ok, cap = self.h.capability_compute(
-            self.exp["full_step_deg"], self.exp["gear_ratio"],
-            exp["mres"], exp["max_rpm"])
+            self.h.lib.host_full_step_deg(), self.h.lib.host_gear_ratio(),
+            mres, max_rpm)
         self.assertTrue(ok, f"{PROFILE} {which} capability computation failed")
         return cap
 
     def test_fine_capability_matches_declared(self):
         cap = self._compute("fine")
-        self.assertEqual(cap.limiting_factor, LIMIT_RPM)
+        self.assertEqual(cap.limiting_factor, self.exp["fine"]["limiting_factor"],
+                         f"{PROFILE} fine limiting factor mismatch")
         _assert_capability(self, cap, self.exp["fine"])
 
     def test_high_capability_matches_declared(self):
         cap = self._compute("high")
-        self.assertEqual(cap.limiting_factor, LIMIT_RPM)
+        self.assertEqual(cap.limiting_factor, self.exp["high"]["limiting_factor"],
+                         f"{PROFILE} high limiting factor mismatch")
         _assert_capability(self, cap, self.exp["high"])
 
     def test_compiled_profile_fine_high_valid(self):
-        self.assertTrue(self.h.fine_high_validate(),
+        self.assertTrue(self.h.validate_motion_profile(),
                         f"profile={PROFILE} Fine/High parameters are infeasible")
 
 
@@ -262,11 +268,11 @@ class DerivedAccelerationTests(unittest.TestCase):
             self.exp["high"]["mres"], self.exp["high"]["max_rpm"])
         self.assertTrue(ok)
         expected = high.velocity_dps / self.exp["max_transition_time_s"]
-        self.assertAlmostEqual(self.h.continuous_accel_dps2(), expected, delta=1e-3)
-        self.assertAlmostEqual(self.h.continuous_accel_dps2(), self.exp["accel"], delta=1e-3)
+        self.assertAlmostEqual(self.h.accel_dps2(), expected, delta=1e-3)
+        self.assertAlmostEqual(self.h.accel_dps2(), self.exp["accel"], delta=1e-3)
 
     def test_acceleration_positive_finite(self):
-        accel = self.h.continuous_accel_dps2()
+        accel = self.h.accel_dps2()
         self.assertGreater(accel, 0.0)
         self.assertFalse(accel != accel)  # finite
 

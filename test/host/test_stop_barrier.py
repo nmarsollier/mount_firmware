@@ -10,7 +10,9 @@ after the motion task is idle.
 """
 import unittest
 
-from harness import Harness, STATUS_READY, STATUS_TRACKING
+from harness import Harness, STATUS_READY, STATUS_TRACKING, STATUS_ERROR
+
+MOTOR_ERR_HARDWARE_ERROR = 4
 
 
 class StopBarrierTests(unittest.TestCase):
@@ -41,6 +43,22 @@ class StopBarrierTests(unittest.TestCase):
         self.assertEqual(h.lib.host_ra_steps(),
                          len(h.ra_steps_recorded()) * h.steps_per_pulse(),
                          "RA counter != emitted RA pulses")
+
+    def test_immediate_stop_rest_timeout_faults_and_blocks(self):
+        # A stop whose immediate barrier cannot confirm generator rest is a hardware
+        # fault (never a clean NOT_READY), and the resulting ERROR refuses new motion.
+        h = self.h
+        h.lib.host_gen_force_stuck_pulse(1)   # wedge the electrical pulse → rest never confirmed
+        try:
+            self.assertEqual(h.lib.host_motors_stop(), MOTOR_ERR_HARDWARE_ERROR)
+            self.assertEqual(h.lib.host_status(), STATUS_ERROR)
+            self.assertEqual(h.lib.host_has_hardware_fault(), 1)
+
+            # New motion is refused while the ERROR is latched.
+            self.assertEqual(h.lib.host_slew_to(5.0, 0.0, 1), MOTOR_ERR_HARDWARE_ERROR)
+        finally:
+            # Clear the wedge even on a failed assertion, so it never contaminates later tests.
+            h.lib.host_gen_force_stuck_pulse(0)
 
 
 if __name__ == "__main__":

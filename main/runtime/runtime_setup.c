@@ -55,9 +55,9 @@ void setup_init(void) {
 
     /* Configure the two TMC2209s (UART + registers) before the motors so
      * motors_init() can detect whether the drivers are alive.  The initial
-     * resolution is the finest allowed physical resolution.  Logs its own
-     * failure. */
-    tmc2209_hw_init(MOTORS_MAX_MICROSTEPS);
+     * electrical configuration is the profile's Fine setting: fine_mres in
+     * StealthChop with TPWMTHRS = 0.  Logs its own failure. */
+    tmc2209_hw_init(mount_profile.fine_mres);
 
     esp_err_t motors_err = motors_init();
     if (motors_err != ESP_OK) {

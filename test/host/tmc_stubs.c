@@ -14,10 +14,12 @@
 
 #include <stddef.h>
 
-/* The real driver starts unconfigured and is set to the finest allowed physical
- * resolution by tmc2209_hw_init(); the host harness skips that hardware step, so
- * the stub starts pre-configured at that same resolution. */
-static uint16_t s_microsteps = MOTORS_MAX_MICROSTEPS;
+/* The real driver starts unconfigured and is set to the profile's Fine resolution
+ * by tmc2209_hw_init(); the host harness skips that hardware step, so the stub
+ * models the post-init state.  The static value is a non-zero placeholder —
+ * mount_profile.fine_mres is not a constant expression usable in a static
+ * initializer — and host_tmc_reset() sets the actual Fine resolution per test. */
+static uint16_t s_microsteps = 128;
 static TmcChopMode s_chop_mode = TMC_CHOP_STEALTH;
 static uint32_t s_hybrid_threshold = 0;
 static bool s_reinit_fail = false;
@@ -28,7 +30,7 @@ void host_tmc_set_reinit_fail(int fail) { s_reinit_fail = (fail != 0); }
 
 /* Test-only: force the cached microstep resolution to an arbitrary value, so a
  * test can exercise the "resolution unverified (0)" guard in
- * motors_microsteps_apply — the state the real driver holds at boot before
+ * motors_config_apply — the state the real driver holds at boot before
  * tmc2209_hw_init() verifies a resolution. */
 void host_tmc_set_microsteps(uint16_t microsteps) { s_microsteps = microsteps; }
 
@@ -49,7 +51,7 @@ esp_err_t tmc2209_set_microsteps(uint16_t microsteps) {
  * process across many tests and must start each from a clean driver state — a
  * test that forces resolution 0 or a failed switch must not pollute the next one. */
 void host_tmc_reset(void) {
-    s_microsteps = MOTORS_MAX_MICROSTEPS;
+    s_microsteps = mount_profile.fine_mres;
     s_chop_mode = TMC_CHOP_STEALTH;
     s_hybrid_threshold = 0;
     s_reinit_fail = false;

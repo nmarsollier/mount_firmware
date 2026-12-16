@@ -37,7 +37,7 @@ esp_err_t motors_init(void) {
      * initialization failure, not a recoverable power-loss condition: latch the
      * hardware fault (which the power-restoration path never clears) and refuse to
      * operate rather than run an infeasible profile. */
-    if (!motors_fine_high_validate()) {
+    if (!motors_validate_motion_profile()) {
         motors_enter_hardware_fault("invalid Fine/High motion configuration");
         return ESP_FAIL;
     }

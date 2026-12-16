@@ -43,11 +43,6 @@ MotorResultCode motors_park(void) {
          ? MOTOR_ERR_HARDWARE_ERROR : MOTOR_OK;
     portEXIT_CRITICAL(&motors_state_lock);
 
-    /* Reopen admission only when no ERROR is latched; a fault that landed after
-     * the status check keeps admission closed and is reported. */
-    if (!motors_admission_open()) {
-        rc = MOTOR_ERR_HARDWARE_ERROR;
-    }
     motors_control_unlock();
     return rc;
 }

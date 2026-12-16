@@ -139,7 +139,7 @@ class PulseGuideFineTests(unittest.TestCase):
         self.assertEqual(h.lib.host_motors_guide(0, 0.1, 1000), MOTOR_OK)  # valid guide
         self.assertEqual(h.lib.host_guiding(), 1)
         ra0 = h.lib.host_ra_steps()
-        above = self.h.fine_velocity_dps() + 0.5   # composes over the Fine ceiling
+        above = self.h.fine_max_velocity_dps() + 0.5   # composes over the Fine ceiling
         self.assertEqual(h.lib.host_motors_guide(0, above, 500), MOTOR_ERR_OUT_OF_RANGE)
         self.assertEqual(h.lib.host_guiding(), 1, "original guide preserved by rejected replacement")
         # The original correction still runs to its original expiry and displacement.

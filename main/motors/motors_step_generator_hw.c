@@ -338,6 +338,7 @@ bool gen_hw_fault(void) {
     return fault;
 }
 
+#ifdef HOST_TEST
 /* Reason of the first latched generator fault. */
 gen_fault_reason_t gen_hw_fault_reason(void) {
     gen_fault_reason_t r;
@@ -355,6 +356,7 @@ void gen_hw_clear_fault(void) {
     s_fault_notified = false;
     portEXIT_CRITICAL(&s_lock);
 }
+#endif
 
 /* Emit the first latched generator fault's diagnostic exactly once.  The capture
  * is copied under s_lock (the same lock the ISR uses) so the read is coherent;
@@ -451,21 +453,6 @@ bool gen_hw_load_velocity(int axis, double velocity, double h, uint32_t quantum)
     return ok;
 }
 
-/* Load a velocity-transition curve on one axis (hot replacement); rejected while faulted or in
- * ERROR. */
-bool gen_hw_load_transition(int axis, const curve_trajectory_t *traj,
-                            int64_t v1_d1, uint32_t quantum) {
-    if (axis < 0 || axis > 1) {
-        return false;
-    }
-    bool ok;
-    portENTER_CRITICAL(&s_lock);
-    ok = !s_fault && !s_error
-         && gen_axis_load_transition(&s_axis[axis], traj, v1_d1, quantum);
-    portEXIT_CRITICAL(&s_lock);
-    return ok;
-}
-
 /* Plan and install a velocity transition from the axis's instantaneous velocity to v1_d1, all
  * under one generator-lock acquisition, so the captured execution state and the installed curve
  * refer to the same execution boundary (the ISR cannot advance the axis between the read and the
@@ -535,6 +522,20 @@ void gen_hw_force_limit_finish(int axis) {
     s_axis[axis].running = false;
     s_axis[axis].finite = false;
     s_axis[axis].finish = GEN_FINISH_LIMIT;
+    portEXIT_CRITICAL(&s_lock);
+}
+
+/* Host-test-only: wedge (true) or clear (false) both axes' in-progress pulse so the
+ * generator never reports electrical rest.  While wedged, `s_last_rising_us` is pushed
+ * far into the future so the cleanup phase never fires the falling edge and the emission
+ * guard never fires a new rising edge, making the immediate-stop rest wait time out
+ * deterministically.  Clearing restores a sane last-rising timestamp. */
+void gen_hw_force_stuck_pulse(bool stuck) {
+    portENTER_CRITICAL(&s_lock);
+    for (int axis = 0; axis < 2; axis++) {
+        s_axis[axis].pulse_high = stuck;
+        s_last_rising_us[axis] = stuck ? INT64_MAX : 0;
+    }
     portEXIT_CRITICAL(&s_lock);
 }
 #endif
