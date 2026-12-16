@@ -15,6 +15,7 @@ MOTOR_OK = 0
 MOTOR_ERR_OUT_OF_RANGE = 2
 MOTOR_ERR_NOT_READY = 3
 MOTOR_ERR_HARDWARE_ERROR = 4
+MOTOR_ERR_PARKED = 5
 
 STATUS_READY = 0
 STATUS_SLEWING = 1
@@ -219,10 +220,10 @@ class MoveAxisGuideInteractionTests(unittest.TestCase):
         h.wait_status(STATUS_READY, timeout=30.0)
 
     def test_guide_rejected_from_parked(self):
-        # PARKED has no maintained tracking: INVALID_STATE, preserving PARKED.
+        # PARKED has no maintained tracking: rejected, preserving PARKED.
         h = self.h
         self.assertEqual(h.lib.host_motors_park(), MOTOR_OK)
-        self.assertEqual(self._guide(0), MOTOR_ERR_NOT_READY)
+        self.assertEqual(self._guide(0), MOTOR_ERR_PARKED)
         self.assertEqual(h.lib.host_status(), STATUS_PARKED, "PARKED preserved")
 
     def test_guide_rejected_from_error(self):

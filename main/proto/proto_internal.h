@@ -102,11 +102,8 @@ void proto_csv_writer_append(proto_csv_writer_t *w, const char *fmt, ...);
 
 /* Append typed fields, each prefixed with a comma when not the first field. */
 void proto_csv_put_u32(proto_csv_writer_t *w, uint32_t v);
-void proto_csv_put_u64(proto_csv_writer_t *w, uint64_t v);
 void proto_csv_put_i64(proto_csv_writer_t *w, int64_t v);
-void proto_csv_put_i32(proto_csv_writer_t *w, int32_t v);
 void proto_csv_put_f32(proto_csv_writer_t *w, float v, int decimals);
-void proto_csv_put_f64(proto_csv_writer_t *w, double v, int decimals);
 void proto_csv_put_enum(proto_csv_writer_t *w, int v);
 void proto_csv_put_bool(proto_csv_writer_t *w, bool v);
 /* Append a text field (comma-prefixed).  The value is validated (UTF-8, no

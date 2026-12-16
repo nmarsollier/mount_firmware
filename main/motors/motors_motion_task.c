@@ -237,8 +237,6 @@ static bool  s_fine_pending;                      /* a residual Fine correction 
 static bool  s_fine_active;                       /* the residual Fine correction is currently executing */
 static int64_t s_fine_dest_ra;                    /* definitive Fine-representable RA destination (invariant) */
 static int64_t s_fine_dest_dec;                   /* definitive Fine-representable DEC destination (invariant) */
-static int64_t s_fine_ra;                         /* residual RA distance (canonical steps) to the destination */
-static int64_t s_fine_dec;                        /* residual DEC distance (canonical steps) to the destination */
 
 /* Renewable MoveAxis authorization (D24/D30), per axis.  Guarded by motors_state_lock, like
  * the admitted manual components.  `id == 0` means no renewable authorization. */
@@ -1265,7 +1263,8 @@ void motors_invalidate_move_axis_authorizations(void) {
     motors_control_unlock();
 }
 
-/* Read-only authorization observability (tests/diagnostics). */
+#ifdef HOST_TEST
+/* Read-only authorization observability. */
 uint32_t motors_move_axis_auth_id(int axis) {
     if (axis != AXIS_RA && axis != AXIS_DEC) {
         return 0;
@@ -1288,7 +1287,6 @@ int64_t motors_move_axis_auth_deadline(int axis) {
     return deadline_us;
 }
 
-#ifdef HOST_TEST
 /* Host-test-only: mark one axis's renewable authorization as expired (deadline in the past) so
  * the coordinator's expiry check removes the manual component deterministically.  Not called
  * by production; exists to exercise the limit-vs-expiry ordering in the host suite. */
@@ -1436,8 +1434,9 @@ static void slew_reject_cleanup(void) {
 /* Apply the residual Fine correction after the High finite move landed on the High grid.  The
  * correction reuses the existing Fine configuration (profile Fine MRES + StealthChop), so its
  * distance is a Fine-quantum multiple and it reaches the Fine-representable destination exactly.
+ * `residual_ra`/`residual_dec` are the residual distances (canonical steps) to the destination.
  * The caller holds the control mutex and the generator is at rest. */
-static bool apply_fine_correction(void) {
+static bool apply_fine_correction(int64_t residual_ra, int64_t residual_dec) {
     const uint32_t quantum = (uint32_t) MOTORS_AXIS_CANONICAL_MICROSTEPS
                              / (uint32_t) mount_profile.fine_mres;
     const float v_corr = motors_fine_max_velocity_dps();
@@ -1449,34 +1448,29 @@ static bool apply_fine_correction(void) {
     }
 
     curve_trajectory_t ra_traj, dec_traj;
-    if (!finite_plan_validate(quantum, v_corr, s_fine_ra, s_fine_dec, &ra_traj, &dec_traj)) {
+    if (!finite_plan_validate(quantum, v_corr, residual_ra, residual_dec, &ra_traj, &dec_traj)) {
         return false;
     }
-    if (s_fine_ra != 0
+    if (residual_ra != 0
         && !gen_hw_load_trajectory(AXIS_RA, &ra_traj, quantum)) {
         return false;
     }
-    if (s_fine_dec != 0
+    if (residual_dec != 0
         && !gen_hw_load_trajectory(AXIS_DEC, &dec_traj, quantum)) {
         return false;
     }
     return true;
 }
 
-/* Move both axes to an absolute or relative target — the go-to, axis-move and
- * home path.  Tracking is paused for the move and restored afterwards.  The
- * caller holds the control mutex. */
-static MotorResultCode slew_body(float ra_target_deg, float dec_target_deg,
-                                 float ra_speed, float dec_speed,
-                                 bool relative, float ra_delta, float dec_delta) {
+/* Move both axes to an absolute target — the go-to / home path.  Tracking is paused for the
+ * move and restored afterwards.  The caller holds the control mutex. */
+static MotorResultCode slew_body(float ra_target_deg, float dec_target_deg) {
     /* Reset the residual-correction state; recomputed below from the Fine-representable
      * destination. */
     s_fine_pending = false;
     s_fine_active = false;
     s_fine_dest_ra = 0;
     s_fine_dest_dec = 0;
-    s_fine_ra = 0;
-    s_fine_dec = 0;
 
     /* Atomically check for a pending limit termination before stopping the
      * generator: a finite positioning must not erase a limit the coordinator has
@@ -1507,14 +1501,8 @@ static MotorResultCode slew_body(float ra_target_deg, float dec_target_deg,
 
     motors_refresh_position();
 
-    int64_t ra_target, dec_target;
-    if (relative) {
-        ra_target = motors_state.ra_steps + motors_deg_to_steps(ra_delta);
-        dec_target = motors_state.dec_steps + motors_deg_to_steps(dec_delta);
-    } else {
-        ra_target = motors_deg_to_steps(ra_target_deg);
-        dec_target = motors_deg_to_steps(dec_target_deg);
-    }
+    int64_t ra_target = motors_deg_to_steps(ra_target_deg);
+    int64_t dec_target = motors_deg_to_steps(dec_target_deg);
     int64_t ra_lo = motors_deg_to_steps(motors_state.limits.ra_min);
     int64_t ra_hi = motors_deg_to_steps(motors_state.limits.ra_max);
     int64_t dec_lo = motors_deg_to_steps(motors_state.limits.dec_min);
@@ -1552,8 +1540,6 @@ static MotorResultCode slew_body(float ra_target_deg, float dec_target_deg,
      * (quantum below); the residual Fine correction then refines the reached position to the
      * Fine-representable destination. */
     const float speed_cap = motors_high_max_velocity_dps();
-    const float ra_v = fminf(ra_speed, speed_cap);
-    const float dec_v = fminf(dec_speed, speed_cap);
     const uint32_t quantum = (uint32_t) MOTORS_AXIS_CANONICAL_MICROSTEPS
                              / (uint32_t) mount_profile.high_mres;
 
@@ -1570,7 +1556,7 @@ static MotorResultCode slew_body(float ra_target_deg, float dec_target_deg,
     s_fine_pending = ((ra_target - (ra_start + ra_dist)) != 0
                       || (dec_target - (dec_start + dec_dist)) != 0);
 
-    if (!finite_plan_validate(quantum, ra_v, ra_dist, dec_dist, &ra_traj, &dec_traj)) {
+    if (!finite_plan_validate(quantum, speed_cap, ra_dist, dec_dist, &ra_traj, &dec_traj)) {
         ESP_LOGE(TAG, "slew plan/verification failed at the fixed High resolution");
         slew_reject_cleanup();
         return MOTOR_ERR_OUT_OF_RANGE;
@@ -1592,8 +1578,8 @@ static MotorResultCode slew_body(float ra_target_deg, float dec_target_deg,
     portENTER_CRITICAL(&motors_state_lock);
     /* Admitted signed cruise reference (E370/E376): the direction of the planned displacement
      * signs the cruise velocity; a non-moving axis reports 0 (DEF-07 sign-loss fix). */
-    motors_state.ra_speed = (ra_dist < 0) ? -ra_v : ((ra_dist > 0) ? ra_v : 0.0f);
-    motors_state.dec_speed = (dec_dist < 0) ? -dec_v : ((dec_dist > 0) ? dec_v : 0.0f);
+    motors_state.ra_speed = (ra_dist < 0) ? -speed_cap : ((ra_dist > 0) ? speed_cap : 0.0f);
+    motors_state.dec_speed = (dec_dist < 0) ? -speed_cap : ((dec_dist > 0) ? speed_cap : 0.0f);
     portEXIT_CRITICAL(&motors_state_lock);
 
     /* A new principal finite operation owns the lifecycle, established only after successful
@@ -1659,9 +1645,7 @@ MotorResultCode motors_slew_and_track(float ra_axis_deg, float dec_axis_deg,
     /* Run the finite positioning (admission + primary publication), with the firmware-owned
      * positioning speed (E474: no gateway-controlled finite speed).  slew_body resets the
      * lifecycle for this new principal operation. */
-    MotorResultCode rc = slew_body(ra_axis_deg, dec_axis_deg,
-                                   motors_high_max_velocity_dps(), motors_high_max_velocity_dps(),
-                                   false, 0.0f, 0.0f);
+    MotorResultCode rc = slew_body(ra_axis_deg, dec_axis_deg);
     if (rc != MOTOR_OK) {
         motors_control_unlock();
         return rc;
@@ -1724,9 +1708,7 @@ MotorResultCode motors_slew_to(float ra_axis_deg, float dec_axis_deg, uint32_t o
         return MOTOR_ERR_OUT_OF_RANGE;
     }
 
-    MotorResultCode rc = slew_body(ra_axis_deg, dec_axis_deg,
-                                   motors_high_max_velocity_dps(), motors_high_max_velocity_dps(),
-                                   false, 0.0f, 0.0f);
+    MotorResultCode rc = slew_body(ra_axis_deg, dec_axis_deg);
     if (rc != MOTOR_OK) {
         motors_control_unlock();
         return rc;
@@ -2033,8 +2015,9 @@ void motors_mark_termination_reason(motors_termination_reason_t reason) {
     portEXIT_CRITICAL(&motors_state_lock);
 }
 
-/* Apply a short PulseGuide correction on one axis. */
-MotorResultCode motors_motion_guide(int axis, float offset_dps, uint32_t duration_ms) {
+/* Arm a PulseGuide correction on one axis (RA 0 / DEC 1).  Requires an active maintained
+ * TRACKING session and no manual component on either axis (D28/§12). */
+MotorResultCode motors_pulse_guide_start(int axis, float offset_dps, uint32_t duration_ms) {
     if (axis != AXIS_RA && axis != AXIS_DEC) {
         return MOTOR_ERR_INVALID_AXIS;
     }
@@ -2047,6 +2030,10 @@ MotorResultCode motors_motion_guide(int axis, float offset_dps, uint32_t duratio
     if (motors_status_is_error(motors_state.status)) {
         motors_control_unlock();
         return MOTOR_ERR_HARDWARE_ERROR;
+    }
+    if (motors_status_is_parked(motors_state.status)) {
+        motors_control_unlock();
+        return MOTOR_ERR_PARKED;
     }
     /* PulseGuide requires maintained tracking and no active manual component on either
      * axis (D28/§12): rejected with INVALID_STATE, never deferred or queued, and the
@@ -2351,10 +2338,10 @@ static void coordinator_finalize(void) {
     if (active && s_fine_pending) {
         s_fine_pending = false;
         motors_refresh_position();
-        s_fine_ra = s_fine_dest_ra - motors_state.ra_steps;
-        s_fine_dec = s_fine_dest_dec - motors_state.dec_steps;
-        if (s_fine_ra != 0 || s_fine_dec != 0) {
-            if (!apply_fine_correction()) {
+        int64_t residual_ra = s_fine_dest_ra - motors_state.ra_steps;
+        int64_t residual_dec = s_fine_dest_dec - motors_state.dec_steps;
+        if (residual_ra != 0 || residual_dec != 0) {
+            if (!apply_fine_correction(residual_ra, residual_dec)) {
                 motors_enter_hardware_fault("fine correction failed");
             } else {
                 portENTER_CRITICAL(&motors_state_lock);

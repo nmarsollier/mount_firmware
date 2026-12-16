@@ -91,6 +91,7 @@ void motors_recover_to_ready(void) {
     motors_continuous_reset();
 }
 
+#ifdef HOST_TEST
 /*
  * Clear the latched hardware fault.  In production a hardware fault is only
  * cleared by a full reboot; this reset exists for the host test harness, which
@@ -99,3 +100,4 @@ void motors_recover_to_ready(void) {
 void motors_reset_hardware_fault(void) {
     atomic_store_explicit(&s_hardware_fault, false, memory_order_relaxed);
 }
+#endif

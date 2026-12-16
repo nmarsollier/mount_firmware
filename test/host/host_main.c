@@ -121,11 +121,10 @@ void host_wait_idle(void) {
     (void) motors_wait_generator_rest();
 }
 
-/* Direct motors-layer guide — bypasses the mount rate validation so the final
- * pulse-budget defense can be exercised with an arbitrary offset.  Returns the
- * MotorResultCode (0 = ok). */
+/* Direct motors-layer guide — arms a PulseGuide correction so the pulse-budget defense can be
+ * exercised with an arbitrary offset.  Returns the MotorResultCode (0 = ok). */
 int host_motors_guide(int axis, float offset_dps, uint32_t duration_ms) {
-    return (int) motors_motion_guide(axis, offset_dps, duration_ms);
+    return (int) motors_pulse_guide_start(axis, offset_dps, duration_ms);
 }
 
 /* Mechanical scale — read from the compiled profile so the contract test can

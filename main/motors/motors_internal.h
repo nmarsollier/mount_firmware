@@ -314,12 +314,14 @@ void gen_hw_set_executed(int axis, int64_t steps);
 /* True while a generator fault is latched (inhibits emission on both axes). */
 bool gen_hw_fault(void);
 
+#ifdef HOST_TEST
 /* Reason of the first latched generator fault (GEN_FAULT_NONE when no fault). */
 gen_fault_reason_t gen_hw_fault_reason(void);
 
 /* Clear the latched generator fault.  The real firmware only does this on reboot
  * (gen_hw_init); the host harness calls it to reset the latch between tests. */
 void gen_hw_clear_fault(void);
+#endif
 
 /* Emit the first latched generator fault's diagnostic exactly once.  Call from
  * the coordinator, outside any critical section. */
@@ -334,8 +336,6 @@ void gen_hw_clear_error(void);
 /* Load a motion on one axis.  Rejected while a fault is latched. */
 bool gen_hw_load_trajectory(int axis, const curve_trajectory_t *traj, uint32_t quantum);
 bool gen_hw_load_velocity(int axis, double velocity, double h, uint32_t quantum);
-bool gen_hw_load_transition(int axis, const curve_trajectory_t *traj,
-                            int64_t v1_d1, uint32_t quantum);
 
 /* Plan and install a velocity transition from the axis's instantaneous velocity (recovered with
  * the finite-difference half-acceleration term) to v1_d1, atomically under the generator lock so
@@ -446,12 +446,6 @@ extern portMUX_TYPE motors_state_lock;
 /* Clear the pending SlewAndTrack intent, assuming motors_state_lock is held. */
 void motors_slew_and_track_clear_locked(void);
 
-/* ── Direct motion functions ──────────────────────────────────────────────── */
-
-/* Arm a PulseGuide correction on one axis.  Requires maintained tracking and no active
- * manual component on either axis (D28/§12); rejected with INVALID_STATE otherwise. */
-MotorResultCode motors_motion_guide(int axis, float offset_dps, uint32_t duration_ms);
-
 /* ── Unified continuous session ──────────────────────────────────────────── */
 
 /* Internal continuous-motion configurations (MA10).  Fine and High are internal mechanical
@@ -544,11 +538,10 @@ typedef struct {
  * internally. */
 void motors_move_axis_expire_check(void);
 
-/* Read-only authorization observability (tests/diagnostics); each acquires the control
- * mutex briefly. */
+#ifdef HOST_TEST
+/* Read-only authorization observability; each acquires the control mutex briefly. */
 uint32_t motors_move_axis_auth_id(int axis);
 int64_t motors_move_axis_auth_deadline(int axis);
-#ifdef HOST_TEST
 /* Host-test-only: mark one axis's renewable authorization as expired (deadline in the past). */
 void motors_move_axis_auth_expire_now(int axis);
 #endif
@@ -628,11 +621,6 @@ double motors_steps_per_dps(double gear_ratio, double full_step_deg);
  * pulse-budget formula, multiplication form). */
 bool motors_microsteps_fits_for(double max_speed_dps, double steps_per_dps,
                                 uint16_t microsteps);
-
-/* Pulse-budget velocity ceiling (deg/s) at `microsteps` for an explicit scale: the largest
- * |v| whose STEP rate fits the normal pulse budget, rounded conservatively (verified against
- * motors_microsteps_fits_for so it is always admissible).  0 for an invalid scale/resolution. */
-double motors_pulse_budget_dps(double steps_per_dps, uint16_t microsteps);
 
 /* Apply a chopper mode to both drivers (no-op when already verified). */
 bool motors_chop_apply(TmcChopMode mode);
@@ -716,8 +704,10 @@ void motors_enter_hardware_fault(const char *reason);
 bool motors_has_hardware_fault(void);
 /* Return to READY after a recoverable fault, when no hardware fault is latched. */
 void motors_recover_to_ready(void);
+#ifdef HOST_TEST
 /* Clear the latched hardware fault (host test harness only). */
 void motors_reset_hardware_fault(void);
+#endif
 /* Mark the current ERROR as caused by power loss (recoverable). */
 void motors_mark_power_fault(void);
 

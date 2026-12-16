@@ -338,6 +338,7 @@ bool gen_hw_fault(void) {
     return fault;
 }
 
+#ifdef HOST_TEST
 /* Reason of the first latched generator fault. */
 gen_fault_reason_t gen_hw_fault_reason(void) {
     gen_fault_reason_t r;
@@ -355,6 +356,7 @@ void gen_hw_clear_fault(void) {
     s_fault_notified = false;
     portEXIT_CRITICAL(&s_lock);
 }
+#endif
 
 /* Emit the first latched generator fault's diagnostic exactly once.  The capture
  * is copied under s_lock (the same lock the ISR uses) so the read is coherent;
@@ -447,21 +449,6 @@ bool gen_hw_load_velocity(int axis, double velocity, double h, uint32_t quantum)
     bool ok;
     portENTER_CRITICAL(&s_lock);
     ok = !s_fault && !s_error && gen_axis_load_velocity(&s_axis[axis], velocity, h, quantum);
-    portEXIT_CRITICAL(&s_lock);
-    return ok;
-}
-
-/* Load a velocity-transition curve on one axis (hot replacement); rejected while faulted or in
- * ERROR. */
-bool gen_hw_load_transition(int axis, const curve_trajectory_t *traj,
-                            int64_t v1_d1, uint32_t quantum) {
-    if (axis < 0 || axis > 1) {
-        return false;
-    }
-    bool ok;
-    portENTER_CRITICAL(&s_lock);
-    ok = !s_fault && !s_error
-         && gen_axis_load_transition(&s_axis[axis], traj, v1_d1, quantum);
     portEXIT_CRITICAL(&s_lock);
     return ok;
 }
