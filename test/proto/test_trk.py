@@ -105,9 +105,9 @@ def test_above_ceiling_update_saturated(proto, caps):
     proto.tracking(caps["high_velocity_dps"] * 2.0, 0.0)   # above every ceiling -> saturated
     st = proto.state()
     assert st["state"] == "tracking", "a saturated update must not end the session"
-    assert st["active_config"] == "fine", "the active configuration is immutable"
+    assert st["active_config"] == "fine", "a base update never promotes the session"
     assert abs(st["ra_velocity_dps"]) <= caps["fine_velocity_dps"] + 1e-6, \
-        "base saturated to the active (Fine) ceiling"
+        "base saturated to the tracking (Fine) ceiling"
     proto.tracking_stop()
 
 

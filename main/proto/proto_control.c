@@ -138,8 +138,9 @@ void proto_handle_select_config(uint32_t id, const proto_csv_field_t *fields, in
     if (!proto_action_admit(PROTO_CMD_SELECT_CONFIG, id, args, 1)) {
         return;
     }
-    /* The startup policy is a preference: a change never reconfigures an active session, it only
-     * affects the next session started from REST (configuration immutability). */
+    /* The startup policy is a preference: a change never directly reconfigures an active session,
+     * it only affects the next session started from REST (a selector change does not promote or
+     * restore). */
     motors_set_startup_policy((int) policy);
     proto_action_finish_result(PROTO_CMD_SELECT_CONFIG, id, args, 1, MOTOR_OK);
 }

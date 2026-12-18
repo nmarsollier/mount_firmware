@@ -1,9 +1,11 @@
-"""FINE_HIGH — MA10 Fine/High configuration selection and immutability (MOUNT v6).
+"""FINE_HIGH — MA10 Fine/High configuration selection and transitions (MOUNT v6).
 
-Under MA10 the continuous configuration (Fine/High) is selected once at session establishment
-from the startup policy and the initial candidate, then immutable for the session: a later
-update is saturated to the active ceiling, never promoted or demoted.  The startup policy is
-set by SELECT_CONFIG (default Fine) and never reconfigures an active session.  These scenarios
+The continuous configuration (Fine/High) is selected once at session establishment from the
+startup policy and the initial candidate.  It then changes only through the two MA10 transitions:
+promotion (Fine → High when a manual MoveAxis no longer fits Fine) and restoration (High → Fine
+when the last manual motion ends on a temporarily promoted maintained session).  A base tracking
+update is saturated to the tracking configuration's ceiling and never promotes; the startup policy
+(set by SELECT_CONFIG, default Fine) never reconfigures an active session.  These scenarios
 exercise the observable surface — TRACKING, SELECT_CONFIG and STATE — never an internal
 configuration field.
 
@@ -53,13 +55,14 @@ def test_tracking_above_high_saturated(proto, caps):
     proto.tracking_stop()
 
 
-def test_config_immutable_during_session(proto, caps):
-    """A Fine session never promotes: an above-Fine update is saturated to the Fine ceiling."""
+def test_tracking_update_does_not_promote(proto, caps):
+    """A base tracking update above the Fine ceiling is saturated to the tracking configuration's
+    ceiling and never promotes (promotion is manual-only, MA10 §7)."""
     proto.tracking(caps["fine_velocity_dps"] * 0.5, 0.0)   # Fine
-    proto.tracking(caps["fine_velocity_dps"] * 1.5, 0.0)   # above Fine, update -> saturated
+    proto.tracking(caps["fine_velocity_dps"] * 1.5, 0.0)   # above Fine, base update -> saturated
     st = proto.state()
     assert st["state"] == "tracking"
-    assert st["active_config"] == "fine", "configuration is immutable within a session"
+    assert st["active_config"] == "fine", "a base tracking update never promotes the session"
     assert abs(st["ra_velocity_dps"]) <= caps["fine_velocity_dps"] + 1e-6
     proto.tracking_stop()
 

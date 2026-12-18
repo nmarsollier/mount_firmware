@@ -106,37 +106,37 @@ class MoveAxisGuideInteractionTests(unittest.TestCase):
         self.assertEqual(self._authorize(0, float("nan"), 42), MOTOR_ERR_OUT_OF_RANGE)
         self.assertEqual(h.lib.host_guiding(), 1, "both guides preserved")
 
-    def test_moveaxis_saturated_when_base_plus_manual_exceeds_ceiling(self):
-        # A manual velocity individually within range is saturated when its combination with the
-        # base exceeds the active ceiling: the manual is re-saturated to the remaining capacity.
-        # A valid nonzero MoveAxis still cancels the guide.
+    def test_moveaxis_promotes_when_base_plus_manual_exceeds_ceiling(self):
+        # A manual velocity individually within range promotes to High when its combination with the
+        # base exceeds the Fine ceiling.  A valid nonzero MoveAxis still cancels the guide.
         h = self.h
         ceiling = h.fine_max_velocity_dps()
         self.assertEqual(self._tracking(ceiling - 0.2, 0.0), MOTOR_OK)  # Fine base
         self.assertEqual(self._guide(0, 0.1, 2000), MOTOR_OK)            # Fine-compatible guide
         self.assertEqual(h.lib.host_guiding(), 1)
-        self.assertEqual(self._authorize(0, ceiling, 42), MOTOR_OK)     # manual saturated to 0.2
+        self.assertEqual(self._authorize(0, ceiling, 42), MOTOR_OK)     # promotes to High
         self.assertEqual(h.lib.host_guiding(), 0, "guide cancelled by a valid MoveAxis")
         self.assertEqual(h.lib.host_move_axis_auth_id(0), 42, "authorization established")
-        self.assertEqual(h.lib.host_move_axis_ra_active(), 1, "saturated manual applied")
-        self.assertAlmostEqual(h.lib.host_ra_velocity_dps(), ceiling, places=6,
-                               msg="effective = base + saturated manual == Fine ceiling")
+        self.assertEqual(h.lib.host_move_axis_ra_active(), 1, "manual applied")
+        h.wait_until(lambda: h.lib.host_continuous_config() == 1, 5.0, "promoted to High")
+        self.assertAlmostEqual(h.lib.host_ra_velocity_dps(), 2.0 * ceiling - 0.2, places=6,
+                               msg="effective = base + manual, promoted not saturated")
 
-    def test_moveaxis_saturated_to_fine_ceiling(self):
-        # A manual velocity above the Fine ceiling is saturated to the available capacity, and the
-        # valid nonzero MoveAxis cancels the active guide.  The configuration stays Fine.
+    def test_moveaxis_promotes_above_fine(self):
+        # A manual velocity above the Fine ceiling promotes to High, and the valid nonzero MoveAxis
+        # cancels the active guide.
         h = self.h
         self.assertEqual(self._tracking(0.004, 0.0), MOTOR_OK)   # Fine
         self.assertEqual(self._guide(0, 0.1, 1000), MOTOR_OK)    # Fine-compatible guide
         self.assertEqual(h.lib.host_guiding(), 1)
         above = h.fine_max_velocity_dps() * 1.5
-        self.assertEqual(self._authorize(0, above, 42), MOTOR_OK)  # saturated, not rejected
+        self.assertEqual(self._authorize(0, above, 42), MOTOR_OK)  # promotes, not rejected
         self.assertEqual(h.lib.host_guiding(), 0, "guide cancelled by a valid MoveAxis")
         self.assertEqual(h.lib.host_move_axis_auth_id(0), 42, "authorization established")
-        self.assertEqual(h.lib.host_move_axis_ra_active(), 1, "saturated manual applied")
-        self.assertEqual(h.lib.host_continuous_config(), 0, "Fine configuration preserved")
-        self.assertAlmostEqual(h.lib.host_ra_velocity_dps(), h.fine_max_velocity_dps(), places=6,
-                               msg="effective velocity saturated to the Fine ceiling")
+        self.assertEqual(h.lib.host_move_axis_ra_active(), 1, "manual applied")
+        h.wait_until(lambda: h.lib.host_continuous_config() == 1, 5.0, "promoted to High")
+        self.assertAlmostEqual(h.lib.host_ra_velocity_dps(), 0.004 + above, places=6,
+                               msg="effective velocity preserved at the requested rate")
 
     def test_moveaxis_candidate_validation_uses_post_cancellation(self):
         # The candidate is validated against the components that remain after cancellation:
@@ -241,13 +241,15 @@ class MoveAxisGuideInteractionTests(unittest.TestCase):
         h.wait_not_guiding(timeout=5.0)
 
     def test_guide_accepted_after_manual_cancelled(self):
-        # After every manual component is cancelled, maintained tracking remains and the
-        # guide is accepted again.
+        # After every manual component is cancelled, maintained tracking remains and — once the
+        # Fine restoration completes — the guide is accepted again.
         h = self.h
         self.assertEqual(self._tracking(), MOTOR_OK)
         self.assertEqual(self._authorize(0, 0.5, 42), MOTOR_OK)
         self.assertEqual(self._guide(0), MOTOR_ERR_NOT_READY)
-        self.assertEqual(self._authorize(0, 0.0, 0), MOTOR_OK)   # cancel the manual
+        self.assertEqual(self._authorize(0, 0.0, 0), MOTOR_OK)   # cancel the manual (restores Fine)
+        h.wait_until(lambda: h.lib.host_continuous_pending_target() == -1, 5.0,
+                     "restoration complete")
         self.assertEqual(self._guide(0), MOTOR_OK)
         self.assertEqual(h.lib.host_guiding(), 1)
         h.wait_not_guiding(timeout=5.0)
@@ -267,8 +269,8 @@ class MoveAxisGuideInteractionTests(unittest.TestCase):
 
     def test_guide_accepted_after_manual_expiry(self):
         # After the manual authorization expires (not only explicit cancellation), the
-        # coordinator removes the manual component while maintained tracking survives, so
-        # the guide is accepted again.
+        # coordinator removes the manual component while maintained tracking survives, so — once
+        # the Fine restoration completes — the guide is accepted again.
         h = self.h
         self.assertEqual(self._tracking(), MOTOR_OK)
         self.assertEqual(self._authorize(0, 0.5, 42), MOTOR_OK)
@@ -276,6 +278,8 @@ class MoveAxisGuideInteractionTests(unittest.TestCase):
         h.wait_until(lambda: h.lib.host_move_axis_auth_id(0) == 0, 3.0,
                      "manual authorization expired")
         self.assertEqual(h.lib.host_tracking_maintained(), 1, "maintained tracking survives")
+        h.wait_until(lambda: h.lib.host_continuous_pending_target() == -1, 5.0,
+                     "restoration complete")
         self.assertEqual(self._guide(0), MOTOR_OK)
         self.assertEqual(h.lib.host_guiding(), 1)
         h.wait_not_guiding(timeout=5.0)

@@ -476,6 +476,10 @@ bool motors_continuous_begin(bool maintained, continuous_config_t config);
  * when no continuous session is admitted. */
 int motors_continuous_config(void);
 
+/* Read-only observability (tests/diagnostics): the pending configuration-switch target, or -1
+ * when no switch is in flight. */
+int motors_continuous_pending_target(void);
+
 /* Set/read the continuous startup policy (Fine default).  A policy change never reconfigures
  * an active session — it only affects the next session started from REST. */
 void motors_continuous_set_policy(continuous_policy_t policy);
@@ -544,6 +548,12 @@ uint32_t motors_move_axis_auth_id(int axis);
 int64_t motors_move_axis_auth_deadline(int axis);
 /* Host-test-only: mark one axis's renewable authorization as expired (deadline in the past). */
 void motors_move_axis_auth_expire_now(int axis);
+/* Host-test-only: expire every renewable authorization during the next configuration switch, and
+ * record a limit finish during the next transition finalization (deterministic injections for the
+ * coordinator resume paths). */
+void motors_host_arm_expire_on_switch(void);
+void motors_host_force_limit_in_resume(void);
+void motors_host_reset_transition_injections(void);
 #endif
 
 /* ── SlewAndTrack composite (D17) ─────────────────────────────────────────── */

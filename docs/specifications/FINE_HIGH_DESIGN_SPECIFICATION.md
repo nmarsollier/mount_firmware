@@ -9,7 +9,7 @@ MA09, which is deprecated and retained only as a historical record.
 ## 1. Scope
 
 This specification defines the Fine/High motion architecture: two mechanical configurations, two
-motion types, configuration selection and immutability, velocity limiting, planned velocity
+motion types, configuration selection and transitions, velocity limiting, planned velocity
 transitions for rapid motion, finite positioning, and the protocol/telemetry and Alpaca surfaces. It
 states
 the desired product behavior directly. It introduces no astronomical knowledge in the firmware and
@@ -136,35 +136,39 @@ is distinct from the **active configuration** actually in effect while a session
 
 Configuration selection occurs **only when starting a new continuous motion session from REST**.
 
-## 7. Configuration immutability
+## 7. Configuration transitions
 
-Once a continuous motion session has started, its mechanical configuration remains unchanged until the
-entire session terminates. None of the following ever triggers a mechanical configuration change:
+The startup policy selects the initial configuration only at session start (§6). During a session the
+mechanical configuration changes only through the two transitions below, each of which decelerates the
+axes to confirmed rest, applies the MRES/chopper change, then re-publishes the preserved base + manual
+velocities:
 
-- tracking velocity updates;
-- manual MoveAxis requests or updates;
-- direction reversals;
-- a second axis joining an active session;
-- authorization renewals;
-- PulseGuide corrections;
-- changes to the Fine/High selector.
+- **Promotion (Fine → High).** A manual MoveAxis request or update whose composed velocity no longer
+  fits the active Fine configuration promotes the session to High. The manual component is saturated
+  against the High ceiling, preserving direction; a finite request is never rejected merely for
+  exceeding Fine. Once High is established for manual motion, subsequent manual updates remain in High
+  regardless of their velocity.
+- **Restoration (High → Fine).** When the last manual motion ends (including authorization expiry) on
+  a maintained session that was temporarily promoted from Fine, the preceding tracking configuration
+  (Fine) is restored. A session whose tracking configuration is High (fast tracking, or the High
+  startup policy) never restores Fine.
 
-There is **no direct transition between an active Fine session and an active High session**. A new
-manual MoveAxis request during active astronomical tracking belongs to the existing continuous motion
-session and does not establish a separate mechanical configuration; tracking is never temporarily
-interrupted to select High for manual movement, and no previous-configuration restoration follows
-manual movement.
-
-If a session starts in High it remains in High even when the requested velocity becomes compatible
-with Fine. A zero velocity on one axis does not by itself terminate the session; existing session
-termination semantics are preserved.
+None of the following ever triggers a configuration change: tracking velocity updates, direction
+reversals, authorization renewals, PulseGuide corrections, or changes to the Fine/High selector. A
+base tracking update during a temporary manual promotion keeps the tracking configuration's velocity
+ceiling, so a temporary promotion is never turned into a permanent configuration change by a base
+update. A zero velocity on one axis does not by itself terminate the session; existing session
+termination semantics are preserved. STOP, PARK, LIMIT, FAULT and power loss cancel any pending
+transition and never resume motion after a protective termination. PulseGuide is never admitted while
+a transition is in flight.
 
 ## 8. Velocity limiting
 
-The owner-approved behavior is **velocity saturation**: a valid requested velocity that exceeds the
-active configuration's capability is **limited to the applicable maximum**, preserving direction.
-Saturation never changes the mechanical configuration, and no configuration is selected to satisfy an
-excessive velocity request.
+The owner-approved behavior is **velocity saturation at the High ceiling**: a valid requested manual
+velocity that exceeds the active Fine configuration's capability **promotes the session to High**
+(§7) and is then limited to the applicable High maximum, preserving direction. A request that exceeds
+the High ceiling is saturated to the High maximum. No configuration is selected to satisfy an
+excessive velocity request beyond High.
 
 Malformed requests and operations prohibited by independent safety or operational contracts remain
 rejected. Existing tracking, manual movement and guiding composition semantics are preserved unless a
@@ -186,12 +190,13 @@ For BFT, with an effective Fine limit of 0.96 °/s:
 | REST, Fine selector | MoveAxis 0.5 °/s | start **Fine** |
 | REST, Fine selector | MoveAxis 4 °/s | start **High** |
 | REST, High selector | MoveAxis 0.1 °/s | start **High** |
-| Active Fine | MoveAxis 0.97 °/s | remain Fine, limit to the Fine maximum |
-| Active Fine | MoveAxis 4 °/s | remain Fine, limit to the Fine maximum |
-| Active Fine | second axis requests a higher velocity | remain Fine, limit that axis's velocity |
+| Active Fine | MoveAxis 0.97 °/s | **promote to High** (exceeds Fine) |
+| Active Fine | MoveAxis 4 °/s | **promote to High** |
+| Active Fine | second axis requests a higher velocity | **promote to High** (global) |
 | Active High | velocity decreases to sidereal | remain High |
 | Active Fine | selector changes to High | no active mechanical reconfiguration |
 | Active High | selector changes to Fine | no active mechanical reconfiguration |
+| Promoted High | last manual ends | **restore Fine** |
 
 ## 9. Continuous velocity transitions
 
@@ -301,9 +306,12 @@ executed-position source, consistent with geometry, SET_HOME and PARK/UNPARK, is
 
 ## 16. Acceptance criteria
 
-1. Exactly two selectable continuous configurations; no Dynamic and no automatic promotion/demotion
-   during active continuous movement.
-2. The selector is a startup policy; the active configuration is immutable until session termination.
+1. Exactly two selectable continuous configurations; no Dynamic. Automatic promotion (Fine → High for
+   a MoveAxis that exceeds Fine) and restoration (High → Fine when the last manual motion ends) are the
+   only configuration transitions, both performed at confirmed generator rest.
+2. The selector is a startup policy; the active configuration changes only through promotion and
+   restoration, never through tracking updates, direction reversals, authorization renewals,
+   PulseGuide corrections or selector changes.
 3. High is shared by fast tracking and the main finite trajectory, with autonomous per-axis hybrid
    switching.
 4. A single source computes effective limits and every consumer uses its result.

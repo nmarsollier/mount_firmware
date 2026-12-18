@@ -190,7 +190,8 @@ Response (success): `2,<id>,0,` then, in order:
   SELECT_CONFIG. Distinct from the active configuration; a change never reconfigures an active
   session.
 - `active_config` — the **active mechanical configuration** (§6.7: `0` Fine / `1` High /
-  `2` none while at rest). Immutable until the session terminates.
+  `2` none while at rest). The verified physical configuration in effect: it changes only when a
+  configuration transition (promotion or restoration) completes, never toward a pending target.
 - `ra_limited_dps`, `dec_limited_dps` — the **limited target velocity** (the saturated base+manual
   target the transition is moving toward), float, 9 decimals, signed. The **timed guide contribution
   is excluded** — this is the continuous base+manual component only, distinct from the commanded
@@ -305,9 +306,9 @@ ERROR (DEF-05) and does not clear a latched fault.
 ### 5.14 `18 SELECT_CONFIG` (write) — 1 → 0
 
 Request: `18,<id>,<policy>` — `policy` §6.7 (`0` Fine / `1` High). Sets the continuous-motion
-**startup policy**. Response `18,<id>,0`. A policy change never reconfigures an active session
-(configuration immutability) — it only affects the next session started from REST. Idempotent via
-the cache; `policy > 1` or a non-numeric value is `INVALID_REQUEST`.
+**startup policy**. Response `18,<id>,0`. A policy change never directly reconfigures an active
+session (a selector change does not promote or restore) — it only affects the next session started
+from REST. Idempotent via the cache; `policy > 1` or a non-numeric value is `INVALID_REQUEST`.
 
 ### 5.14 Exact examples
 

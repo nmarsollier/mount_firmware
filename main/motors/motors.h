@@ -176,9 +176,9 @@ float motors_fine_resolution_arcsec(void);
 float motors_high_resolution_arcsec(void);
 
 /*
- * Set the continuous-motion startup policy (0 = Fine, 1 = High).  A change never reconfigures an
- * active session — it only affects the next continuous session started from REST (configuration
- * immutability).  Invalid values are ignored.
+ * Set the continuous-motion startup policy (0 = Fine, 1 = High).  A change never directly
+ * reconfigures an active session — it only affects the next continuous session started from REST
+ * (a selector change does not promote or restore).  Invalid values are ignored.
  */
 void motors_set_startup_policy(int policy);
 

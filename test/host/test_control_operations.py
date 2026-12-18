@@ -322,7 +322,8 @@ class ControlOperationsTests(unittest.TestCase):
         # (deterministic).
         h = self.h
         self._tracking(0.5, 0.5)   # RA base 0.5, DEC base 0.5 (both moving)
-        self.assertEqual(h.lib.host_move_axis_authorize(0, 0.5, 42), MOTOR_OK)
+        # Manual 0.2 keeps base+manual within the Fine ceiling (no promotion, so DEC keeps moving).
+        self.assertEqual(h.lib.host_move_axis_authorize(0, 0.2, 42), MOTOR_OK)
         self.assertEqual(h.lib.host_move_axis_auth_id(0), 42)
         self.assertEqual(h.lib.host_axis_running(1), 1, "fixture: DEC moving")
         self.assertEqual(h.lib.host_force_limit_and_stop_and_wait(0), MOTOR_ERR_BUSY)

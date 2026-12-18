@@ -105,6 +105,8 @@ void host_reset(void) {
     gen_hw_clear_fault();
     /* Reset the TMC stub's cached resolution/chopper/fault-injection state. */
     host_tmc_reset();
+    /* Reset the configuration-transition finalization injections. */
+    motors_host_reset_transition_injections();
 
     host_step_clear();
 
@@ -305,6 +307,11 @@ int host_continuous_config(void) {
     return motors_continuous_config();
 }
 
+/* Pending configuration-switch target (test observability): -1 = none, 0 = Fine, 1 = High. */
+int host_continuous_pending_target(void) {
+    return motors_continuous_pending_target();
+}
+
 /* Continuous startup policy (0 = Fine, 1 = High) — set/read for CP3 tests. */
 void host_continuous_set_policy(int policy) {
     motors_continuous_set_policy((continuous_policy_t) policy);
@@ -328,6 +335,22 @@ float host_dec_velocity_dps(void) {
     motors_state_snapshot_t snap;
     return motors_state_snapshot(&snap) ? snap.dec_velocity_dps : 0.0f;
 }
+
+/* Limited target velocity (deg/s) from the coherent snapshot: where the executing motion is
+ * heading (zero while a configuration switch is decelerating to rest). */
+float host_ra_limited_dps(void) {
+    motors_state_snapshot_t snap;
+    return motors_state_snapshot(&snap) ? snap.ra_limited_dps : 0.0f;
+}
+float host_dec_limited_dps(void) {
+    motors_state_snapshot_t snap;
+    return motors_state_snapshot(&snap) ? snap.dec_limited_dps : 0.0f;
+}
+
+/* Test-only injections for the configuration-transition finalization paths. */
+void host_arm_expire_on_switch(void) { motors_host_arm_expire_on_switch(); }
+void host_force_limit_in_resume(void) { motors_host_force_limit_in_resume(); }
+
 int host_move_axis_ra_active(void) {
     motors_state_snapshot_t snap;
     return motors_state_snapshot(&snap) ? (snap.move_axis_ra_active ? 1 : 0) : 0;
