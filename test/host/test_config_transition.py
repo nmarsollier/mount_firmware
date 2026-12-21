@@ -42,6 +42,15 @@ class ConfigTransitionTests(unittest.TestCase):
     def _high_ceiling(self):
         return self.h.high_max_velocity_dps()
 
+    def _promote_velocity(self):
+        """A manual/base velocity strictly between the Fine and High ceilings.
+
+        Used wherever a MoveAxis must exceed the Fine ceiling to promote the session to High.
+        ``self._promote_velocity()`` is no longer guaranteed above Fine now that High is capped near Fine
+        (BFT: High/Fine ≈ 1.875), so the midpoint is used instead.
+        """
+        return (self._fine_ceiling() + self._high_ceiling()) / 2.0
+
     def _begin(self, base_ra=0.0, base_dec=0.0):
         self.assertEqual(self.h.lib.host_tracking_start(base_ra, base_dec, 1), MOTOR_OK)
         self.h.wait_status(STATUS_TRACKING)
@@ -74,12 +83,12 @@ class ConfigTransitionTests(unittest.TestCase):
         high = self._high_ceiling()
         self._begin(SIDEREAL_DPS, 0.0)
         self.assertEqual(self._config(), CONFIG_FINE)
-        self.assertEqual(self._authorize(0, high * 0.5, 42), MOTOR_OK)
+        self.assertEqual(self._authorize(0, self._promote_velocity(), 42), MOTOR_OK)
         self._wait_config(CONFIG_HIGH)
         self.assertEqual(h.lib.host_microsteps_active(), h.high_mres(), "High MRES applied")
         self.assertEqual(h.lib.host_move_axis_auth_id(0), 42, "authorization established")
         self.assertEqual(h.lib.host_tracking_maintained(), 1, "maintained tracking preserved")
-        self.assertAlmostEqual(h.lib.host_ra_velocity_dps(), SIDEREAL_DPS + high * 0.5, places=5)
+        self.assertAlmostEqual(h.lib.host_ra_velocity_dps(), SIDEREAL_DPS + self._promote_velocity(), places=5)
 
     def test_promotion_from_moveaxis_session(self):
         # A standalone (non-maintained) MoveAxis session also promotes to High.
@@ -88,7 +97,7 @@ class ConfigTransitionTests(unittest.TestCase):
         high = self._high_ceiling()
         self.assertEqual(h.lib.host_continuous_begin_moveaxis(fine * 0.5, 0.0), MOTOR_OK)
         self.assertEqual(self._config(), CONFIG_FINE)
-        self.assertEqual(self._authorize(0, high * 0.5, 42), MOTOR_OK)
+        self.assertEqual(self._authorize(0, self._promote_velocity(), 42), MOTOR_OK)
         self._wait_config(CONFIG_HIGH)
         self.assertEqual(h.lib.host_tracking_maintained(), 0, "still non-maintained")
 
@@ -96,7 +105,7 @@ class ConfigTransitionTests(unittest.TestCase):
         # Once High is established for manual motion, subsequent lower updates remain High.
         high = self._high_ceiling()
         self._begin(SIDEREAL_DPS, 0.0)
-        self.assertEqual(self._authorize(0, high * 0.5, 42), MOTOR_OK)
+        self.assertEqual(self._authorize(0, self._promote_velocity(), 42), MOTOR_OK)
         self._wait_config(CONFIG_HIGH)
         self.assertEqual(self._authorize(0, 0.1, 43), MOTOR_OK)   # lower velocity
         self.assertEqual(self._config(), CONFIG_HIGH, "no demotion on a lower manual velocity")
@@ -109,7 +118,7 @@ class ConfigTransitionTests(unittest.TestCase):
         h = self.h
         high = self._high_ceiling()
         self._begin(SIDEREAL_DPS, 0.0)
-        self.assertEqual(self._authorize(0, high * 0.5, 42), MOTOR_OK)
+        self.assertEqual(self._authorize(0, self._promote_velocity(), 42), MOTOR_OK)
         self._wait_config(CONFIG_HIGH)
         self.assertEqual(self._authorize(0, 0.0, 0), MOTOR_OK)
         self._wait_config(CONFIG_FINE)
@@ -123,7 +132,7 @@ class ConfigTransitionTests(unittest.TestCase):
         h = self.h
         high = self._high_ceiling()
         self._begin(SIDEREAL_DPS, 0.0)
-        self.assertEqual(self._authorize(0, high * 0.5, 42), MOTOR_OK)
+        self.assertEqual(self._authorize(0, self._promote_velocity(), 42), MOTOR_OK)
         self._wait_config(CONFIG_HIGH)
         h.wait_until(lambda: h.lib.host_move_axis_auth_id(0) == 0, 3.0, "manual expired")
         self._wait_config(CONFIG_FINE)
@@ -134,7 +143,7 @@ class ConfigTransitionTests(unittest.TestCase):
         # A session whose tracking configuration is High does not restore Fine when a manual ends.
         h = self.h
         high = self._high_ceiling()
-        self._begin(high * 0.5, 0.0)                     # fast base -> starts High
+        self._begin(self._promote_velocity(), 0.0)                     # fast base -> starts High
         self.assertEqual(self._config(), CONFIG_HIGH)
         self.assertEqual(self._authorize(0, high * 0.3, 42), MOTOR_OK)
         self.assertEqual(self._authorize(0, 0.0, 0), MOTOR_OK)   # release the manual
@@ -149,7 +158,7 @@ class ConfigTransitionTests(unittest.TestCase):
         h = self.h
         high = self._high_ceiling()
         self._begin(SIDEREAL_DPS, 0.0)
-        self.assertEqual(self._authorize(0, high * 0.5, 42), MOTOR_OK)
+        self.assertEqual(self._authorize(0, self._promote_velocity(), 42), MOTOR_OK)
         self._wait_config(CONFIG_HIGH)
         self.assertEqual(self._authorize(0, 0.0, 0), MOTOR_OK)   # begin restoration
         self.assertEqual(self._pending(), PENDING_FINE, "restoration pending")
@@ -168,12 +177,14 @@ class ConfigTransitionTests(unittest.TestCase):
         fine = self._fine_ceiling()
         high = self._high_ceiling()
         self._begin(SIDEREAL_DPS, 0.0)
-        self.assertEqual(self._authorize(0, high * 0.5, 42), MOTOR_OK)
+        self.assertEqual(self._authorize(0, self._promote_velocity(), 42), MOTOR_OK)
         self._wait_config(CONFIG_HIGH)
         self.assertEqual(h.lib.host_continuous_set_base(high * 0.8, 0.0), MOTOR_OK)
-        # base saturated to the Fine ceiling, manual preserved in High.
+        # base saturated to the Fine ceiling; the manual is preserved, clamped to the High ceiling
+        # when the composed base + manual would exceed it (BFT: High/Fine ≈ 1.875 < 2).
         self.assertEqual(self._config(), CONFIG_HIGH, "still promoted (manual active)")
-        self.assertAlmostEqual(h.lib.host_ra_velocity_dps(), fine + high * 0.5, places=5,
+        self.assertAlmostEqual(h.lib.host_ra_velocity_dps(),
+                               min(fine + self._promote_velocity(), high), places=5,
                                msg="base saturated to Fine ceiling, manual preserved")
         # Releasing the manual restores Fine with the Fine-saturated base.
         self.assertEqual(self._authorize(0, 0.0, 0), MOTOR_OK)
@@ -189,7 +200,7 @@ class ConfigTransitionTests(unittest.TestCase):
         h = self.h
         high = self._high_ceiling()
         self._begin(SIDEREAL_DPS, 0.0)
-        self.assertEqual(self._authorize(0, high * 0.5, 42), MOTOR_OK)   # RA promotes
+        self.assertEqual(self._authorize(0, self._promote_velocity(), 42), MOTOR_OK)   # RA promotes
         self._wait_config(CONFIG_HIGH)
         self.assertEqual(self._authorize(1, high * 0.3, 43), MOTOR_OK)   # DEC manual
         self.assertEqual(self._authorize(0, 0.0, 0), MOTOR_OK)           # RA released
@@ -205,7 +216,7 @@ class ConfigTransitionTests(unittest.TestCase):
         h = self.h
         high = self._high_ceiling()
         self._begin(SIDEREAL_DPS, 0.0)
-        self.assertEqual(self._authorize(0, high * 0.5, 42), MOTOR_OK)   # promotes
+        self.assertEqual(self._authorize(0, self._promote_velocity(), 42), MOTOR_OK)   # promotes
         self.assertEqual(h.lib.host_motors_stop(), MOTOR_OK)
         self._wait_status(STATUS_READY)
         self.assertEqual(self._config(), -1, "session terminated")
@@ -216,7 +227,7 @@ class ConfigTransitionTests(unittest.TestCase):
         h = self.h
         high = self._high_ceiling()
         self._begin(SIDEREAL_DPS, 0.0)
-        self.assertEqual(self._authorize(0, high * 0.5, 42), MOTOR_OK)
+        self.assertEqual(self._authorize(0, self._promote_velocity(), 42), MOTOR_OK)
         self._wait_config(CONFIG_HIGH)
         self.assertEqual(self._authorize(0, 0.0, 0), MOTOR_OK)   # begin restoration
         self.assertEqual(self._pending(), PENDING_FINE)
@@ -229,7 +240,7 @@ class ConfigTransitionTests(unittest.TestCase):
         h = self.h
         high = self._high_ceiling()
         self._begin(SIDEREAL_DPS, 0.0)
-        self.assertEqual(self._authorize(0, high * 0.5, 42), MOTOR_OK)   # promotes
+        self.assertEqual(self._authorize(0, self._promote_velocity(), 42), MOTOR_OK)   # promotes
         self.assertEqual(h.lib.host_motors_park(), MOTOR_OK)
         self.assertEqual(h.lib.host_status(), 3, "PARKED")
         self.assertEqual(self._config(), -1, "session terminated")
@@ -238,7 +249,7 @@ class ConfigTransitionTests(unittest.TestCase):
         h = self.h
         high = self._high_ceiling()
         self._begin(SIDEREAL_DPS, 0.0)
-        self.assertEqual(self._authorize(0, high * 0.5, 42), MOTOR_OK)   # promotes
+        self.assertEqual(self._authorize(0, self._promote_velocity(), 42), MOTOR_OK)   # promotes
         self.assertEqual(h.lib.host_enter_hardware_fault(), 1)
         self.assertEqual(h.lib.host_status(), 4, "ERROR")
         self.assertEqual(self._config(), -1, "session terminated")
@@ -247,7 +258,7 @@ class ConfigTransitionTests(unittest.TestCase):
         h = self.h
         high = self._high_ceiling()
         self._begin(SIDEREAL_DPS, 0.0)
-        self.assertEqual(self._authorize(0, high * 0.5, 42), MOTOR_OK)   # promotes
+        self.assertEqual(self._authorize(0, self._promote_velocity(), 42), MOTOR_OK)   # promotes
         h.lib.host_gen_force_limit_finish(0)
         self._wait_status(STATUS_READY)
         self.assertEqual(h.lib.host_termination_reason(), TERM_LIMIT)
@@ -261,7 +272,7 @@ class ConfigTransitionTests(unittest.TestCase):
         h = self.h
         high = self._high_ceiling()
         self._begin(SIDEREAL_DPS, 0.0)
-        self.assertEqual(self._authorize(0, high * 0.5, 42), MOTOR_OK)
+        self.assertEqual(self._authorize(0, self._promote_velocity(), 42), MOTOR_OK)
         self._wait_config(CONFIG_HIGH)
         self.assertEqual(self._authorize(0, 0.0, 0), MOTOR_OK)   # begin restoration
         self.assertEqual(self._pending(), PENDING_FINE, "pending target is Fine")
@@ -277,7 +288,7 @@ class ConfigTransitionTests(unittest.TestCase):
         h = self.h
         high = self._high_ceiling()
         self._begin(SIDEREAL_DPS, 0.0)
-        self.assertEqual(self._authorize(0, high * 0.5, 42), MOTOR_OK)
+        self.assertEqual(self._authorize(0, self._promote_velocity(), 42), MOTOR_OK)
         self._wait_config(CONFIG_HIGH)
         self.assertEqual(self._authorize(0, 0.0, 0), MOTOR_OK)   # begin restoration
         self.assertEqual(self._pending(), PENDING_FINE)
@@ -295,7 +306,7 @@ class ConfigTransitionTests(unittest.TestCase):
         h = self.h
         high = self._high_ceiling()
         self._begin(SIDEREAL_DPS, 0.0)
-        self.assertEqual(self._authorize(0, high * 0.5, 42), MOTOR_OK)   # promote
+        self.assertEqual(self._authorize(0, self._promote_velocity(), 42), MOTOR_OK)   # promote
         self.assertEqual(self._pending(), PENDING_HIGH, "promotion pending")
         h.lib.host_arm_expire_on_switch()   # expire the authorization during the switch
         # The promotion is cancelled and the session restored to Fine in one finalization pass:
@@ -314,7 +325,7 @@ class ConfigTransitionTests(unittest.TestCase):
         h = self.h
         high = self._high_ceiling()
         self._begin(SIDEREAL_DPS, 0.0)
-        self.assertEqual(self._authorize(0, high * 0.5, 42), MOTOR_OK)   # promote
+        self.assertEqual(self._authorize(0, self._promote_velocity(), 42), MOTOR_OK)   # promote
         h.lib.host_force_limit_in_resume()   # record a limit during the finalization
         self._wait_status(STATUS_READY)
         self.assertEqual(h.lib.host_termination_reason(), TERM_LIMIT)
@@ -325,11 +336,13 @@ class ConfigTransitionTests(unittest.TestCase):
     def test_failed_tmc_switch_never_advertises_target(self):
         # A failed TMC switch latches a fault and never advertises the target as the applied
         # configuration (the physical resolution stays Fine).
+        if self.h.fine_mres() == self.h.high_mres():
+            self.skipTest("promotion does not switch MRES when Fine and High share a resolution")
         h = self.h
         high = self._high_ceiling()
         self._begin(SIDEREAL_DPS, 0.0)
         h.lib.host_tmc_set_microsteps_fail(1)   # make the microstep switch fail
-        self.assertEqual(self._authorize(0, high * 0.5, 42), MOTOR_OK)   # promote (switch fails)
+        self.assertEqual(self._authorize(0, self._promote_velocity(), 42), MOTOR_OK)   # promote (switch fails)
         h.wait_until(lambda: h.lib.host_has_hardware_fault() == 1, 5.0, "hardware fault latched")
         self.assertEqual(h.lib.host_status(), 4, "ERROR")
         self.assertEqual(self._config(), -1, "session reset by the fault")
@@ -342,7 +355,7 @@ class ConfigTransitionTests(unittest.TestCase):
         h = self.h
         high = self._high_ceiling()
         self._begin(SIDEREAL_DPS, 0.0)
-        self.assertEqual(self._authorize(0, high * 0.5, 42), MOTOR_OK)   # promote
+        self.assertEqual(self._authorize(0, self._promote_velocity(), 42), MOTOR_OK)   # promote
         self._wait_config(CONFIG_HIGH)
         self.assertEqual(self._authorize(0, 0.0, 0), MOTOR_OK)   # begin restoration (rapid decel)
         self.assertEqual(self._pending(), PENDING_FINE)
@@ -361,7 +374,7 @@ class ConfigTransitionTests(unittest.TestCase):
         h = self.h
         high = self._high_ceiling()
         self._begin(SIDEREAL_DPS, 0.0)
-        self.assertEqual(self._authorize(0, high * 0.5, 42), MOTOR_OK)   # promote
+        self.assertEqual(self._authorize(0, self._promote_velocity(), 42), MOTOR_OK)   # promote
         self.assertEqual(h.lib.host_tracking_stop(), MOTOR_OK)
         self._wait_status(STATUS_READY)
         self.assertEqual(self._config(), -1, "session terminated")
@@ -372,7 +385,7 @@ class ConfigTransitionTests(unittest.TestCase):
         h = self.h
         high = self._high_ceiling()
         self._begin(SIDEREAL_DPS, 0.0)
-        self.assertEqual(self._authorize(0, high * 0.5, 42), MOTOR_OK)
+        self.assertEqual(self._authorize(0, self._promote_velocity(), 42), MOTOR_OK)
         self._wait_config(CONFIG_HIGH)
         self.assertEqual(self._authorize(0, 0.0, 0), MOTOR_OK)   # begin restoration
         self.assertEqual(self._pending(), PENDING_FINE)

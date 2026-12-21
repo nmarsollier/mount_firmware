@@ -32,21 +32,21 @@ SYN_PPR_32 = 12800.0
 # firmware.
 EXPECTED = {
     "H300": {"full_step_deg": 0.9, "gear_ratio": 303.0,
-             "max_transition_time_s": 2.0, "accel": 3.4653465,
+             "max_transition_time_s": 2.0, "accel": 1.4851485,
              "fine": {"mres": 64, "max_rpm": 80.0,
                       "velocity": 0.9282178, "step_hz": 20000.0, "res": 0.1670792,
                       "budget": 1.0, "limiting_factor": LIMIT_STEP},
-             "high": {"mres": 4, "max_rpm": 350.0,
-                      "velocity": 6.9306931, "step_hz": 9333.333, "res": 2.6732673,
-                      "budget": 0.4666667, "limiting_factor": LIMIT_RPM}},
+             "high": {"mres": 4, "max_rpm": 150.0,
+                      "velocity": 2.9702970, "step_hz": 4000.0, "res": 2.6732673,
+                      "budget": 0.2, "limiting_factor": LIMIT_RPM}},
     "bft": {"full_step_deg": 0.9, "gear_ratio": 505.0,
-            "max_transition_time_s": 2.0, "accel": 2.0792079,
+            "max_transition_time_s": 2.0, "accel": 0.8910891,
             "fine": {"mres": 32, "max_rpm": 80.0,
                      "velocity": 0.9504950, "step_hz": 17066.67, "res": 0.2004950,
                      "budget": 0.8533, "limiting_factor": LIMIT_RPM},
-            "high": {"mres": 4, "max_rpm": 350.0,
-                     "velocity": 4.1584158, "step_hz": 9333.33, "res": 1.6039604,
-                     "budget": 0.4667, "limiting_factor": LIMIT_RPM}},
+            "high": {"mres": 4, "max_rpm": 150.0,
+                     "velocity": 1.7821782, "step_hz": 4000.0, "res": 1.6039604,
+                     "budget": 0.2, "limiting_factor": LIMIT_RPM}},
     "monturita": {"full_step_deg": 0.9, "gear_ratio": 4.0,
                   "max_transition_time_s": 2.0, "accel": 10.0,
                   "fine": {"mres": 128, "max_rpm": 2.0 / 3.0,
@@ -187,31 +187,27 @@ class FineHighValidationTests(unittest.TestCase):
 
     def test_valid_tuple_accepted(self):
         self.assertTrue(self.h.validate_fine_high_params(
-            32, 4, 80.0, 500.0, 100.0, SYN_GEAR, SYN_FULL_STEP))
+            32, 4, 80.0, 500.0, SYN_GEAR, SYN_FULL_STEP))
 
     def test_equal_mres_accepted(self):
         # Monturita-like: Fine and High at the same resolution are valid.
         self.assertTrue(self.h.validate_fine_high_params(
-            128, 128, 2.0 / 3.0, 40.0 / 3.0, 100.0, 4.0, 1.8))
+            128, 128, 2.0 / 3.0, 40.0 / 3.0, 4.0, 1.8))
 
     def test_high_finer_than_fine_rejected(self):
         self.assertFalse(self.h.validate_fine_high_params(
-            4, 32, 80.0, 500.0, 100.0, SYN_GEAR, SYN_FULL_STEP))
+            4, 32, 80.0, 500.0, SYN_GEAR, SYN_FULL_STEP))
 
     def test_nonpositive_ceiling_rejected(self):
         self.assertFalse(self.h.validate_fine_high_params(
-            32, 4, 0.0, 500.0, 100.0, SYN_GEAR, SYN_FULL_STEP))
+            32, 4, 0.0, 500.0, SYN_GEAR, SYN_FULL_STEP))
         self.assertFalse(self.h.validate_fine_high_params(
-            32, 4, 80.0, 0.0, 100.0, SYN_GEAR, SYN_FULL_STEP))
-
-    def test_nonpositive_threshold_rejected(self):
-        self.assertFalse(self.h.validate_fine_high_params(
-            32, 4, 80.0, 500.0, 0.0, SYN_GEAR, SYN_FULL_STEP))
+            32, 4, 80.0, 0.0, SYN_GEAR, SYN_FULL_STEP))
 
     def test_high_capacity_below_fine_rejected(self):
         # Fine (80 RPM) exceeds High (50 RPM) in effective capacity.
         self.assertFalse(self.h.validate_fine_high_params(
-            32, 4, 80.0, 50.0, 100.0, SYN_GEAR, SYN_FULL_STEP))
+            32, 4, 80.0, 50.0, SYN_GEAR, SYN_FULL_STEP))
 
 
 class ProfileFineHighTests(unittest.TestCase):

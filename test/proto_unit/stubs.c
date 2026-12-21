@@ -30,7 +30,6 @@ const MountProfile mount_profile = {
     .fine_max_rpm = 80.0f,
     .high_mres = 4,
     .high_max_rpm = 500.0f,
-    .hybrid_threshold_rpm = 100.0f,
     .max_transition_time_s = 2.0f,
     .hardware = {
         .axes = {

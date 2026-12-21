@@ -23,13 +23,13 @@ The firmware provides **two selectable continuous motion configurations**:
 | Property | Fine | High |
 |---|---|---|
 | MRES | fixed per profile | fixed per profile |
-| Chopper | StealthChop | hardware-controlled hybrid StealthChop/SpreadCycle |
+| Chopper | StealthChop | StealthChop |
 | Velocity limit | derived from physical parameters + STEP budget | derived from physical parameters + STEP budget |
 
 The **principal finite positioning trajectory uses the High configuration** — acceleration, cruise and
-deceleration — with the hardware hybrid chopper. A **residual correction then closes the remaining
-displacement at the existing Fine configuration** (Fine MRES + StealthChop) when the High move cannot
-reach the Fine-representable destination directly.
+deceleration — in StealthChop (the chopper is always StealthChop). A **residual correction then closes
+the remaining displacement at the existing Fine configuration** (Fine MRES + StealthChop) when the High
+move cannot reach the Fine-representable destination directly.
 
 ## 3. Motion types
 
@@ -47,7 +47,6 @@ uint16_t fine_mres;           /* Fine resolution (external microsteps)          
 uint16_t high_mres;           /* High resolution (external microsteps)          */
 float fine_max_rpm;           /* Fine maximum motor RPM (experimental ceiling)  */
 float high_max_rpm;           /* High maximum motor RPM (experimental ceiling)  */
-float hybrid_threshold_rpm;   /* nominal hybrid chopper return threshold        */
 float max_transition_time_s;  /* full 0→max-velocity transition time            */
 ```
 
@@ -66,12 +65,11 @@ IRUN/IHOLD) are in `HardwareProfile`.
 | Parameter | BFT | H300 | Monturita |
 |---|---:|---:|---:|
 | full_step_deg | 0.9 | 0.9 | 0.9 |
-| gear_ratio | 505 | 300 | 4 |
+| gear_ratio | 505 | 303 | 4 |
 | fine_mres | 32 | 64 | 128 |
 | high_mres | 4 | 4 | 128 |
 | fine_max_rpm | 80 | 80 | 2/3 |
-| high_max_rpm | 350 | 350 | 40/3 |
-| hybrid_threshold_rpm | 150 | 150 | 150 |
+| high_max_rpm | 150 | 150 | 40/3 |
 | max_transition_time_s | 2.0 | 2.0 | 2.0 |
 
 These are **experimental design targets, not physically validated capabilities**.
@@ -115,12 +113,12 @@ ceiling. The panel **consumes** these capabilities; it does not reproduce the ca
 
 | Capability | BFT Fine | BFT High | H300 Fine | H300 High | Monturita Fine | Monturita High |
 |---|---:|---:|---:|---:|---:|---:|
-| Effective °/s | 0.9505 | 4.158 | 0.9375 | 7 | 1 | 20 |
-| STEP/s | 17066.67 | 9333.33 | 20000 | 9333.33 | 568.89 | 11377.78 |
-| Nominal resolution ″ | 0.2005 | 1.604 | 0.16875 | 2.7 | 6.328125 | 6.328125 |
-| STEP budget use % | 85.33 | 46.67 | 100.00 | 46.67 | 2.84 | 56.89 |
+| Effective °/s | 0.9505 | 1.782 | 0.9282 | 2.970 | 1 | 20 |
+| STEP/s | 17066.67 | 4000 | 20000 | 4000 | 568.89 | 11377.78 |
+| Nominal resolution ″ | 0.2005 | 1.604 | 0.1671 | 2.673 | 6.328125 | 6.328125 |
+| STEP budget use % | 85.33 | 20.00 | 100.00 | 20.00 | 2.84 | 56.89 |
 
-The derived acceleration (not per-config) is BFT 2.079 °/s², H300 3.5 °/s², Monturita 10.0 °/s² at the
+The derived acceleration (not per-config) is BFT 0.891 °/s², H300 1.485 °/s², Monturita 10.0 °/s² at the
 2.0 s transition time.
 
 ## 6. Configuration selection
@@ -140,7 +138,7 @@ Configuration selection occurs **only when starting a new continuous motion sess
 
 The startup policy selects the initial configuration only at session start (§6). During a session the
 mechanical configuration changes only through the two transitions below, each of which decelerates the
-axes to confirmed rest, applies the MRES/chopper change, then re-publishes the preserved base + manual
+axes to confirmed rest, applies the MRES change, then re-publishes the preserved base + manual
 velocities:
 
 - **Promotion (Fine → High).** A manual MoveAxis request or update whose composed velocity no longer
@@ -201,16 +199,19 @@ For BFT, with an effective Fine limit of 0.96 °/s:
 ## 9. Continuous velocity transitions
 
 Continuous motion distinguishes two **speed regimes** by the instantaneous signed velocity relative
-to the nominal hybrid chopper threshold (`hybrid_threshold_rpm` → axis velocity
-`6·hybrid_threshold_rpm / gear_ratio`).  The regime is a property of the *motion*, not of the active
-mechanical configuration: a High-configuration session moving below the threshold is ordinary fine
-motion, and the threshold is never derived from an instantaneous chopper-mode register read.
+to the **nominal** Fine ceiling (`fine_max_rpm` → axis velocity `6·fine_max_rpm / gear_ratio`).  This
+curve threshold is distinct from the **effective** Fine ceiling used for configuration selection and
+promotion (§6/§7/§8): the effective ceiling is the STEP-budget-limited capability (`V_eff(Fine)`), while
+the curve threshold is the nominal motor-RPM ceiling and is not reduced by the STEP budget.  The regime
+is a property of the *motion*, not of the active mechanical configuration: a High-configuration session
+moving below the threshold is ordinary fine motion, and the threshold is a pure motion-control boundary
+(the chopper is always StealthChop).
 
-- **StealthChop regime** (`|velocity| ≤ threshold`) — ordinary fine motion (sidereal tracking,
+- **Fine regime** (`|velocity| ≤ threshold`) — ordinary fine motion (sidereal tracking,
   fine variable-rate tracking, fine MoveAxis adjustments, PulseGuide).  A velocity change here is a
   **direct velocity update**: the generator's open-velocity setpoint is replaced in place, with no
   acceleration curve and no incremental limiter.
-- **SpreadCycle regime** (`|velocity| > threshold`) — rapid motion (rapid MoveAxis startup,
+- **Rapid regime** (`|velocity| > threshold`) — rapid motion (rapid MoveAxis startup,
   acceleration, deceleration, velocity change and direction reversal).  A velocity change here is a
   **planned velocity-transition curve** installed as a hot replacement in the generator.  Both the
   instantaneous executed velocity and the requested target velocity are evaluated, and a transition
@@ -225,9 +226,7 @@ A velocity-transition curve is a finite-difference trajectory with terminal velo
   (DESTINATION) once the executed position settles, without waiting for a coordinator ramp.
 
 New admissible motion replaces an active curve in hot (including a stopping curve, before physical
-rest); a transition is never discarded merely because the TMC2209 autonomously switches chopper mode
-while the STEP rate crosses the threshold.  The active mechanical configuration is preserved
-throughout every transition.
+rest).  The active mechanical configuration is preserved throughout every transition.
 
 Preventive braking clamps a target velocity at admission so ordinary deceleration `v²/(2a)` can stop
 within the remaining operational-limit margin; the generator's limit clamp remains the authoritative
@@ -237,7 +236,7 @@ continued beyond an operational limit.
 ## 10. Finite positioning
 
 Finite positioning retains its position-controlled trajectory planner. The **principal trajectory runs
-at the High configuration** — acceleration, cruise and deceleration — with the hardware hybrid chopper.
+at the High configuration** — acceleration, cruise and deceleration — in StealthChop.
 The final destination is quantized onto the Fine grid (256 / fine_mres), clamped to the operational
 limits. After the principal trajectory completes and the motors are confirmed at rest, the remaining
 displacement toward that Fine-representable destination is closed by a **residual correction at the
@@ -256,16 +255,15 @@ timed component keeps its timed mechanism, so the angular area `P × duration` i
 
 ## 12. TMC2209 control
 
-- **Fine:** select `fine_mres`, `TPWMTHRS = 0`, SpreadCycle not forced.
-- **High:** select `high_mres`, SpreadCycle not forced, `TPWMTHRS > 0`.
+The chopper is **always StealthChop**: at init the drivers force StealthChop (GCONF accounting for the
+SPREAD pin inversion) and `TPWMTHRS = 0`, and the chopper is never changed at runtime.  Fine and High
+differ only in MRES:
 
-```text
-TPWMTHRS = round(fCLK / (N * R_threshold * 256 / 60))
-```
+- **Fine:** select `fine_mres`.
+- **High:** select `high_mres`.
 
-Each axis switches independently by its own pulse rate. There is no automatic runtime fallback to
-another regime on error; a failed TPWMTHRS write follows the existing latch-a-hardware-fault path. A
-permanent forced-SpreadCycle High is considered only if physical validation demonstrates a need.
+The motor speed ceiling is the profile's `high_max_rpm` (chosen at the StealthChop torque limit), not a
+chopper transition point.
 
 ## 13. Protocol and telemetry
 
@@ -295,10 +293,9 @@ separately. The panel does not duplicate mechanical calculations.
 ## 15. Validation and error handling
 
 Reject non-finite, zero/negative inputs, unsupported MRES (not a supported power of two dividing the
-canonical unit), invalid scales, overflow, non-positive acceleration and an unrepresentable hybrid
-threshold. Verify High ≥ Fine in effective capacity and High MRES ≤ Fine MRES (equality valid, e.g.
-Monturita). A nominal ceiling reduced only by STEP is valid with a diagnostic; a physically unsafe
-configuration must block motion.
+canonical unit), invalid scales, overflow and non-positive acceleration. Verify High ≥ Fine in
+effective capacity and High MRES ≤ Fine MRES (equality valid, e.g. Monturita). A nominal ceiling
+reduced only by STEP is valid with a diagnostic; a physically unsafe configuration must block motion.
 
 On UART failure, configuration mismatch, timer failure, uncertain reference, limits or power loss the
 existing protections and recovery are preserved. No error is hidden by switching MRES. A single
@@ -312,8 +309,7 @@ executed-position source, consistent with geometry, SET_HOME and PARK/UNPARK, is
 2. The selector is a startup policy; the active configuration changes only through promotion and
    restoration, never through tracking updates, direction reversals, authorization renewals,
    PulseGuide corrections or selector changes.
-3. High is shared by fast tracking and the main finite trajectory, with autonomous per-axis hybrid
-   switching.
+3. High is shared by fast tracking and the main finite trajectory, all in StealthChop.
 4. A single source computes effective limits and every consumer uses its result.
 5. A valid excessive velocity is limited (saturated), never promoted; malformed or unsafe requests
    remain rejected.

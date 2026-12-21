@@ -19,11 +19,6 @@ STATUS_TRACKING = 2
 STATUS_PARKED = 3
 STATUS_ERROR = 4
 
-# TmcChopMode (kept in sync with tmc.h).
-CHOP_STEALTH = 0
-CHOP_SPREAD = 1
-CHOP_HYBRID = 2
-
 # Guide rates are mount-agnostic astronomical constants.  The per-mount step
 # scale (deg/step) is read from the compiled profile via host_deg_per_step()
 # rather than hardcoded, so a new profile needs no harness change.
@@ -114,9 +109,6 @@ class Harness:
         self._bind("host_limits_dec_min", C.c_float, [])
         self._bind("host_limits_dec_max", C.c_float, [])
         self._bind("host_microsteps_active", C.c_int, [])
-        self._bind("host_chop_mode", C.c_int, [])
-        self._bind("host_hybrid_threshold", C.c_int, [])
-        self._bind("host_hybrid_tpwmthrs", C.c_int, [])
         self._bind("host_update_power", None, [C.c_int])
         self._bind("host_enter_hardware_fault", C.c_int, [])
         self._bind("host_gen_enter_error", None, [])
@@ -151,7 +143,6 @@ class Harness:
         self._bind("host_high_mres", C.c_int, [])
         self._bind("host_fine_max_rpm", C.c_float, [])
         self._bind("host_high_max_rpm", C.c_float, [])
-        self._bind("host_hybrid_threshold_rpm", C.c_float, [])
         self._bind("host_max_transition_time_s", C.c_float, [])
         self._bind("host_accel_dps2", C.c_float, [])
         self._bind("host_fine_max_velocity_dps", C.c_float, [])
@@ -160,7 +151,7 @@ class Harness:
         self._bind("host_high_resolution_arcsec", C.c_float, [])
         self._bind("host_validate_motion_profile", C.c_int, [])
         self._bind("host_validate_fine_high_params", C.c_int,
-                   [C.c_int, C.c_int, C.c_float, C.c_float, C.c_float,
+                   [C.c_int, C.c_int, C.c_float, C.c_float,
                     C.c_double, C.c_double])
         self._bind("host_capability_compute", C.c_int,
                    [C.c_double, C.c_double, C.c_int, C.c_double,
@@ -217,10 +208,6 @@ class Harness:
         """High maximum motor RPM (MA10)."""
         return self.lib.host_high_max_rpm()
 
-    def hybrid_threshold_rpm(self):
-        """Nominal hybrid chopper return threshold (MA10)."""
-        return self.lib.host_hybrid_threshold_rpm()
-
     def max_transition_time_s(self):
         """Full 0→max-velocity transition time (MA10)."""
         return self.lib.host_max_transition_time_s()
@@ -250,12 +237,10 @@ class Harness:
         return bool(self.lib.host_validate_motion_profile())
 
     def validate_fine_high_params(self, fine_mres, high_mres, fine_max_rpm,
-                               high_max_rpm, hybrid_threshold_rpm,
-                               gear, full_step):
+                               high_max_rpm, gear, full_step):
         """Parameterized Fine/High validation core (synthetic scenarios)."""
         return bool(self.lib.host_validate_fine_high_params(
-            fine_mres, high_mres, fine_max_rpm, high_max_rpm,
-            hybrid_threshold_rpm, gear, full_step))
+            fine_mres, high_mres, fine_max_rpm, high_max_rpm, gear, full_step))
 
     def capability_compute(self, full_step_deg, gear_ratio, mres, max_rpm,
                            v_mech_dps=0.0, step_budget_hz=None):

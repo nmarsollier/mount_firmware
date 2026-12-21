@@ -1,11 +1,10 @@
 """Host tests — MA10 Fine/High profile validation and the initialization-failure lifecycle.
 
 The MA10 validator (motors_validate_motion_profile) checks the physical profile inputs (Fine/High MRES,
-motor RPM ceilings, hybrid threshold, transition time), the derived capabilities (effective
-velocities, angular resolutions, derived acceleration) and the hybrid TPWMTHRS representability.
-These tests verify the compiled profile is feasible and that the parameterized core rejects invalid
-tuples.  The initialization-fault lifecycle (the non-recoverable motors_init guard) is exercised
-through the production fault-latch entry points.
+motor RPM ceilings, transition time) and the derived capabilities (effective velocities, angular
+resolutions, derived acceleration).  These tests verify the compiled profile is feasible and that the
+parameterized core rejects invalid tuples.  The initialization-fault lifecycle (the non-recoverable
+motors_init guard) is exercised through the production fault-latch entry points.
 """
 import unittest
 
@@ -31,26 +30,20 @@ class FineHighValidationTests(unittest.TestCase):
         self.assertGreater(accel, 0.0)
         self.assertFalse(accel != accel)  # finite
 
-    def test_hybrid_threshold_representable(self):
-        self.assertGreater(self.h.lib.host_hybrid_tpwmthrs(), 0,
-                           "the hybrid threshold must yield a representable TPWMTHRS")
-
     def test_high_finer_than_fine_rejected(self):
         self.assertFalse(self.h.validate_fine_high_params(
-            4, 32, 80.0, 500.0, 100.0, 500.0, 0.9))
+            4, 32, 80.0, 500.0, 500.0, 0.9))
 
     def test_non_positive_or_non_finite_inputs_rejected(self):
         for bad in (0.0, -1.0, float("nan"), float("inf")):
             self.assertFalse(self.h.validate_fine_high_params(
-                32, 4, bad, 500.0, 100.0, 500.0, 0.9), f"fine_max_rpm={bad}")
+                32, 4, bad, 500.0, 500.0, 0.9), f"fine_max_rpm={bad}")
             self.assertFalse(self.h.validate_fine_high_params(
-                32, 4, 80.0, bad, 100.0, 500.0, 0.9), f"high_max_rpm={bad}")
-            self.assertFalse(self.h.validate_fine_high_params(
-                32, 4, 80.0, 500.0, bad, 500.0, 0.9), f"threshold={bad}")
+                32, 4, 80.0, bad, 500.0, 0.9), f"high_max_rpm={bad}")
 
     def test_high_capacity_below_fine_rejected(self):
         self.assertFalse(self.h.validate_fine_high_params(
-            32, 4, 80.0, 50.0, 100.0, 500.0, 0.9))
+            32, 4, 80.0, 50.0, 500.0, 0.9))
 
 
 class FixedConfigInitGuardTests(unittest.TestCase):

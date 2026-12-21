@@ -354,8 +354,8 @@ Per-axis: `0` renewed (or no renewal requested), `13` INVALID_AUTHORIZATION.
 `active_config`: `0` Fine, `1` High, `2` none (the active mechanical configuration). It reports High
 during the principal finite-positioning trajectory, Fine during the residual finite-positioning
 correction, the active continuous session's configuration while one is admitted, and `2` (none) while
-at rest with no continuous session. High is a fixed-MRES hybrid configuration whose chopper mode changes
-autonomously inside the TMC2209 — the wire never reports an instantaneous electrical chopper state.
+at rest with no continuous session. High is a fixed-MRES configuration; the chopper is always
+StealthChop (Fine and High differ only in MRES), so the wire never reports an electrical chopper state.
 
 ---
 

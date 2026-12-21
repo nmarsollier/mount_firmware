@@ -13,7 +13,7 @@ effective Fine/High capabilities of the selected profile.
 """
 import unittest
 
-from harness import Harness, STATUS_TRACKING, STATUS_READY, SIDEREAL_DPS, CHOP_HYBRID
+from harness import Harness, STATUS_TRACKING, STATUS_READY, SIDEREAL_DPS
 
 MOTOR_OK = 0
 MOTOR_ERR_OUT_OF_RANGE = 2
@@ -121,12 +121,12 @@ class SaturationTests(unittest.TestCase):
         self.assertEqual(self._authorize(0, float("inf"), 42), MOTOR_ERR_OUT_OF_RANGE)
 
     def test_both_axes_independently(self):
-        # Fine, RA manual 2·L promotes to High; DEC base 0.1·L + manual 0.1·L is applied.
+        # Fine, RA manual 1.5·L promotes to High; DEC base 0.1·L + manual 0.1·L is applied.
         L = self._fine_ceiling()
         self._begin(0.0, 0.1 * L)
-        self.assertEqual(self._authorize(0, 2.0 * L, 42), MOTOR_OK)   # RA promotes
+        self.assertEqual(self._authorize(0, 1.5 * L, 42), MOTOR_OK)   # RA promotes
         self.assertEqual(self._authorize(1, 0.1 * L, 43), MOTOR_OK)   # DEC 0.2·L
-        self.assertAlmostEqual(self._vel(0), 2.0 * L, places=6)
+        self.assertAlmostEqual(self._vel(0), 1.5 * L, places=6)
         self.assertAlmostEqual(self._vel(1), 0.2 * L, places=6)
         self.assertEqual(self._auth_id(0), 42)
         self.assertEqual(self._auth_id(1), 43)
@@ -299,7 +299,6 @@ class SaturationTests(unittest.TestCase):
         self.assertEqual(self._authorize(0, 0.4 * L, 42), MOTOR_OK)   # promotes
         self._wait_config(CONFIG_HIGH)
         self.assertEqual(self.h.lib.host_microsteps_active(), self.h.high_mres())
-        self.assertEqual(self.h.lib.host_chop_mode(), CHOP_HYBRID)
 
     def test_default_guide_within_fine_under_promotion_release(self):
         # A default 0.25 guide still fits Fine combined with sidereal tracking after a manual

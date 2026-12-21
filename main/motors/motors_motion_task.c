@@ -314,9 +314,8 @@ static bool apply_motion_configuration(continuous_config_t config) {
         return false;
     }
 
-    return motors_chop_apply(config == CONTINUOUS_CONFIG_FINE
-                             ? TMC_CHOP_STEALTH
-                             : TMC_CHOP_HYBRID);
+    /* The chopper is always StealthChop (fixed at init); the configuration only selects MRES. */
+    return true;
 }
 
 static float continuous_config_ceiling(continuous_config_t config) {
@@ -342,18 +341,19 @@ static continuous_config_t continuous_admission_config(void) {
  * Velocity execution and preventive braking
  * ========================================================================= */
 
-/* Rapid motion — the SpreadCycle speed regime, i.e. |velocity| above the nominal hybrid
- * threshold — uses a planned velocity-transition curve (accel, decel, reversal, controlled
- * stop).  Ordinary motion entirely within the StealthChop regime (fine tracking, fine
- * MoveAxis) uses a direct velocity update.  The instantaneous velocity is read from the
- * generator, so a hot replacement continues from the current velocity without stopping.
+/* Rapid motion — |velocity| above the effective Fine ceiling — uses a planned
+ * velocity-transition curve (accel, decel, reversal, controlled stop).  Ordinary motion within
+ * the Fine ceiling (fine tracking, fine MoveAxis) uses a direct velocity update.  The
+ * instantaneous velocity is read from the generator, so a hot replacement continues from the
+ * current velocity without stopping.
  */
 
-/* Axis velocity (deg/s) at the nominal hybrid chopper threshold — the reference separating the
- * StealthChop (fine) and SpreadCycle (rapid) speed regimes.  Derived from the profile's
- * hybrid_threshold_rpm, never from an instantaneous chopper read or a new parameter. */
+/* Axis velocity (deg/s) separating the fine (direct velocity update) and rapid (planned
+ * velocity-transition curve) speed regimes.  Derived from the profile's nominal Fine ceiling
+ * (fine_max_rpm), never from an instantaneous chopper read: the chopper is always StealthChop, so
+ * this boundary is a pure motion-control concern. */
 static double continuous_rapid_threshold_dps(void) {
-    return MOTORS_DPS_PER_RPM * (double) mount_profile.hybrid_threshold_rpm
+    return MOTORS_DPS_PER_RPM * (double) mount_profile.fine_max_rpm
            / (double) mount_profile.gear_ratio;
 }
 
@@ -453,7 +453,7 @@ static double limit_velocity_for_braking(int axis, double target_dps, double exe
 }
 
 /* Publish one axis's continuous velocity: plan and install a transition curve when the motion is
- * rapid (the instantaneous or target velocity exceeds the hybrid threshold), else a direct
+ * rapid (the instantaneous or target velocity exceeds the Fine ceiling), else a direct
  * velocity update.  The instantaneous velocity is read from the generator, so a hot replacement
  * (startup, accel, decel, reversal, controlled stop, or replacing an active transition) continues
  * from the current velocity without stopping or reinitializing the generator.  Preventive braking
@@ -532,7 +532,7 @@ static bool generator_motion_done(void) {
 
 /* True when the STOP command should cancel with a controlled stop rather than the immediate
  * barrier: a running finite slew (its planned velocity is the High capability, i.e. rapid), or a running
- * rapid (SpreadCycle-regime) continuous velocity. */
+ * rapid continuous velocity. */
 bool motors_rapid_motion_active(void) {
     bool slewing;
     portENTER_CRITICAL(&motors_state_lock);
@@ -746,8 +746,8 @@ static bool continuous_reachable_fits(float base, float manual, double timed,
  */
 
 bool motors_continuous_begin(bool maintained, continuous_config_t config) {
-    /* Apply the selected configuration's resolution and chopper mode (the startup validation
-     * guarantees both resolutions are supported). */
+    /* Apply the selected configuration's resolution (the startup validation guarantees both
+     * resolutions are supported). */
     if (!apply_motion_configuration(config)) {
         return false;
     }
@@ -1573,9 +1573,9 @@ void motors_move_axis_auth_expire_now(int axis) {
  * Finite positioning and Fine correction
  * ========================================================================= */
 
-/* A finite move is a principal trajectory at the High resolution (hybrid chopper) followed, when
+/* A finite move is a principal trajectory at the High resolution followed, when
  * the High grid cannot reach the Fine-representable destination directly, by a residual correction
- * at the existing Fine configuration (StealthChop).
+ * at the existing Fine configuration.  Both run in StealthChop (the chopper is always StealthChop).
  */
 
 /* Restore the state after a rejected slew admission (an infeasible request or a
@@ -1695,7 +1695,7 @@ static MotorResultCode start_finite_positioning(float ra_target_deg, float dec_t
     int64_t dec_dist_raw = dec_target - dec_start;
 
     /* High configuration (MA10): the principal finite move — accel, cruise and decel — runs at
-     * the profile High MRES with hybrid chopper.  Its destination is quantized onto the High grid
+     * the profile High MRES.  Its destination is quantized onto the High grid
      * (quantum below); the residual Fine correction then refines the reached position to the
      * Fine-representable destination. */
     const float speed_cap = motors_high_max_velocity_dps();

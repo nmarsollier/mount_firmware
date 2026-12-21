@@ -64,7 +64,6 @@ typedef struct {
     float fine_max_rpm;            /* Fine maximum motor RPM                  */
     uint16_t high_mres;            /* High resolution (external microsteps)   */
     float high_max_rpm;            /* High maximum motor RPM                  */
-    float hybrid_threshold_rpm;    /* nominal hybrid chopper return threshold */
     float max_transition_time_s;   /* full 0→max-velocity transition time     */
 
     HardwareProfile hardware;       /* board electronics + per-axis data        */

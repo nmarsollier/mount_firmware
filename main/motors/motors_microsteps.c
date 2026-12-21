@@ -1,9 +1,8 @@
 /* Motors - motors_microsteps.c
  *
- * Physical microstep resolution application and the chopper mode application — two independent
- * concerns.  The resolution is fixed per mechanical configuration (Fine/High); the chopper mode
- * follows the configuration (StealthChop for Fine, hardware-controlled hybrid for High) and is
- * applied independently of the resolution.
+ * Physical microstep resolution application.  The resolution is fixed per mechanical
+ * configuration (Fine/High).  The chopper is always StealthChop: the TMC2209 drivers are
+ * configured to force StealthChop (TPWMTHRS = 0) at init and never switch at runtime.
  *
  * The step counters stay in canonical units (MOTORS_AXIS_CANONICAL_MICROSTEPS); the
  * generator emits physical pulses through motors_steps_per_pulse().  The active
@@ -15,10 +14,6 @@
 #include <math.h>
 
 #include "tmc.h"
-
-#include "esp_log.h"
-
-static const char *TAG = "MOTORS_MICROSTEPS";
 
 /* Active microstep resolution on both drivers. */
 uint16_t motors_microsteps_active(void) {
@@ -63,31 +58,5 @@ bool motors_microsteps_fits(double max_speed_dps, uint16_t microsteps) {
         motors_steps_per_dps((double) mount_profile.gear_ratio,
                              (double) mount_profile.full_step_deg),
         microsteps);
-}
-
-/* Apply `mode` to both drivers; a no-op when already active.  The High/hybrid mode
- * also programs TPWMTHRS from the profile's hybrid threshold RPM first. */
-bool motors_chop_apply(TmcChopMode mode) {
-    if (mode == tmc2209_get_chop_mode()) {
-        return true;
-    }
-
-    if (mode == TMC_CHOP_HYBRID) {
-        uint32_t tpwmthrs = motors_hybrid_tpwmthrs();
-        if (tpwmthrs == 0u || tmc2209_set_hybrid_threshold(tpwmthrs) != ESP_OK) {
-            ESP_LOGE(TAG, "hybrid threshold apply failed — hardware fault");
-            motors_enter_hardware_fault("hybrid threshold apply failed");
-            return false;
-        }
-    }
-
-    if (tmc2209_set_chop_mode(mode) != ESP_OK) {
-        ESP_LOGE(TAG, "chop mode switch to %s failed — hardware fault",
-                 mode == TMC_CHOP_SPREAD ? "SpreadCycle" : "StealthChop");
-        motors_enter_hardware_fault("chop mode switch failed");
-        return false;
-    }
-
-    return true;
 }
 

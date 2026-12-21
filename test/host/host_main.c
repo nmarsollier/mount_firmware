@@ -179,7 +179,6 @@ int host_fine_mres(void) { return (int) mount_profile.fine_mres; }
 int host_high_mres(void) { return (int) mount_profile.high_mres; }
 float host_fine_max_rpm(void) { return mount_profile.fine_max_rpm; }
 float host_high_max_rpm(void) { return mount_profile.high_max_rpm; }
-float host_hybrid_threshold_rpm(void) { return mount_profile.hybrid_threshold_rpm; }
 float host_max_transition_time_s(void) { return mount_profile.max_transition_time_s; }
 float host_accel_dps2(void) { return motors_accel_dps2(); }
 float host_fine_max_velocity_dps(void) { return motors_fine_max_velocity_dps(); }
@@ -201,11 +200,9 @@ int host_capability_compute(double full_step_deg, double gear_ratio,
 int host_validate_motion_profile(void) { return motors_validate_motion_profile() ? 1 : 0; }
 int host_validate_fine_high_params(int fine_mres, int high_mres,
                                 float fine_max_rpm, float high_max_rpm,
-                                float hybrid_threshold_rpm,
                                 double gear_ratio, double full_step_deg) {
     return motors_validate_fine_high_params((uint16_t) fine_mres, (uint16_t) high_mres,
                                          fine_max_rpm, high_max_rpm,
-                                         hybrid_threshold_rpm,
                                          gear_ratio, full_step_deg) ? 1 : 0;
 }
 
@@ -395,8 +392,10 @@ int host_continuous_begin_dynamic(void) {
     if (!motors_control_lock()) {
         return 0;
     }
-    MotorResultCode rc = motors_continuous_start(true, motors_high_max_velocity_dps() * 0.5f,
-                                                 0.0f, 0.0f, 0.0f, 0);
+    /* A base velocity strictly between the Fine and High ceilings selects High for every profile;
+     * half of High is no longer guaranteed above Fine now that High is capped near Fine. */
+    const float base = (motors_fine_max_velocity_dps() + motors_high_max_velocity_dps()) * 0.5f;
+    MotorResultCode rc = motors_continuous_start(true, base, 0.0f, 0.0f, 0.0f, 0);
     if (rc == MOTOR_OK) {
         rc = motors_continuous_apply(0.0f, 0.0f, 0.0f, 0.0f);
     }
@@ -590,13 +589,6 @@ int host_motors_unpark(void) {
 
 /* Active microstep resolution (via the motors/TMC layer). */
 int host_microsteps_active(void) { return (int) motors_microsteps_active(); }
-
-/* Active chopper mode (0 = StealthChop, 1 = SpreadCycle). */
-int host_chop_mode(void) { return (int) tmc2209_get_chop_mode(); }
-
-/* Hybrid chopper threshold: active TPWMTHRS and the value derived from the profile. */
-int host_hybrid_threshold(void) { return (int) tmc2209_get_hybrid_threshold(); }
-int host_hybrid_tpwmthrs(void) { return (int) motors_hybrid_tpwmthrs(); }
 
 void host_update_power(int power_ok) { motors_update_power(power_ok ? true : false); }
 

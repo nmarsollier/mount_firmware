@@ -1,12 +1,11 @@
 /* tmc_stubs.c — host stub for the TMC2209 runtime microstep switch.
  *
  * The host regression compiles the REAL motors_microsteps.c and motors_power.c,
- * which reach into the TMC layer to change CHOPCONF.MRES, to change
- * GCONF.en_SpreadCycle (chopper mode), to query the active values and to
- * re-initialise the drivers after a power loss.  The single-wire UART driver is hardware-only, so this stub models the
- * state the real driver keeps: the setters record the value, the getters return
- * it.  The tests exercise the selection/accounting logic, not the wire protocol
- * (covered by the proto acceptance suite on real hardware).
+ * which reach into the TMC layer to change CHOPCONF.MRES and to query the active
+ * values and to re-initialise the drivers after a power loss.  The single-wire UART driver is
+ * hardware-only, so this stub models the state the real driver keeps: the setter records the
+ * value, the getter returns it.  The tests exercise the selection/accounting logic, not the wire
+ * protocol (covered by the proto acceptance suite on real hardware).
  */
 #include "tmc.h"
 #include "tmc_internal.h"
@@ -20,8 +19,6 @@
  * mount_profile.fine_mres is not a constant expression usable in a static
  * initializer — and host_tmc_reset() sets the actual Fine resolution per test. */
 static uint16_t s_microsteps = 128;
-static TmcChopMode s_chop_mode = TMC_CHOP_STEALTH;
-static uint32_t s_hybrid_threshold = 0;
 static bool s_reinit_fail = false;
 static bool s_microsteps_fail = false;
 
@@ -46,14 +43,12 @@ esp_err_t tmc2209_set_microsteps(uint16_t microsteps) {
     return ESP_OK;
 }
 
-/* Test-only: reset the stub's cached TMC state (resolution, chopper mode and
- * fault-injection flags) to the post-init defaults.  The host harness reuses one
- * process across many tests and must start each from a clean driver state — a
- * test that forces resolution 0 or a failed switch must not pollute the next one. */
+/* Test-only: reset the stub's cached TMC state (resolution and fault-injection
+ * flags) to the post-init defaults.  The host harness reuses one process across
+ * many tests and must start each from a clean driver state — a test that forces
+ * resolution 0 or a failed switch must not pollute the next one. */
 void host_tmc_reset(void) {
     s_microsteps = mount_profile.fine_mres;
-    s_chop_mode = TMC_CHOP_STEALTH;
-    s_hybrid_threshold = 0;
     s_reinit_fail = false;
     s_microsteps_fail = false;
 }
@@ -62,32 +57,10 @@ uint16_t tmc2209_get_microsteps(void) {
     return s_microsteps;
 }
 
-esp_err_t tmc2209_set_chop_mode(TmcChopMode mode) {
-    s_chop_mode = mode;
-    if (mode == TMC_CHOP_STEALTH) {
-        s_hybrid_threshold = 0;
-    }
-    return ESP_OK;
-}
-
-TmcChopMode tmc2209_get_chop_mode(void) {
-    return s_chop_mode;
-}
-
-esp_err_t tmc2209_set_hybrid_threshold(uint32_t tpwmthrs) {
-    s_hybrid_threshold = tpwmthrs;
-    return ESP_OK;
-}
-
-uint32_t tmc2209_get_hybrid_threshold(void) {
-    return s_hybrid_threshold;
-}
-
 esp_err_t tmc2209_reinit(uint16_t microsteps) {
     if (s_reinit_fail) {
         return ESP_FAIL;
     }
     s_microsteps = microsteps;
-    s_chop_mode = TMC_CHOP_STEALTH;
     return ESP_OK;
 }

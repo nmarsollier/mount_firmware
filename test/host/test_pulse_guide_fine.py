@@ -62,13 +62,11 @@ class PulseGuideFineTests(unittest.TestCase):
         base_dec = base_dps if axis == 1 else 0.0
         self._begin_fine(base_ra, base_dec)
         mres = h.lib.host_microsteps_active()
-        chop = h.lib.host_chop_mode()
         before = self._axis_steps(axis)
         self.assertEqual(h.lib.host_motors_guide(axis, guide_dps, duration_ms), MOTOR_OK)
         self.assertEqual(h.lib.host_continuous_config(), CONFIG_FINE,
                          "Fine configuration preserved")
         self.assertEqual(h.lib.host_microsteps_active(), mres, "MRES unchanged")
-        self.assertEqual(h.lib.host_chop_mode(), chop, "StealthChop unchanged")
         h.wait_not_guiding(timeout=5.0)
         after = self._axis_steps(axis)
         # The base also runs during the guide; the composed displacement is (base+guide)×T.
@@ -85,12 +83,10 @@ class PulseGuideFineTests(unittest.TestCase):
         base_dec = base_dps if axis == 1 else 0.0
         self._begin_fine(base_ra, base_dec)
         mres = h.lib.host_microsteps_active()
-        chop = h.lib.host_chop_mode()
         self.assertEqual(h.lib.host_motors_guide(axis, guide_dps, 500), MOTOR_ERR_OUT_OF_RANGE)
         self.assertEqual(h.lib.host_continuous_config(), CONFIG_FINE,
                          "Fine configuration preserved on rejection")
         self.assertEqual(h.lib.host_microsteps_active(), mres, "MRES unchanged on rejection")
-        self.assertEqual(h.lib.host_chop_mode(), chop, "StealthChop unchanged on rejection")
         self.assertEqual(h.lib.host_guiding(), 0, "no new guide correction published")
         self.assertEqual(h.lib.host_tracking_maintained(), 1,
                          "session preserved on rejection")

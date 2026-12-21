@@ -59,46 +59,6 @@ esp_err_t tmc2209_set_microsteps(uint16_t microsteps);
  */
 uint16_t tmc2209_get_microsteps(void);
 
-/* Nominal TMC2209 internal clock (datasheet fCLK).  Used to derive the hybrid
- * chopper threshold (TPWMTHRS) from a motor RPM threshold. */
-#define TMC2209_NOMINAL_CLK_HZ 12000000u
-
-/* Chopper mode selected per motion strategy (see motors_microsteps.c). */
-typedef enum {
-    TMC_CHOP_STEALTH = 0,   /* StealthChop only (TPWMTHRS = 0) */
-    TMC_CHOP_SPREAD,        /* forced SpreadCycle */
-    TMC_CHOP_HYBRID,        /* StealthChop below TPWMTHRS, SpreadCycle above */
-} TmcChopMode;
-
-/*
- * Change the chopper mode on both drivers at runtime: read-modify-write of
- * GCONF.en_SpreadCycle (accounting for the SPREAD pin inversion), verified by
- * read-back with retries.  TMC_CHOP_STEALTH also resets TPWMTHRS to 0 (pure
- * StealthChop); TMC_CHOP_HYBRID leaves the previously set threshold in place.
- * Returns ESP_OK only when BOTH drivers latched the requested mode.  Must be
- * called with the mount otherwise idle (no STEP stream).
- */
-esp_err_t tmc2209_set_chop_mode(TmcChopMode mode);
-
-/*
- * Current active chopper mode on both drivers.  The value is only ever recorded
- * after a verified read-back, so it is always the real one.
- */
-TmcChopMode tmc2209_get_chop_mode(void);
-
-/*
- * Set the hybrid chopper threshold (TPWMTHRS) on both drivers.  TPWMTHRS is a
- * write-only register, so acceptance is verified through the IFCNT mechanism
- * (each valid write increments IFCNT), not a read-back.  Meaningful only in
- * TMC_CHOP_HYBRID.
- */
-esp_err_t tmc2209_set_hybrid_threshold(uint32_t tpwmthrs);
-
-/*
- * Current active hybrid threshold (0 when never set or not yet verified).
- */
-uint32_t tmc2209_get_hybrid_threshold(void);
-
 /*
  * Query whether both TMC2209 UARTs and drivers were initialised successfully.
  * Used for error-state LED signalling.

@@ -118,7 +118,6 @@ bool motors_capability_compute(double full_step_deg, double gear_ratio,
 
 bool motors_validate_fine_high_params(uint16_t fine_mres, uint16_t high_mres,
                                    float fine_max_rpm, float high_max_rpm,
-                                   float hybrid_threshold_rpm,
                                    double gear_ratio, double full_step_deg) {
     if (!valid_mres(fine_mres) || !valid_mres(high_mres)) {
         return false;
@@ -131,7 +130,6 @@ bool motors_validate_fine_high_params(uint16_t fine_mres, uint16_t high_mres,
     }
     if (!motors_positive_finite(fine_max_rpm)
         || !motors_positive_finite(high_max_rpm)
-        || !motors_positive_finite(hybrid_threshold_rpm)
         || !motors_positive_finite(gear_ratio)
         || !motors_positive_finite(full_step_deg)) {
         return false;
@@ -159,7 +157,6 @@ bool motors_validate_motion_profile(void) {
     if (!motors_validate_fine_high_params(
         mount_profile.fine_mres, mount_profile.high_mres,
         mount_profile.fine_max_rpm, mount_profile.high_max_rpm,
-        mount_profile.hybrid_threshold_rpm,
         (double) mount_profile.gear_ratio, (double) mount_profile.full_step_deg)) {
         return false;
     }
@@ -180,10 +177,6 @@ bool motors_validate_motion_profile(void) {
     }
     const float accel = motors_accel_dps2();
     if (!motors_positive_finite(accel)) {
-        return false;
-    }
-    /* The nominal hybrid threshold must yield a representable TPWMTHRS value. */
-    if (motors_hybrid_tpwmthrs() == 0u) {
         return false;
     }
     /* Startup representability: the derived acceleration is positive and finite here, which is the
@@ -246,22 +239,4 @@ float motors_fine_resolution_arcsec(void) {
 float motors_high_resolution_arcsec(void) {
     motors_capability_t cap;
     return motors_config_capability(CONTINUOUS_CONFIG_HIGH, &cap) ? cap.resolution_arcsec : 0.0f;
-}
-
-uint32_t motors_hybrid_tpwmthrs(void) {
-    if (!(mount_profile.full_step_deg > 0.0f)
-        || !(mount_profile.hybrid_threshold_rpm > 0.0f)) {
-        return 0u;
-    }
-    /* f256 = N * R_threshold * 256 / 60; TPWMTHRS = round(fCLK / f256), with N the
-     * full steps per motor rev and fCLK the nominal TMC2209 clock. */
-    const double full_steps_per_rev = 360.0 / (double) mount_profile.full_step_deg;
-    const double f256 = full_steps_per_rev
-                        * (double) mount_profile.hybrid_threshold_rpm * 256.0
-                        / MOTORS_SECONDS_PER_MINUTE;
-    const double tpwmthrs = (double) TMC2209_NOMINAL_CLK_HZ / f256;
-    if (!(tpwmthrs >= 1.0) || !isfinite(tpwmthrs) || tpwmthrs > 0xFFFFF) {
-        return 0u;
-    }
-    return (uint32_t) llround(tpwmthrs);
 }

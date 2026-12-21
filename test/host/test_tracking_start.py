@@ -80,12 +80,10 @@ class TrackingStartTests(unittest.TestCase):
         h = self.h
         self.assertEqual(self._tracking(0.5, 0.0, op_id=42), MOTOR_OK)
         mres = h.lib.host_microsteps_active()
-        chop = h.lib.host_chop_mode()
         self._wait_move(0)
         self.assertEqual(self._tracking(0.5, 0.0, op_id=7), MOTOR_OK)
         self.assertEqual(h.lib.host_status(), STATUS_TRACKING)
         self.assertEqual(h.lib.host_microsteps_active(), mres, "no MRES reconfiguration")
-        self.assertEqual(h.lib.host_chop_mode(), chop, "no chopper reconfiguration")
         self.assertEqual(h.lib.host_operation_id(), 42,
                          "the original principal operation identity is preserved")
         self._wait_move(0)   # the session keeps moving under the original identity

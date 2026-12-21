@@ -8,7 +8,7 @@ a false origin.  HOME never rejects a reachable request.
 """
 import unittest
 
-from harness import Harness, STATUS_READY, STATUS_SLEWING, STATUS_TRACKING, CHOP_HYBRID
+from harness import Harness, STATUS_READY, STATUS_SLEWING, STATUS_TRACKING
 
 MOTOR_OK = 0
 MOTOR_ERR_NOT_READY = 3
@@ -120,15 +120,13 @@ class HomeExactTests(unittest.TestCase):
         self.assertEqual(h.lib.host_dec_steps(), 0)
         self.assertEqual(h.lib.host_position_uncertain(), 0)
 
-    def test_home_large_distance_uses_hybrid_chopper(self):
+    def test_home_large_distance_returns_exactly(self):
         h = self.h
         q = self.h.high_quantum()
         steps = round(12.0 / h.deg_per_step())
         steps -= steps % q   # an exact multiple of the High quantum
         h.lib.host_set_ra_steps(steps)
         self.assertEqual(h.lib.host_slew_to(0.0, 0.0, 1), 0)
-        self.assertEqual(h.lib.host_chop_mode(), CHOP_HYBRID,
-                         "HOME must use the hybrid chopper")
         h.wait_status(STATUS_READY, timeout=60.0)
         h.lib.host_wait_idle()
         self.assertEqual(h.lib.host_ra_steps(), 0, "RA must return exactly to HOME")

@@ -140,13 +140,18 @@ class MoveAxisGuideInteractionTests(unittest.TestCase):
 
     def test_moveaxis_candidate_validation_uses_post_cancellation(self):
         # The candidate is validated against the components that remain after cancellation:
-        # base 1.0 + manual 1.5 = 2.5 is valid, so the manual is accepted even though
-        # base + manual + guide (0.5) = 3.0 would exceed the ceiling if the guide stayed.
+        # base + manual fits the High ceiling, even though base + manual + guide would exceed it
+        # if the guide stayed.  base + guide fits the Fine ceiling, so the guide is valid first.
         h = self.h
-        self.assertEqual(self._tracking(1.0, 0.0), MOTOR_OK)   # base 1.0
-        self.assertEqual(self._guide(0, 0.5, 2000), MOTOR_OK)  # guide 0.5
+        fine = h.fine_max_velocity_dps()
+        high = h.high_max_velocity_dps()
+        base = fine * 0.4
+        guide = fine * 0.3
+        manual = high - base - guide * 0.5
+        self.assertEqual(self._tracking(base, 0.0), MOTOR_OK)     # base (within Fine)
+        self.assertEqual(self._guide(0, guide, 2000), MOTOR_OK)   # base + guide fits Fine
         self.assertEqual(h.lib.host_guiding(), 1)
-        self.assertEqual(self._authorize(0, 1.5, 42), MOTOR_OK)
+        self.assertEqual(self._authorize(0, manual, 42), MOTOR_OK)  # base + manual fits High
         self.assertEqual(h.lib.host_guiding(), 0, "guide cancelled")
 
     # ── zero MoveAxis preserves guides and cancels only the selected axis ────
@@ -260,12 +265,10 @@ class MoveAxisGuideInteractionTests(unittest.TestCase):
         self.assertEqual(self._tracking(), MOTOR_OK)
         self.assertEqual(self._authorize(0, 0.5, 42), MOTOR_OK)
         mres = h.lib.host_microsteps_active()
-        chop = h.lib.host_chop_mode()
         self.assertEqual(self._guide(0), MOTOR_ERR_NOT_READY)
         self.assertEqual(h.lib.host_status(), STATUS_TRACKING, "session preserved")
         self.assertEqual(h.lib.host_move_axis_auth_id(0), 42, "auth preserved")
         self.assertEqual(h.lib.host_microsteps_active(), mres, "MRES preserved")
-        self.assertEqual(h.lib.host_chop_mode(), chop, "chopper preserved")
 
     def test_guide_accepted_after_manual_expiry(self):
         # After the manual authorization expires (not only explicit cancellation), the
@@ -307,7 +310,6 @@ class MoveAxisGuideInteractionTests(unittest.TestCase):
         self.assertEqual(self._tracking(ceiling * 0.4, 0.0, op_id=7), MOTOR_OK)  # base within Fine
         self.assertEqual(self._guide(0, ceiling * 0.4, 2000), MOTOR_OK)           # guide
         mres = h.lib.host_microsteps_active()
-        chop = h.lib.host_chop_mode()
         self.assertEqual(self._authorize(0, ceiling * 0.4, 42), MOTOR_OK)         # cancels guide, manual
         self.assertEqual(h.lib.host_guiding(), 0, "guide cancelled")
         self.assertEqual(h.lib.host_operation_id(), 7, "operation identity preserved")
@@ -316,7 +318,6 @@ class MoveAxisGuideInteractionTests(unittest.TestCase):
         self.assertAlmostEqual(h.lib.host_ra_velocity_dps(), ceiling * 0.8, places=6,
                                msg="effective velocity = base + manual, both fractions of Fine")
         self.assertEqual(h.lib.host_microsteps_active(), mres, "MRES fixed")
-        self.assertEqual(h.lib.host_chop_mode(), chop, "chopper fixed")
 
 
 if __name__ == "__main__":

@@ -3,8 +3,7 @@
  * Purpose: full driver register configuration — the per-axis init sequence
  * (GCONF/IHOLD_IRUN/CHOPCONF/PWMCONF) plus the shared
  * configure-all-drivers entry used by both tmc2209_hw_init() and
- * tmc2209_reinit().  Also owns the active microstep resolution and chopper
- * mode state.
+ * tmc2209_reinit().  Also owns the active microstep resolution state.
  */
 
 #include "tmc.h"
@@ -24,18 +23,6 @@ static const char *TAG = "TMC_DRIVER";
  * non-zero value is always the real hardware value — the motors layer trusts it
  * via tmc2209_get_microsteps(). */
 uint16_t tmc_microsteps = 0;
-
-/* Active chopper mode on both drivers.  Same trust rule as tmc_microsteps:
- * only ever written after a verified read-back. */
-TmcChopMode tmc_chop_mode = TMC_CHOP_STEALTH;
-
-/* Active hybrid threshold (TPWMTHRS) on both drivers.  0 = none.  TPWMTHRS is
- * write-only, so it is verified through the IFCNT acceptance mechanism, not a read-back. */
-uint32_t tmc_hybrid_threshold = 0;
-
-uint32_t tmc2209_get_hybrid_threshold(void) {
-    return tmc_hybrid_threshold;
-}
 
 /* ── MRES conversion ───────────────────────────────────────── */
 
@@ -102,11 +89,10 @@ static esp_err_t tmc_write_verified(int axis, uint8_t reg,
 /*
  * Write a write-only register and verify the driver accepted it: IFCNT increments
  * on every valid write.  Write-only registers cannot be read back, so IFCNT is the
- * only available proof of acceptance.  Shared by IHOLD_IRUN (init) and TPWMTHRS
- * (hybrid chopper threshold).
+ * only available proof of acceptance.  Used for IHOLD_IRUN and TPWMTHRS=0 (init).
  */
-esp_err_t tmc_write_only_verified(int axis, uint8_t reg,
-                                  uint32_t value)
+static esp_err_t tmc_write_only_verified(int axis, uint8_t reg,
+                                         uint32_t value)
 {
     uint32_t before = 0, after = 0;
     for (int attempt = 0; attempt < 5; attempt++) {
@@ -121,14 +107,13 @@ esp_err_t tmc_write_only_verified(int axis, uint8_t reg,
     return ESP_FAIL;
 }
 
-/* ── SPREAD pin sense (shared with tmc_set_chop_mode.c) ───── */
+/* ── SPREAD pin sense ─────────────────────────────────────── */
 
 /*
- * Read the SPREAD pin level (IOIN[8]).  Returns false when the read fails; the
- * caller then assumes SPREAD=LOW (spread_high stays false), matching the init
- * default below.
+ * Read the SPREAD pin level (IOIN[8]).  Returns false when the read fails — the
+ * caller then cannot determine the en_SpreadCycle inversion and aborts the init.
  */
-bool tmc_read_spread_pin(int axis, bool *spread_high) {
+static bool tmc_read_spread_pin(int axis, bool *spread_high) {
     uint32_t ioin = 0;
     if (tmc_read_register(axis, TMC_REG_IOIN, &ioin) != ESP_OK) {
         return false;
@@ -148,16 +133,20 @@ static esp_err_t tmc_init_driver(int axis, uint16_t microsteps)
     ESP_LOGI(TAG, "--- Initialising axis %s [UART %d, TX %d, RX %d] ---",
              tmc_axis_name(axis), hw->uart_num, hw->uart_tx_gpio, hw->uart_rx_gpio);
 
-    /* ── GCONF: StealthChop base (chopper mode forced at runtime) ──
+    /* ── GCONF: StealthChop always ──
      * The SPREAD pin inverts en_SpreadCycle (spread_forzado = en_SpreadCycle
      * XOR SPREAD), so read its level from IOIN and set en_SpreadCycle (bit 2)
-     * to the SAME value — this neutralises the inversion and keeps the base
+     * to the SAME value — this neutralises the inversion and keeps the effective
      * mode StealthChop whatever the board's SPREAD wiring is.  TPWMTHRS is
      * explicitly reset to 0 (pure StealthChop) below.
      * mstep_reg_select (bit 7) = 1 takes microsteps from CHOPCONF.MRES;
      * pdn_disable (bit 6) = 1 keeps PDN_UART as a pure UART. */
     bool spread_high = false;
-    (void) tmc_read_spread_pin(axis, &spread_high);   /* default LOW on failure */
+    if (!tmc_read_spread_pin(axis, &spread_high)) {
+        ESP_LOGE(TAG, "%s: SPREAD pin read failed — cannot determine en_SpreadCycle inversion",
+                 tmc_axis_name(axis));
+        return ESP_FAIL;
+    }
     uint32_t gconf = 0x000000C0 | (spread_high ? (1U << 2) : 0);
     uint32_t gconf_mask = (1U << 7) | (1U << 6) | (1U << 2);
     result = tmc_write_verified(axis, TMC_REG_GCONF, gconf, gconf_mask, &verify);
@@ -229,22 +218,23 @@ static esp_err_t tmc_init_driver(int axis, uint16_t microsteps)
     }
     ESP_LOGI(TAG, "%s: PWMCONF verified — StealthChop auto-scale (0x%08lX)", tmc_axis_name(axis), (unsigned long)verify);
 
-    /* ── DRV_STATUS: confirm the chopper mode and cross-check IHOLD ──
-     * bit 30 (stealth): 1 = StealthChop, 0 = SpreadCycle. CS_ACTUAL (bits
-     * 20:16) reflects IHOLD at standstill, cross-checking the IHOLD_IRUN write. */
-    if (tmc_read_register(axis, TMC_REG_DRV_STATUS, &verify) == ESP_OK) {
-        bool stealth = (verify & (1U << 30)) != 0;
-        uint8_t cs_actual = (uint8_t)((verify >> 16) & 0x1F);
-        ESP_LOGI(TAG, "%s: DRV_STATUS=0x%08lX — %s (CS_ACTUAL=%u, IHOLD=%u)",
-                 tmc_axis_name(axis), (unsigned long)verify,
-                 stealth ? "StealthChop" : "SpreadCycle", cs_actual, (unsigned)mount_profile.hardware.ihold);
-        if (!stealth) {
-            ESP_LOGW(TAG, "%s: StealthChop expected at standstill — check SPREAD pin (HIGH inverts en_SpreadCycle)",
-                     tmc_axis_name(axis));
-        }
-    } else {
-        ESP_LOGW(TAG, "%s: DRV_STATUS read failed — chopper mode unknown", tmc_axis_name(axis));
+    /* ── DRV_STATUS: verify the effective chopper mode is StealthChop ──
+     * bit 30 (STEALTH): 1 = StealthChop, 0 = SpreadCycle.  A failed read and a
+     * confirmed SpreadCycle both mean StealthChop is not verified, so the
+     * configuration is not considered successful.  CS_ACTUAL (bits 20:16)
+     * reflects IHOLD at standstill, cross-checking the IHOLD_IRUN write. */
+    if (tmc_read_register(axis, TMC_REG_DRV_STATUS, &verify) != ESP_OK) {
+        ESP_LOGE(TAG, "%s: DRV_STATUS read failed — StealthChop unverified", tmc_axis_name(axis));
+        return ESP_FAIL;
     }
+    if ((verify & (1U << 30)) == 0) {
+        ESP_LOGE(TAG, "%s: DRV_STATUS reports SpreadCycle (0x%08lX) — StealthChop not established",
+                 tmc_axis_name(axis), (unsigned long)verify);
+        return ESP_FAIL;
+    }
+    ESP_LOGI(TAG, "%s: DRV_STATUS verified StealthChop (CS_ACTUAL=%u, IHOLD=%u)",
+             tmc_axis_name(axis), (unsigned)((verify >> 16) & 0x1F),
+             (unsigned)mount_profile.hardware.ihold);
 
     ESP_LOGI(TAG, "%s: init complete (µsteps=%u, irun=%u, ihold=%u)",
              tmc_axis_name(axis), verified_msteps,
@@ -290,8 +280,6 @@ esp_err_t tmc_configure_drivers(uint16_t microsteps) {
 
     /* same values the drivers were just verified with */
     tmc_microsteps = microsteps;
-    tmc_chop_mode = TMC_CHOP_STEALTH;
-    tmc_hybrid_threshold = 0;
     tmc2209_set_initialized(true);
     return ESP_OK;
 }

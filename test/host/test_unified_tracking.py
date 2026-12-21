@@ -219,13 +219,11 @@ class UnifiedTrackingTests(unittest.TestCase):
         self.assertEqual(self._apply(1.0, 0.0, 0.0, 0.0), MOTOR_OK)
         self.assertEqual(self._guide(0, 0.1, 1000), MOTOR_OK)  # P = 0.1
         mres = h.lib.host_microsteps_active()
-        chop = h.lib.host_chop_mode()
         self.assertEqual(self._set_manual(0.5, 0.0), MOTOR_OK)   # +manual (non-zero update)
         self.assertEqual(h.lib.host_guiding(), 1, "timed correction must survive manual update")
         self.assertEqual(self._set_manual(0.0, 0.0), MOTOR_OK)   # manual cancelled
         self.assertEqual(h.lib.host_guiding(), 1, "timed correction must survive")
         self.assertEqual(h.lib.host_microsteps_active(), mres, "MRES stays fixed")
-        self.assertEqual(h.lib.host_chop_mode(), chop, "chopper stays fixed")
         self._wait_move(0)
         self.assertGreater(h.lib.host_ra_steps(), 0, "base velocity must still move RA")
 
@@ -314,16 +312,14 @@ class UnifiedTrackingTests(unittest.TestCase):
 
     # ── hot updates and fixed configuration ─────────────────────────────────
 
-    def test_hot_update_preserves_mres_and_chopper(self):
+    def test_hot_update_preserves_mres(self):
         h = self.h
         self._begin()
         mres = h.lib.host_microsteps_active()
-        chop = h.lib.host_chop_mode()
         self.assertEqual(self._apply(0.5, 0.0, 0.0, 0.0), MOTOR_OK)
         self.assertEqual(h.lib.host_continuous_set_base(1.0, 0.0), MOTOR_OK)
         self.assertEqual(self._set_manual(0.5, 0.0), MOTOR_OK)
         self.assertEqual(h.lib.host_microsteps_active(), mres)
-        self.assertEqual(h.lib.host_chop_mode(), chop)
 
     # ── atomic rejection ────────────────────────────────────────────────────
 
@@ -383,13 +379,11 @@ class UnifiedTrackingTests(unittest.TestCase):
         h = self.h
         self.assertEqual(h.lib.host_status(), STATUS_READY)
         mres_before = h.lib.host_microsteps_active()
-        chop_before = h.lib.host_chop_mode()
 
         self.assertEqual(self._begin_moveaxis(float("nan"), 0.0),
                          MOTOR_ERR_OUT_OF_RANGE)
         self.assertEqual(h.lib.host_status(), STATUS_READY, "status unchanged")
         self.assertEqual(h.lib.host_microsteps_active(), mres_before, "MRES unchanged")
-        self.assertEqual(h.lib.host_chop_mode(), chop_before, "chopper unchanged")
         self.assertEqual(h.lib.host_ra_steps(), 0, "no RA movement")
         self.assertEqual(h.lib.host_dec_steps(), 0, "no DEC movement")
         # A subsequent valid session admits cleanly at the fixed continuous resolution.
@@ -492,7 +486,7 @@ class UnifiedTrackingTests(unittest.TestCase):
         # continuous session, so no stale component survives into the recovered READY state.
         h = self.h
         self._begin()
-        self.assertEqual(self._apply(1.25, 0.0, 1.25, 0.0), MOTOR_OK)  # B+M = 2.5 (ceiling)
+        self.assertEqual(self._apply(0.8, 0.0, 0.8, 0.0), MOTOR_OK)  # B+M within the ceiling
         self.assertEqual(h.lib.host_tracking_maintained(), 1)
         h.lib.host_update_power(0)
         self.assertEqual(h.lib.host_status(), STATUS_ERROR)
@@ -500,9 +494,9 @@ class UnifiedTrackingTests(unittest.TestCase):
         self.assertEqual(h.lib.host_status(), STATUS_READY)
         self.assertEqual(h.lib.host_tracking_maintained(), 0,
                          "continuous session (base/manual) cleared by recovery")
-        # A fresh session then admits cleanly at the ceiling (no stale components).
+        # A fresh session then admits cleanly (no stale components).
         self._begin()
-        self.assertEqual(self._apply(1.25, 0.0, 1.25, 0.0), MOTOR_OK)
+        self.assertEqual(self._apply(0.8, 0.0, 0.8, 0.0), MOTOR_OK)
 
 
 if __name__ == "__main__":

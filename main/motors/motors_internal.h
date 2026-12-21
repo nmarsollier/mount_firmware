@@ -451,10 +451,10 @@ void motors_slew_and_track_clear_locked(void);
 /* Internal continuous-motion configurations (MA10).  Fine and High are internal mechanical
  * configurations of the existing TRACKING state, not additional public mount states.  Each
  * pins a fixed MRES and a fixed effective velocity ceiling derived from the centralized
- * capability calculation; Fine uses StealthChop, High the hybrid chopper. */
+ * capability calculation.  The chopper is always StealthChop. */
 typedef enum {
     CONTINUOUS_CONFIG_FINE = 0,     /* finest resolution, low-speed tracking   */
-    CONTINUOUS_CONFIG_HIGH = 1,     /* high-speed continuous tracking (hybrid) */
+    CONTINUOUS_CONFIG_HIGH = 1,     /* high-speed continuous tracking          */
 } continuous_config_t;
 
 /* The panel's startup policy for a new continuous session from REST.  Distinct from the
@@ -465,11 +465,10 @@ typedef enum {
     CONTINUOUS_POLICY_HIGH = 1,     /* always start High, whatever the initial velocity     */
 } continuous_policy_t;
 
-/* Select and apply the fixed configuration's resolution and chopper (StealthChop for Fine,
- * hybrid for High), apply the generator limits, and mark the session admitted with `config`.
- * `maintained` selects the D23 lifecycle.  The resolution and configuration are fixed for the
- * session; the authoritative base and manual components are reset.  The caller holds the
- * control mutex. */
+/* Select and apply the fixed configuration's resolution, apply the generator limits, and mark
+ * the session admitted with `config`.  `maintained` selects the D23 lifecycle.  The resolution
+ * and configuration are fixed for the session; the authoritative base and manual components are
+ * reset.  The caller holds the control mutex. */
 bool motors_continuous_begin(bool maintained, continuous_config_t config);
 
 /* Read-only observability (tests/diagnostics): the active continuous configuration, or -1
@@ -632,9 +631,6 @@ double motors_steps_per_dps(double gear_ratio, double full_step_deg);
 bool motors_microsteps_fits_for(double max_speed_dps, double steps_per_dps,
                                 uint16_t microsteps);
 
-/* Apply a chopper mode to both drivers (no-op when already verified). */
-bool motors_chop_apply(TmcChopMode mode);
-
 /* ── MA10 capability calculation ─────────────────────────────────────────── */
 
 /* Which constraint limits a derived capability.  Deterministic tie-break: MECH
@@ -673,22 +669,16 @@ bool motors_capability_compute(double full_step_deg, double gear_ratio,
                                motors_capability_t *out);
 
 /* Validate a MA10 Fine/High parameter tuple: supported resolutions, High not finer
- * than Fine, positive finite ceilings/threshold, and High effective capacity not below
+ * than Fine, positive finite ceilings, and High effective capacity not below
  * Fine effective capacity.  Reuses motors_capability_compute. */
 bool motors_validate_fine_high_params(uint16_t fine_mres, uint16_t high_mres,
                                    float fine_max_rpm, float high_max_rpm,
-                                   float hybrid_threshold_rpm,
                                    double gear_ratio, double full_step_deg);
 
 /* Validate the compiled profile's MA10 Fine/High parameters.  This is the effective
  * startup validation, wired into motors_init() before any motion is admitted: a failure
  * latches a hardware fault and refuses to operate. */
 bool motors_validate_motion_profile(void);
-
-/* Compute the hybrid chopper threshold (TPWMTHRS) from the profile's nominal hybrid
- * threshold RPM and full-step angle, using the nominal TMC2209 clock.  0 = invalid or
- * unrepresentable. */
-uint32_t motors_hybrid_tpwmthrs(void);
 
 /* ── Position ────────────────────────────────────────────────────────────── */
 

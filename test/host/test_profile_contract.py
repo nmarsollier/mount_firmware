@@ -15,20 +15,20 @@ EXPECTED = {
     "H300": {"gear": 303, "full_step_deg": 0.9,
                "dir_positive": (1, 0),
                "fine_mres": 64, "high_mres": 4,
-               "fine_max_rpm": 80.0, "high_max_rpm": 350.0,
-               "hybrid_threshold_rpm": 150.0, "max_transition_time_s": 2.0,
+               "fine_max_rpm": 80.0, "high_max_rpm": 150.0,
+               "max_transition_time_s": 2.0,
                "ra_hard": (-180.0, 180.0), "dec_hard": (-180.0, 180.0)},
     "bft": {"gear": 505, "full_step_deg": 0.9,
             "dir_positive": (0, 0),
             "fine_mres": 32, "high_mres": 4,
-            "fine_max_rpm": 80.0, "high_max_rpm": 350.0,
-            "hybrid_threshold_rpm": 150.0, "max_transition_time_s": 2.0,
+            "fine_max_rpm": 80.0, "high_max_rpm": 150.0,
+            "max_transition_time_s": 2.0,
             "ra_hard": (-100.0, 100.0), "dec_hard": (-135.0, 50.0)},
     "monturita": {"gear": 4.0, "full_step_deg": 0.9,
                   "dir_positive": (0, 1),
                   "fine_mres": 128, "high_mres": 128,
                   "fine_max_rpm": 2.0 / 3.0, "high_max_rpm": 40.0 / 3.0,
-                  "hybrid_threshold_rpm": 150.0, "max_transition_time_s": 2.0,
+                  "max_transition_time_s": 2.0,
                   "ra_hard": (-180.0, 180.0), "dec_hard": (-180.0, 180.0)},
 }
 
@@ -67,8 +67,6 @@ class ProfileContractTests(unittest.TestCase):
                          f"profile={PROFILE} high_mres mismatch")
         self.assertAlmostEqual(self.h.fine_max_rpm(), self.exp["fine_max_rpm"], delta=1e-4)
         self.assertAlmostEqual(self.h.high_max_rpm(), self.exp["high_max_rpm"], delta=1e-4)
-        self.assertAlmostEqual(self.h.hybrid_threshold_rpm(),
-                               self.exp["hybrid_threshold_rpm"], delta=1e-4)
         self.assertAlmostEqual(self.h.max_transition_time_s(),
                                self.exp["max_transition_time_s"], delta=1e-4)
 

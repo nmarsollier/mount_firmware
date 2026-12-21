@@ -6,7 +6,7 @@
 """
 import unittest
 
-from harness import Harness, STATUS_TRACKING, CHOP_HYBRID
+from harness import Harness, STATUS_TRACKING
 
 FINE = 0
 HIGH = 1
@@ -44,20 +44,18 @@ class Cp3DefectTests(unittest.TestCase):
         self.assertEqual(h.lib.host_continuous_config(), HIGH,
                          "the High policy always starts High, even at low velocity")
 
-    # ── Defect 3: PulseGuide preserves the active chopper ──
+    # ── Defect 3: PulseGuide preserves the active configuration ──
 
-    def test_guide_preserves_hybrid_chopper(self):
+    def test_guide_preserves_high_configuration(self):
         h = self.h
-        # Start a maintained High tracking session (2.0 dps base exceeds Fine 0.96).
+        # Start a maintained High tracking session (2.0 dps base exceeds the Fine ceiling).
         self.assertEqual(h.lib.host_tracking_start(2.0, 0.0, 1), 0)
         h.wait_status(STATUS_TRACKING)
         self.assertEqual(h.lib.host_continuous_config(), HIGH)
-        self.assertEqual(h.lib.host_chop_mode(), CHOP_HYBRID, "High session must use the hybrid chopper")
 
-        # A PulseGuide on the idle DEC axis must not change MRES or chopper.
+        # A PulseGuide on the idle DEC axis must not change the active configuration.
         self.assertEqual(h.lib.host_motors_guide(1, 0.5, 100), 0)
-        self.assertEqual(h.lib.host_chop_mode(), CHOP_HYBRID,
-                         "a PulseGuide must not disable the hybrid chopper")
+        self.assertEqual(h.lib.host_continuous_config(), HIGH)
 
 
     # ── Acceleration limiter: motion ramps, not instantaneous ──

@@ -136,7 +136,6 @@ class MoveAxisAuthorizationTests(unittest.TestCase):
         self.assertEqual(self._authorize(0, 1.0, 42), MOTOR_OK)
         deadline0 = self._auth_deadline(0)
         mres = h.lib.host_microsteps_active()
-        chop = h.lib.host_chop_mode()
 
         # E470: the production deadline is `now + 250 ms`, so equal deadlines are legitimate
         # if the deterministic monotonic clock has not advanced between admission and
@@ -158,7 +157,6 @@ class MoveAxisAuthorizationTests(unittest.TestCase):
         self.assertLessEqual(new_deadline, after + AUTH_MS * 1000)
         self.assertEqual(self._auth_id(0), 42, "auth id unchanged")
         self.assertEqual(h.lib.host_microsteps_active(), mres, "MRES unchanged")
-        self.assertEqual(h.lib.host_chop_mode(), chop, "chopper unchanged")
 
     def test_zero_id_noop_renewal(self):
         h = self.h
@@ -350,15 +348,12 @@ class MoveAxisAuthorizationTests(unittest.TestCase):
 
     def test_unexpected_limit_invalidates_authorizations(self):
         h = self.h
-        # A manual velocity below the nominal hybrid threshold
-        # (MOTORS_DPS_PER_RPM * hybrid_threshold_rpm / gear_ratio, the fine/rapid regime
-        # boundary), so the admission publishes a direct velocity update (no transition
-        # curve) and RA reaches the close limit (0.2 deg) well before the 250 ms
-        # authorization expires — a margin larger than the coordinator's 50 ms poll, so the
-        # injected limit (not lease expiry) deterministically terminates the move across
-        # host clock ratios.
-        self.assertEqual(self._authorize(0, 1.5, 42), MOTOR_OK)
-        h.lib.host_gen_set_ra_max_limit(0.2)
+        # A manual velocity below the fine/rapid regime boundary (a direct velocity update, no
+        # transition curve) reaches the close limit (0.1 deg) well before the 250 ms authorization
+        # expires, so the injected limit (not lease expiry) deterministically terminates the move
+        # across host clock ratios.
+        self.assertEqual(self._authorize(0, 0.8, 42), MOTOR_OK)
+        h.lib.host_gen_set_ra_max_limit(0.1)
         h.wait_status(STATUS_READY, timeout=5.0)
         # The LIMIT termination (not lease expiry) is responsible for invalidating the
         # authorization: expiry leaves termination_reason NONE.
@@ -366,10 +361,10 @@ class MoveAxisAuthorizationTests(unittest.TestCase):
                          "the injected limit must terminate the movement, not lease expiry")
         self.assertEqual(self._auth_id(0), 0)
         self.assertEqual(self._renew(0, 42), MOTOR_ERR_INVALID_AUTHORIZATION)
-        # Proximity to the injected limit (0.2°), reached directly rather than at expiry.
+        # Proximity to the injected limit (0.1°), reached directly rather than at expiry.
         ra_deg = h.lib.host_ra_steps() / self._steps_per_deg()
-        self.assertGreater(ra_deg, 0.1, "RA reached the injected limit")
-        self.assertLess(ra_deg, 0.3, "RA stopped at the limit (0.2°), not at expiry")
+        self.assertGreater(ra_deg, 0.05, "RA reached the injected limit")
+        self.assertLess(ra_deg, 0.2, "RA stopped at the limit (0.1°), not at expiry")
 
     def test_limit_not_erased_by_expiry(self):
         # Production safety invariant (K.3.137): an already-occurring limit termination
