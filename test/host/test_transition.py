@@ -38,6 +38,18 @@ class TransitionIntegrationTests(unittest.TestCase):
         self.h.lib.host_motors_stop()
         self.h.wait_status(STATUS_READY)
 
+    def _drive_renewing(self, axis, auth_id, pred, timeout, desc):
+        """Poll `pred`, renewing the MoveAxis authorization each poll so the manual survives its
+        250 ms lease while the velocity ramps toward a rapid target."""
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            if pred():
+                return
+            self.assertEqual(self.h.lib.host_move_axis_renew(axis, auth_id), 0,
+                             f"MoveAxis renewal failed while waiting for {desc}")
+            time.sleep(0.05)
+        raise AssertionError(f"timeout waiting for {desc}")
+
     # ── rapid motion uses a transition (accel curve) ──
 
     def test_rapid_tracking_ramps_from_rest(self):
@@ -113,15 +125,30 @@ class TransitionIntegrationTests(unittest.TestCase):
 
     def test_hot_replacement_during_acceleration(self):
         h = self.h
-        rapid = self.rapid_dps()
-        fine = self.fine_dps()
+        rapid1 = self.rapid_dps()
+        rapid2 = (self.threshold_dps() + rapid1) / 2.0   # distinct, still above the threshold
+        self.assertGreater(rapid2, self.threshold_dps(), "both targets must be rapid")
         h.lib.host_continuous_set_policy(HIGH)
-        self.assertEqual(h.lib.host_move_axis_authorize(0, rapid, 1), 0)
-        h.wait_until(lambda: h.lib.host_exec_velocity_dps(0) > 0.1, 2.0, "start ramping")
-        self.assertEqual(h.lib.host_move_axis_authorize(0, fine, 1), 0)
+        self.assertEqual(h.lib.host_move_axis_authorize(0, rapid1, 42), 0)
+
+        # Confirm the motion is accelerating toward rapid1, renewing its 250 ms lease as it ramps.
+        self._drive_renewing(0, 42,
+                             lambda: h.lib.host_exec_velocity_dps(0) > rapid1 * 0.3, 3.0,
+                             "initial motion accelerating")
+        self.assertLess(h.lib.host_exec_velocity_dps(0), rapid1,
+                        "the motion must still be accelerating toward the first target")
+
+        # Replace the ramping curve with a second rapid target — a curve-for-curve replacement —
+        # and verify velocity continuity (the axis keeps moving, no jump to zero).
+        self.assertEqual(h.lib.host_move_axis_authorize(0, rapid2, 43), 0)
         self.assertTrue(h.lib.host_axis_running(0), "a hot replacement must not stop the axis")
-        h.wait_until(lambda: abs(h.lib.host_exec_velocity_dps(0) - fine) < 0.1, 3.0,
-                     "velocity settles near the replacement target")
+        self.assertGreater(h.lib.host_exec_velocity_dps(0), 0.0,
+                           "the replacement must preserve a nonzero velocity")
+
+        # Drive to the replacement target, renewing its authorization across the lease.
+        self._drive_renewing(0, 43,
+                             lambda: abs(h.lib.host_exec_velocity_dps(0) - rapid2) < 0.1, 5.0,
+                             "arrive at the replacement target")
         self.stop_and_rest()
 
     # ── controlled stop and replacement before rest ──
@@ -137,6 +164,8 @@ class TransitionIntegrationTests(unittest.TestCase):
         # TRACKING_STOP installs a controlled deceleration curve, not a hard stop.
         self.assertEqual(h.lib.host_tracking_stop(), 0)
         v_stop = h.lib.host_exec_velocity_dps(0)
+        self.assertGreater(v_stop, 0.0,
+                           "a controlled stop must leave a nonzero velocity (a hard stop must not satisfy this)")
         self.assertLess(v_stop, rapid, "the stop must begin decelerating, not hold velocity")
         # A new rapid motion replaces the stopping curve in hot, before physical rest.
         self.assertEqual(h.lib.host_tracking_start(rapid, 0.0, 1), 0)
@@ -179,18 +208,24 @@ class TransitionIntegrationTests(unittest.TestCase):
     def test_preventive_braking_before_operational_limit(self):
         h = self.h
         rapid = self.rapid_dps()
-        reach = rapid * 0.9
         h.lib.host_continuous_set_policy(HIGH)
         self.assertEqual(h.lib.host_tracking_start(rapid, 0.0, 1), 0)
         h.wait_status(STATUS_TRACKING)
-        h.wait_until(lambda: h.lib.host_exec_velocity_dps(0) > reach, 3.0, "reach rapid velocity")
-        # Shrink only the motors-layer RA limit (which brake_target reads); the generator's hard
-        # limit is untouched, so the axis must brake progressively — not be hard-limit-terminated.
+        # Reach the steady rapid velocity so the braking distance can be dimensioned against it.
+        h.wait_until(lambda: h.lib.host_exec_velocity_dps(0) > rapid * 0.95, 3.0, "reach rapid velocity")
+
+        # Dimension the motors-layer limit at the braking distance of the executed velocity, so the
+        # preventive braking can physically complete (no artificial hard-stop margin).  The
+        # generator's hard limit is untouched, so this is soft preventive braking — the session must
+        # keep TRACKING and decelerate progressively, not be hard-limit-terminated.
+        accel = h.accel_dps2()
+        braking_distance = rapid * rapid / (2.0 * accel)
         current_deg = h.lib.host_deg_per_step() * h.lib.host_ra_steps()
-        h.lib.host_set_ra_max_limit(current_deg + 0.5)
+        h.lib.host_set_ra_max_limit(current_deg + braking_distance)
+
         prev = h.lib.host_exec_velocity_dps(0)
         decay_samples = 0
-        for _ in range(20):
+        for _ in range(40):
             time.sleep(0.05)
             v = h.lib.host_exec_velocity_dps(0)
             if v < prev - 0.05:
