@@ -66,12 +66,12 @@ IRUN/IHOLD) are in `HardwareProfile`.
 | Parameter | BFT | H300 | Monturita |
 |---|---:|---:|---:|
 | full_step_deg | 0.9 | 0.9 | 0.9 |
-| gear_ratio | 500 | 300 | 4 |
+| gear_ratio | 505 | 300 | 4 |
 | fine_mres | 32 | 64 | 128 |
 | high_mres | 4 | 4 | 128 |
 | fine_max_rpm | 80 | 80 | 2/3 |
 | high_max_rpm | 350 | 350 | 40/3 |
-| hybrid_threshold_rpm | 100 | 100 | 100 |
+| hybrid_threshold_rpm | 150 | 150 | 150 |
 | max_transition_time_s | 2.0 | 2.0 | 2.0 |
 
 These are **experimental design targets, not physically validated capabilities**.
@@ -115,12 +115,12 @@ ceiling. The panel **consumes** these capabilities; it does not reproduce the ca
 
 | Capability | BFT Fine | BFT High | H300 Fine | H300 High | Monturita Fine | Monturita High |
 |---|---:|---:|---:|---:|---:|---:|
-| Effective °/s | 0.96 | 4.2 | 0.9375 | 7 | 1 | 20 |
+| Effective °/s | 0.9505 | 4.158 | 0.9375 | 7 | 1 | 20 |
 | STEP/s | 17066.67 | 9333.33 | 20000 | 9333.33 | 568.89 | 11377.78 |
-| Nominal resolution ″ | 0.2025 | 1.62 | 0.16875 | 2.7 | 6.328125 | 6.328125 |
+| Nominal resolution ″ | 0.2005 | 1.604 | 0.16875 | 2.7 | 6.328125 | 6.328125 |
 | STEP budget use % | 85.33 | 46.67 | 100.00 | 46.67 | 2.84 | 56.89 |
 
-The derived acceleration (not per-config) is BFT 2.1 °/s², H300 3.5 °/s², Monturita 10.0 °/s² at the
+The derived acceleration (not per-config) is BFT 2.079 °/s², H300 3.5 °/s², Monturita 10.0 °/s² at the
 2.0 s transition time.
 
 ## 6. Configuration selection
