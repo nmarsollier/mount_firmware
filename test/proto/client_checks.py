@@ -106,15 +106,15 @@ class CapsTests(unittest.TestCase):
         c = make_client([
             "0,1,0,6,0,H300,0.1.0,12345\n",
             "1,2,0,H300,0,90.000000,-180.000000,180.000000,-180.000000,180.000000,"
-            "-100.000000,100.000000,-150.000000,150.000000,0.937500000,7.000000000,"
-            "0.168750,2.700000,3.500000\n",
+            "-100.000000,100.000000,-150.000000,150.000000,0.928217822,6.930693069,"
+            "0.167079,2.673267,3.465347\n",
         ])
         caps = c.caps()
-        self.assertEqual(caps["fine_velocity_dps"], 0.9375)
-        self.assertEqual(caps["high_velocity_dps"], 7.0)
-        self.assertEqual(caps["fine_resolution_arcsec"], 0.16875)
-        self.assertEqual(caps["high_resolution_arcsec"], 2.7)
-        self.assertEqual(caps["accel_dps2"], 3.5)
+        self.assertEqual(caps["fine_velocity_dps"], 0.928217822)
+        self.assertEqual(caps["high_velocity_dps"], 6.930693069)
+        self.assertEqual(caps["fine_resolution_arcsec"], 0.167079)
+        self.assertEqual(caps["high_resolution_arcsec"], 2.673267)
+        self.assertEqual(caps["accel_dps2"], 3.465347)
         self.assertEqual(caps["geometry"], "german")
         self.assertEqual(caps["ra_reference_offset_deg"], 90.0)
         # The mechanical and default limit field positions are preserved.

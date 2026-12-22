@@ -13,7 +13,7 @@ const MountProfile mount_profile = {
     .ra_reference_offset_deg = 90.0f,
 
     .full_step_deg = 0.9f,
-    .gear_ratio = 300.0f,
+    .gear_ratio = 303.0f,
 
     .fine_mres = 64,
     .fine_max_rpm = 80.0f,
