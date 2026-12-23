@@ -10,6 +10,7 @@
 #include "buzzer.h"
 #include "led.h"
 #include "motors.h"
+#include "stepcheck.h"
 #include "tmc.h"
 
 #define MAIN_LOOP_PERIOD_MS     200
@@ -35,6 +36,10 @@ static void main_loop_task(void *arg) {
          * power fault is still detected while the mount is tracking. */
         if (++tick >= 5) {
             tick = 0;
+            /* PCNT01 step diagnostic: read the emitted/detected pulse counters and
+             * refresh the evaluation windows (~1 Hz).  No UART activity, so it is
+             * safe even during a slew. */
+            stepcheck_tick();
             if (!motors_is_slewing()) {
                 motors_update_power(tmc2209_probe());
             } else {

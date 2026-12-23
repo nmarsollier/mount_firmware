@@ -10,6 +10,7 @@
 
 #include "motors.h"
 #include "proto_internal.h"
+#include "stepcheck.h"
 #include "usb_cdc.h"
 #include "esp_timer.h"
 #include "esp_system.h"
@@ -234,6 +235,20 @@ bool motors_state_snapshot(motors_state_snapshot_t *out) {
     out->selected_policy = s_policy;
     out->active_config = 2;   /* none */
     return true;
+}
+
+/* PCNT01 step-check stub: no PCNT detection, so STEP_CHECK reports available == 0 with the
+ * detected counters at the −1 sentinel and the mathematical counters zeroed. */
+bool stepcheck_sample(stepcheck_sample_t *out) {
+    if (out != NULL) {
+        out->available = false;
+        for (int a = 0; a < 2; a++) {
+            out->axis[a] = (stepcheck_axis_sample_t){0};
+            out->axis[a].detected_valid = -1;
+            out->axis[a].detected_total = -1;
+        }
+    }
+    return false;
 }
 
 /* ── ESP / CDC stubs ────────────────────────────────────────────── */

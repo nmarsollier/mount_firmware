@@ -17,6 +17,7 @@ if(CONFIG_TINYUSB_CDC_ENABLED)
         "proto/proto_config.c"
         "proto/proto_control.c"
         "proto/proto_action.c"
+        "proto/proto_stepcheck.c"
         )
 endif()
 
@@ -52,6 +53,7 @@ idf_component_register(
         "motors/motors_curve.c"
         "motors/motors_step_generator.c"
         "motors/motors_step_generator_hw.c"
+        "motors/motors_emitted_pulses.c"
         "motors/motors_enter_error_state.c"
         "motors/motors_microsteps.c"
         "motors/motors_capabilities.c"
@@ -66,6 +68,12 @@ idf_component_register(
         "motors/motors_motion_task.c"
         "motors/motors_is_slewing.c"
         "motors/motors_power.c"
+
+        "stepcheck/stepcheck_init.c"
+        "stepcheck/stepcheck_pcnt.c"
+        "stepcheck/stepcheck_expect.c"
+        "stepcheck/stepcheck_tick.c"
+        "stepcheck/stepcheck_sample.c"
 
         "runtime/runtime_loop.c"
         "runtime/runtime_setup.c"
@@ -83,6 +91,7 @@ idf_component_register(
         "motors"
         "profiles"
         "runtime"
+        "stepcheck"
         "tmc"
         "usb_cdc"
         "proto"
@@ -93,5 +102,6 @@ idf_component_register(
         esp_driver_gpio
         esp_driver_ledc
         esp_driver_gptimer
+        esp_driver_pcnt
         esp_driver_uart
 )

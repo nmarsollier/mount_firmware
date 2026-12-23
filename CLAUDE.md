@@ -150,6 +150,8 @@ Se definen en los perfiles, como base se toma:
 | 18   | TMC DEC RX        | UART2 RX directo a PDN_UART del TMC de DEC            |
 | 5    | LED externo       | LEDC PWM, indicador de estado (directo a GPIO)        |
 | 4    | BUZZER            | Buzzer activo (directo a GPIO, HIGH=beep)             |
+| 41   | PCNT RA           | Entrada PCNT del STEP-RA (diagnostico PCNT01, solo H300) |
+| 42   | PCNT DEC          | Entrada PCNT del STEP-DEC (diagnostico PCNT01, solo H300) |
 
 **Conexion TMC2209 (sin level shifting):**
 Los drivers TMC2209 aceptan logica 3.3V en STEP/DIR, asi que van
@@ -172,8 +174,6 @@ no se usan en esta revision.
 | 6    | I2C SCL (2do bus) | Display / sensor adicional  |
 | 1    | Libre       | (ex PWR-SENSE, ya no se usa ADC)   |
 | 14   | Libre       | (ex STEP- RA)                      |
-| 42   | Libre       | (ex LED externo)                   |
-| 41   | Libre       | (ex BUZZER)                        |
 
 ### Pines con restricciones (NO USAR)
 
@@ -205,6 +205,7 @@ App de escritorio Go (Alpaca/UI) → USB CDC-ACM → Proto → Mount (orquestaci
 - **Profiles** (`main/profiles/`) — Perfiles de montura (datos mecánicos, pines, techos).
 - **LED** (`main/led/`) — Control PWM del LED externo en GPIO 5. Estados: tenue (normal), brillante (slewing), respiracion (error).
 - **Buzzer** (`main/buzzer/`) — Buzzer activo de eventos en GPIO 4 (directo a GPIO, HIGH=beep). Beeps de arranque, inicio y fin de goto/move axis.
+- **StepCheck** (`main/stepcheck/`) — Diagnostico PCNT01 de pulsos STEP via PCNT: contadores emitidos/detectados/esperados por eje, lectura periodica y exposicion por protocolo (solo lectura, habilitado por profile).
 - **Utils** (`main/utils/`) — Utilidades transversales (parser, validacion).
 
 ## Reglas generales

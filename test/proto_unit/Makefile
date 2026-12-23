@@ -12,7 +12,7 @@ STUBS   := stubs
 
 CFLAGS  := -std=c11 -O2 -Wall -Wextra \
            -I$(STUBS) -I$(ROOT)/main -I$(PROTO) \
-           -I$(ROOT)/main/motors -I$(ROOT)/main/profiles
+           -I$(ROOT)/main/motors -I$(ROOT)/main/stepcheck -I$(ROOT)/main/profiles
 
 # Pure core (framing + parse + serialize + result mapping).
 PURE_SRCS := $(PROTO)/proto_line.c $(PROTO)/proto_csv.c
@@ -23,7 +23,7 @@ DISPATCH_SRCS := $(PURE_SRCS) \
                  $(PROTO)/proto_frame.c \
                  $(PROTO)/proto_capabilities.c $(PROTO)/proto_state.c \
                  $(PROTO)/proto_config.c $(PROTO)/proto_control.c \
-                 $(PROTO)/proto_action.c \
+                 $(PROTO)/proto_action.c $(PROTO)/proto_stepcheck.c \
                  stubs.c
 
 .PHONY: test clean

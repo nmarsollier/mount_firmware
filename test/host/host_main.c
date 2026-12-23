@@ -11,6 +11,8 @@
 
 #include "motors.h"
 #include "motors_internal.h"
+#include "stepcheck.h"
+#include "stepcheck_internal.h"
 #include "host_internal.h"
 #include "esp_timer.h"
 
@@ -58,6 +60,8 @@ void host_init(void) {
     gen_hw_init();
     motors_motion_task_init();
     motors_wait_generator_rest();
+    /* PCNT01 diagnostic (configures the PCNT mock; no-op when disabled). */
+    (void) stepcheck_init();
 }
 
 void host_reset(void) {
@@ -109,6 +113,18 @@ void host_reset(void) {
     motors_host_reset_transition_injections();
 
     host_step_clear();
+
+    /* Reset the step-check accumulators and counter A, paired with host_step_clear
+     * so counters A (generator) and B (PCNT mock) both return to zero. */
+    gen_hw_reset_emitted_pulses();
+    portENTER_CRITICAL(&stepcheck_lock);
+    for (int a = 0; a < 2; a++) {
+        stepcheck_axes[a] = (stepcheck_axis_t){0};
+        stepcheck_axes[a].valid = STEPCHECK_VALID_NONE;
+        stepcheck_axes[a].dir = 0;
+    }
+    stepcheck_last_tick_us = esp_timer_get_time();
+    portEXIT_CRITICAL(&stepcheck_lock);
 
     /* Re-assert READY after all fault/error clearing, so a stale coordinator fault
      * observation that raced this reset is overwritten (E471). */
@@ -712,4 +728,71 @@ void host_gen_set_dec_max_limit(float deg) {
     gen_hw_set_limits(AXIS_DEC,
                       motors_deg_to_steps(motors_state.limits.dec_min),
                       motors_deg_to_steps(deg));
+}
+
+/* ── PCNT01 step-check diagnostic surface ─────────────────────────────── */
+
+int host_stepcheck_available(void) {
+    return stepcheck_available() ? 1 : 0;
+}
+
+void host_stepcheck_tick(void) {
+    stepcheck_tick();
+}
+
+/* Flat snapshot of one stepcheck_sample_t (no nested structs/enums in ctypes). */
+typedef struct {
+    int available;
+    int ra_valid;
+    int64_t ra_elapsed_us;
+    double ra_expected;
+    int64_t ra_emitted_valid;
+    int64_t ra_detected_valid;
+    int64_t ra_emitted_total;
+    int64_t ra_detected_total;
+    int dec_valid;
+    int64_t dec_elapsed_us;
+    double dec_expected;
+    int64_t dec_emitted_valid;
+    int64_t dec_detected_valid;
+    int64_t dec_emitted_total;
+    int64_t dec_detected_total;
+} StepcheckSnapshot;
+
+void host_stepcheck_sample(StepcheckSnapshot *out) {
+    stepcheck_sample_t s;
+    (void) stepcheck_sample(&s);
+    if (!out) return;
+    out->available = s.available ? 1 : 0;
+    const stepcheck_axis_sample_t *ra = &s.axis[AXIS_RA];
+    const stepcheck_axis_sample_t *dec = &s.axis[AXIS_DEC];
+    out->ra_valid = (int) ra->valid;
+    out->ra_elapsed_us = (int64_t) ra->elapsed_us;
+    out->ra_expected = ra->expected;
+    out->ra_emitted_valid = ra->emitted_valid;
+    out->ra_detected_valid = ra->detected_valid;
+    out->ra_emitted_total = ra->emitted_total;
+    out->ra_detected_total = ra->detected_total;
+    out->dec_valid = (int) dec->valid;
+    out->dec_elapsed_us = (int64_t) dec->elapsed_us;
+    out->dec_expected = dec->expected;
+    out->dec_emitted_valid = dec->emitted_valid;
+    out->dec_detected_valid = dec->detected_valid;
+    out->dec_emitted_total = dec->emitted_total;
+    out->dec_detected_total = dec->detected_total;
+}
+
+/* Pure diagnostic math (wrap-correct deltas, expected frequency). */
+unsigned int host_u32_delta(unsigned int prev, unsigned int cur) {
+    return (unsigned int) stepcheck_u32_delta((uint32_t) prev, (uint32_t) cur);
+}
+double host_expected_hz(double velocity_dps, unsigned int mres,
+                        double gear_ratio, double full_step_deg) {
+    return stepcheck_expected_hz(velocity_dps, (uint16_t) mres, gear_ratio, full_step_deg);
+}
+int host_measure_condition(int status, int config, int guide, int manual,
+                           double target_dps, double exec_dps, double eps) {
+    return stepcheck_measure_condition((MotorsStatus) status, config,
+                                       guide != 0, manual != 0,
+                                       target_dps, exec_dps, eps) ? 1 : 0;
 }

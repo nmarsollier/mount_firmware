@@ -51,6 +51,27 @@ class Capability(C.Structure):
     ]
 
 
+class StepcheckSnapshot(C.Structure):
+    """Flat PCNT01 diagnostic snapshot, mirrored from host_main.c StepcheckSnapshot."""
+    _fields_ = [
+        ("available", C.c_int),
+        ("ra_valid", C.c_int),
+        ("ra_elapsed_us", C.c_int64),
+        ("ra_expected", C.c_double),
+        ("ra_emitted_valid", C.c_int64),
+        ("ra_detected_valid", C.c_int64),
+        ("ra_emitted_total", C.c_int64),
+        ("ra_detected_total", C.c_int64),
+        ("dec_valid", C.c_int),
+        ("dec_elapsed_us", C.c_int64),
+        ("dec_expected", C.c_double),
+        ("dec_emitted_valid", C.c_int64),
+        ("dec_detected_valid", C.c_int64),
+        ("dec_emitted_total", C.c_int64),
+        ("dec_detected_total", C.c_int64),
+    ]
+
+
 class Harness:
     def __init__(self):
         self.lib = C.CDLL(str(LIB))
@@ -175,6 +196,14 @@ class Harness:
         self._bind("host_pulse_budget_hz", C.c_int, [])
         self._bind("host_gear_ratio", C.c_float, [])
         self._bind("host_full_step_deg", C.c_float, [])
+        self._bind("host_stepcheck_available", C.c_int, [])
+        self._bind("host_stepcheck_tick", None, [])
+        self._bind("host_stepcheck_sample", None, [C.POINTER(StepcheckSnapshot)])
+        self._bind("host_u32_delta", C.c_uint, [C.c_uint, C.c_uint])
+        self._bind("host_expected_hz", C.c_double, [C.c_double, C.c_uint, C.c_double, C.c_double])
+        self._bind("host_measure_condition", C.c_int,
+                   [C.c_int, C.c_int, C.c_int, C.c_int,
+                    C.c_double, C.c_double, C.c_double])
         self.lib.host_init()
 
     def _bind(self, name, restype, argtypes):
@@ -336,3 +365,23 @@ class Harness:
     def wait_not_guiding(self, timeout=5.0):
         return self.wait_until(lambda: self.lib.host_guiding() == 0,
                                timeout, "guiding=false")
+
+    # ── PCNT01 step-check diagnostic ──
+    def stepcheck_available(self):
+        return bool(self.lib.host_stepcheck_available())
+
+    def stepcheck_tick(self):
+        self.lib.host_stepcheck_tick()
+
+    def stepcheck_sample(self):
+        s = StepcheckSnapshot()
+        self.lib.host_stepcheck_sample(C.byref(s))
+        return s
+
+    def u32_delta(self, prev, cur):
+        return self.lib.host_u32_delta(prev, cur)
+
+    def expected_hz(self, velocity_dps, mres):
+        return self.lib.host_expected_hz(velocity_dps, mres,
+                                         self.lib.host_gear_ratio(),
+                                         self.lib.host_full_step_deg())

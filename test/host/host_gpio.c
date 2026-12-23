@@ -14,6 +14,7 @@ static pthread_mutex_t s_mtx = PTHREAD_MUTEX_INITIALIZER;
 #define HOST_STEP_MAX 200000
 static host_step_t s_steps[HOST_STEP_MAX];
 static int s_step_count = 0;
+static int s_axis_step_count[2] = {0, 0};   /* per-axis rising-edge count */
 
 esp_err_t gpio_config(const gpio_config_t *cfg) {
     (void) cfg;
@@ -31,6 +32,7 @@ esp_err_t gpio_set_level(gpio_num_t gpio, uint32_t level) {
                 rec->axis = axis;
                 rec->t_us = esp_timer_get_time();
                 rec->dir_gpio = host_dir_level[axis];
+                s_axis_step_count[axis]++;
             }
         }
     }
@@ -79,5 +81,16 @@ void host_step_get(int index, host_step_t *out) {
 void host_step_clear(void) {
     pthread_mutex_lock(&s_mtx);
     s_step_count = 0;
+    s_axis_step_count[0] = 0;
+    s_axis_step_count[1] = 0;
     pthread_mutex_unlock(&s_mtx);
+}
+
+/* Per-axis STEP rising-edge count (the PCNT mock's counter B source). */
+int host_step_count_axis(int axis) {
+    if (axis != 0 && axis != 1) return 0;
+    pthread_mutex_lock(&s_mtx);
+    int n = s_axis_step_count[axis];
+    pthread_mutex_unlock(&s_mtx);
+    return n;
 }

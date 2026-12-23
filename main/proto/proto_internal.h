@@ -16,7 +16,11 @@
  * acceleration; STATE reports the selected startup policy, active configuration, limited target and
  * instantaneous executed velocity; and a new SELECT_CONFIG command sets the startup policy.  The
  * v5→v6 change is a breaking revision: the handshake rejects an incompatible version with
- * INCOMPATIBLE_PROTOCOL. */
+ * INCOMPATIBLE_PROTOCOL.
+ *
+ * PCNT01 adds an additive read-only STEP_CHECK command (id 19) without a version bump: it is
+ * non-breaking (an older client never sends id 19; a newer client discovers availability from the
+ * command's `available` field, treating an old firmware's INVALID_REQUEST as "not available"). */
 #define PROTO_VERSION 6
 
 /* Stable command ids (MOUNT v4, ASTRO01_AUDIT.md I.2).  id 6 is the unified TRACKING; id 7 is
@@ -39,6 +43,7 @@
 #define PROTO_CMD_UNPARK            16
 #define PROTO_CMD_RESET             17
 #define PROTO_CMD_SELECT_CONFIG     18
+#define PROTO_CMD_STEP_CHECK        19
 
 /* Stable result codes (MOUNT v4, ASTRO01_AUDIT.md I.5). */
 #define PROTO_RESULT_OK                    0
@@ -299,3 +304,4 @@ void proto_handle_park(uint32_t id, const proto_csv_field_t *fields, int n);
 void proto_handle_unpark(uint32_t id, const proto_csv_field_t *fields, int n);
 void proto_handle_reset(uint32_t id, const proto_csv_field_t *fields, int n);
 void proto_handle_select_config(uint32_t id, const proto_csv_field_t *fields, int n);
+void proto_handle_step_check(uint32_t id, const proto_csv_field_t *fields, int n);

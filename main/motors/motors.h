@@ -156,6 +156,15 @@ float motors_steps_to_deg(int64_t steps);
 uint16_t motors_microsteps_active(void);
 
 /*
+ * PCNT01 diagnostic (counter A): the generator's cumulative physical-pulse count
+ * per axis, incremented once per rising edge in the ISR.  Each value is a raw
+ * uint32_t that wraps modulo 2^32; the step-check module extends it to uint64_t.
+ * Read as a coherent pair under the generator lock.  Independent of direction,
+ * velocity, microstepping and motion mode.
+ */
+void motors_emitted_pulses(uint32_t *ra_out, uint32_t *dec_out);
+
+/*
  * Derived symmetric acceleration magnitude (deg/s^2): the effective maximum MoveAxis velocity
  * (the High configuration's effective velocity) divided by the configured transition time
  * (`max_transition_time_s`).  0 for an invalid profile.  This is the single authority for curve
@@ -313,6 +322,10 @@ typedef struct {
     float dec_limited_dps;
     float ra_exec_dps;       /* instantaneous executed velocity (transition), signed    */
     float dec_exec_dps;
+    uint32_t measurement_epoch; /* monotonic counter bumped on any measurement-condition
+                                   change (guide arm/expiry, manual/base change); the
+                                   step-check diagnostic samples it to detect a condition
+                                   change between its ~1 Hz ticks. */
 } motors_state_snapshot_t;
 
 /* Captured in a single pass under the existing locks; the caller serializes the returned

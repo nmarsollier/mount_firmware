@@ -86,6 +86,16 @@ static uint32_t s_operation_id;
 static bool     s_positioning_completed;
 static motors_termination_reason_t s_termination_reason;
 
+/* PCNT01 measurement epoch: a monotonic counter bumped on any change to the continuous-session
+ * components that the step-check diagnostic's validity predicate depends on (guide arm/expiry,
+ * manual/base velocity changes).  Guarded by motors_state_lock, like the components it mirrors. */
+static uint32_t s_measurement_epoch;
+
+/* Bump the measurement epoch (assumes motors_state_lock is held). */
+static void motors_measurement_epoch_bump_locked(void) {
+    s_measurement_epoch++;
+}
+
 /* =========================================================================
  * Common motion helpers
  * ========================================================================= */
@@ -873,6 +883,7 @@ MotorResultCode motors_continuous_apply(float base_ra, float base_dec,
     s_base_dec_dps = base_dec;
     s_manual_ra_dps = manual_ra;
     s_manual_dec_dps = manual_dec;
+    motors_measurement_epoch_bump_locked();   /* base/manual changed: measurement conditions changed */
     portEXIT_CRITICAL(&motors_state_lock);
     return MOTOR_OK;
 }
@@ -2066,6 +2077,7 @@ bool motors_state_snapshot(motors_state_snapshot_t *out) {
     int policy, config;
     bool stopping;
     bool fine_active;
+    uint32_t measurement_epoch;
 
     portENTER_CRITICAL(&motors_state_lock);
     gen_hw_axis_snapshots(&ra, &dec);   /* generator s_lock, nested under state_lock */
@@ -2087,6 +2099,7 @@ bool motors_state_snapshot(motors_state_snapshot_t *out) {
     policy = (int) s_continuous_policy;
     stopping = s_stop_requested;
     fine_active = s_slew_fine_correction_active;
+    measurement_epoch = s_measurement_epoch;
     /* The active mechanical configuration is the configuration of the currently executing motion:
      * the continuous session's config, High for the principal finite slew and Fine for the residual
      * correction, or none while at rest.  It is distinct from the startup policy and from the
@@ -2160,6 +2173,7 @@ bool motors_state_snapshot(motors_state_snapshot_t *out) {
      * is a commanded generator reference, never measured physical motor velocity. */
     out->ra_exec_dps = (float) axis_executed_velocity_dps(&ra);
     out->dec_exec_dps = (float) axis_executed_velocity_dps(&dec);
+    out->measurement_epoch = measurement_epoch;
     return true;
 }
 
@@ -2308,6 +2322,7 @@ MotorResultCode motors_pulse_guide_start(int axis, float offset_dps, uint32_t du
 
     portENTER_CRITICAL(&motors_state_lock);
     motors_state.guide_truncated = false;
+    motors_measurement_epoch_bump_locked();   /* a guide started: measurement conditions changed */
     portEXIT_CRITICAL(&motors_state_lock);
 
     motors_control_unlock();

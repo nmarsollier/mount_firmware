@@ -42,8 +42,8 @@ PROTO_VERSION = 6
 # Maximum numeric field length, shared with the C parser.
 PROTO_CSV_MAX_NUM = 24
 
-# Recognized mount device ids (the three firmware profiles).
-KNOWN_DEVICE_IDS = {"H300", "bft", "monturita"}
+# Recognized mount device ids (the three firmware profiles, plus the test profile).
+KNOWN_DEVICE_IDS = {"H300", "bft", "monturita", "test"}
 
 # Command ids (MOUNT v6, ASTRO01_AUDIT.md I.2).  id 6 is the unified TRACKING; id 7 is retired.
 CMD_HANDSHAKE = 0
@@ -64,6 +64,7 @@ CMD_PARK = 15
 CMD_UNPARK = 16
 CMD_RESET = 17
 CMD_SELECT_CONFIG = 18
+CMD_STEP_CHECK = 19
 
 # Result-code names (MOUNT v6, ASTRO01_AUDIT.md I.5), used for readable DeviceError messages.
 RESULT_NAMES = {
@@ -100,6 +101,7 @@ RESPONSE_FIELDS = {
     CMD_MOVE_AXIS: 0, CMD_MOVE_AXIS_RENEW: 2, CMD_PULSE_GUIDE: 0,
     CMD_STOP: 0, CMD_SET_HOME: 0, CMD_PARK: 0, CMD_UNPARK: 0, CMD_RESET: 0,
     CMD_SELECT_CONFIG: 0,
+    CMD_STEP_CHECK: 15,
 }
 
 
@@ -307,12 +309,31 @@ class ProtoClient:
             "dec_exec_dps": float(f[23]),
         }
 
+    def step_check(self):
+        f = self._request(CMD_STEP_CHECK)
+        # available, then per axis: valid, elapsed_us, expected, emitted_valid,
+        # detected_valid, emitted_total, detected_total.
+        def axis(i):
+            return {
+                "valid": int(f[1 + i * 7]),
+                "elapsed_us": int(f[2 + i * 7]),
+                "expected": Decimal(f[3 + i * 7]),
+                "emitted_valid": int(f[4 + i * 7]),
+                "detected_valid": int(f[5 + i * 7]),
+                "emitted_total": int(f[6 + i * 7]),
+                "detected_total": int(f[7 + i * 7]),
+            }
+        return {
+            "available": bool(int(f[0])),
+            "ra": axis(0),
+            "dec": axis(1),
+        }
+
     def config_get(self):
         f = self._request(CMD_CONFIG_GET)
         return {
             "config_rev": int(f[0]),
-            "limits": {
-                "ra_min": float(f[1]), "ra_max": float(f[2]),
+            "limits": {                "ra_min": float(f[1]), "ra_max": float(f[2]),
                 "dec_min": float(f[3]), "dec_max": float(f[4]),
             },
         }

@@ -311,6 +311,11 @@ double gen_hw_tick_period(void);
  * here (and only while the axis is at rest). */
 void gen_hw_set_executed(int axis, int64_t steps);
 
+/* Counter A (PCNT01): cumulative physical pulses emitted per axis, read under the
+ * generator lock as a coherent pair.  Each value is a uint32_t incremented once
+ * per physical rising edge in the ISR, independent of direction/microstepping. */
+void gen_hw_emitted_pulses(uint32_t *ra_out, uint32_t *dec_out);
+
 /* True while a generator fault is latched (inhibits emission on both axes). */
 bool gen_hw_fault(void);
 
@@ -321,6 +326,10 @@ gen_fault_reason_t gen_hw_fault_reason(void);
 /* Clear the latched generator fault.  The real firmware only does this on reboot
  * (gen_hw_init); the host harness calls it to reset the latch between tests. */
 void gen_hw_clear_fault(void);
+
+/* Host-test-only: reset the cumulative emitted-pulse counter A, paired with the
+ * GPIO mock's step reset so counters A and B stay consistent across tests. */
+void gen_hw_reset_emitted_pulses(void);
 #endif
 
 /* Emit the first latched generator fault's diagnostic exactly once.  Call from

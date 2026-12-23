@@ -135,6 +135,7 @@ void proto_dispatch_line(const char *line) {
     case PROTO_CMD_UNPARK:          proto_handle_unpark(id, fields, n); break;
     case PROTO_CMD_RESET:           proto_handle_reset(id, fields, n); break;
     case PROTO_CMD_SELECT_CONFIG:   proto_handle_select_config(id, fields, n); break;
+    case PROTO_CMD_STEP_CHECK:      proto_handle_step_check(id, fields, n); break;
     default:
         proto_send_result(cmd, id, PROTO_RESULT_INVALID_REQUEST);
         break;

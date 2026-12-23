@@ -42,6 +42,7 @@ main/
   tmc/        TMC2209 driver over single-wire UART
   usb_cdc/    USB CDC-ACM transport (TinyUSB)
   runtime/    init and lifecycle
+  stepcheck/  PCNT01 step-pulse diagnostic (emitted/detected/expected, read-only)
   led/ buzzer/ utils/
 test/
   host/       host harness — production C, no hardware
@@ -56,6 +57,7 @@ One codebase, three profiles selected by the mandatory `MOUNT_PROFILE` variable:
 - **H300** — German equatorial, harmonic drives + GT2 3:1 (303:1 total).
 - **BFT** — fork, harmonic drives + GT2 5:1 (500:1 total).
 - **Monturita** — German equatorial, GT2 4:1 (bench development).
+- **test** — test profile, test content.
 
 A missing or unknown `MOUNT_PROFILE` fails at configure time.
 

@@ -58,6 +58,12 @@ static int64_t s_last_falling_us[2];
 static int64_t s_last_dir_change_us[2];
 static bool s_dir_dirty[2];     /* logical DIR changed but the GPIO not applied yet */
 
+/* Counter A (PCNT01): cumulative physical pulses emitted per axis.  Incremented
+ * once per physical rising edge in gen_emit_pulse, so it is independent of
+ * direction, velocity, microstepping and motion mode.  A uint32_t so the ISR only
+ * performs a 32-bit increment; the diagnostic task extends it to uint64_t. */
+static uint32_t s_emitted_pulses[2];
+
 /* Completion notification: the ISR wakes `s_notify_task` once when a finite
  * trajectory finishes or a fault occurs, so the coordinator need not poll. */
 static TaskHandle_t s_notify_task;
@@ -118,6 +124,7 @@ static bool IRAM_ATTR gen_emit_pulse(int axis, int dir, void *ctx) {
     }
     gpio_set_level((gpio_num_t) s_pins.step_gpio[axis], 1);
     s_last_rising_us[axis] = now;
+    s_emitted_pulses[axis]++;   /* counter A (PCNT01): one per physical rising edge */
     return true;
 }
 
@@ -277,6 +284,7 @@ esp_err_t gen_hw_init(void) {
         s_last_dir_change_us[axis] = 0;
         s_dir_dirty[axis] = false;
         s_finish_notified[axis] = false;
+        s_emitted_pulses[axis] = 0;
     }
     s_fault_notified = false;
 
@@ -329,6 +337,18 @@ void gen_hw_set_executed(int axis, int64_t steps) {
     portEXIT_CRITICAL(&s_lock);
 }
 
+/* Counter A (PCNT01): read the cumulative emitted-pulse counters coherently. */
+void gen_hw_emitted_pulses(uint32_t *ra_out, uint32_t *dec_out) {
+    portENTER_CRITICAL(&s_lock);
+    if (ra_out != NULL) {
+        *ra_out = s_emitted_pulses[0];
+    }
+    if (dec_out != NULL) {
+        *dec_out = s_emitted_pulses[1];
+    }
+    portEXIT_CRITICAL(&s_lock);
+}
+
 /* True while a generator fault is latched. */
 bool gen_hw_fault(void) {
     bool fault;
@@ -354,6 +374,15 @@ void gen_hw_clear_fault(void) {
     s_fault = false;
     s_fault_captured = false;
     s_fault_notified = false;
+    portEXIT_CRITICAL(&s_lock);
+}
+
+/* Reset the cumulative emitted-pulse counter A (host harness reset, paired with
+ * the GPIO mock's step reset so A and B stay consistent across tests). */
+void gen_hw_reset_emitted_pulses(void) {
+    portENTER_CRITICAL(&s_lock);
+    s_emitted_pulses[0] = 0;
+    s_emitted_pulses[1] = 0;
     portEXIT_CRITICAL(&s_lock);
 }
 #endif

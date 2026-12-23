@@ -36,6 +36,7 @@ H300 = {
     "high_resolution_arcsec": 2.6732673,
     "accel_dps2": 3.4653465,
     "rapid_threshold_dps": 1.9801980,
+    "stepcheck_enabled": True,
     "mechanical_limits_deg": {"ra_min": -180.0, "ra_max": 180.0,
                               "dec_min": -180.0, "dec_max": 180.0},
     "default_limits_deg": {"ra_min": -100.0, "ra_max": 100.0,
@@ -54,6 +55,7 @@ BFT = {
     "high_resolution_arcsec": 1.62,
     "accel_dps2": 2.1,
     "rapid_threshold_dps": 1.2,
+    "stepcheck_enabled": False,
     "mechanical_limits_deg": {"ra_min": -100.0, "ra_max": 100.0,
                               "dec_min": -135.0, "dec_max": 50.0},
     "default_limits_deg": {"ra_min": -100.0, "ra_max": 100.0,
@@ -73,10 +75,17 @@ MONTURITA = {
     "high_resolution_arcsec": 6.328125,
     "accel_dps2": 10.0,
     "rapid_threshold_dps": 150.0,
+    "stepcheck_enabled": False,
     "mechanical_limits_deg": {"ra_min": -180.0, "ra_max": 180.0,
                               "dec_min": -180.0, "dec_max": 180.0},
     "default_limits_deg": {"ra_min": -100.0, "ra_max": 100.0,
                            "dec_min": -150.0, "dec_max": 150.0},
 }
 
-PROFILES = {"H300": H300, "bft": BFT, "monturita": MONTURITA}
+# Test — identical content to H300 (test-only profile).
+TEST = dict(H300)
+TEST["name"] = "test"
+TEST["device_id"] = "test"
+TEST["build_profile"] = "test"
+
+PROFILES = {"H300": H300, "bft": BFT, "monturita": MONTURITA, "test": TEST}

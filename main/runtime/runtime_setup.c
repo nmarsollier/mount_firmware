@@ -12,6 +12,7 @@
 #include "led.h"
 #include "motors.h"
 #include "profiles.h"
+#include "stepcheck.h"
 #include "tmc.h"
 #if CONFIG_TINYUSB_CDC_ENABLED
 #include "usb_cdc.h"
@@ -63,6 +64,13 @@ void setup_init(void) {
     if (motors_err != ESP_OK) {
         ESP_LOGE(TAG, "motors_init failed: %s — mount in ERROR state, reboot required",
                  esp_err_to_name(motors_err));
+    }
+
+    /* PCNT01 step diagnostic — non-essential; a failure only disables it. */
+    esp_err_t stepcheck_err = stepcheck_init();
+    if (stepcheck_err != ESP_OK) {
+        ESP_LOGW(TAG, "stepcheck_init failed: %s — diagnostic disabled",
+                 esp_err_to_name(stepcheck_err));
     }
 
     ESP_LOGI(TAG, "Mount ready");

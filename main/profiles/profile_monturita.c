@@ -21,6 +21,8 @@ const MountProfile mount_profile = {
     .hybrid_threshold_rpm = 100.0f,
     .max_transition_time_s = 2.0f,
 
+    .stepcheck_enabled = false,
+
 
     .hardware = {
         .axes = {
@@ -30,6 +32,7 @@ const MountProfile mount_profile = {
                 .uart_num = 1,
                 .uart_tx_gpio = 12,
                 .uart_rx_gpio = 13,
+                .stepcheck_gpio = -1,
                 .dir_positive_level = false,
                 .hard_min_deg = -180.0f,
                 .hard_max_deg =  180.0f,
@@ -42,6 +45,7 @@ const MountProfile mount_profile = {
                 .uart_num = 2,
                 .uart_tx_gpio = 17,
                 .uart_rx_gpio = 18,
+                .stepcheck_gpio = -1,
                 .dir_positive_level = true,
                 .hard_min_deg = -180.0f,
                 .hard_max_deg =  180.0f,

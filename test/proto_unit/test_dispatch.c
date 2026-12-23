@@ -468,6 +468,19 @@ static void test_wire_contract(void) {
     }
 }
 
+/* STEP_CHECK (id 19) is an additive read command.  With the diagnostic stub reporting no PCNT
+ * detection it answers available=0 and, per axis, the mathematical counters zeroed and the
+ * detected counters at the −1 sentinel. */
+static void test_step_check_disabled(void) {
+    reset_session();
+    CHECK(strcmp(send("0,1,6\n"), "0,1,0,6,0,H300,0.1.0,3735928559\n") == 0);
+
+    CHECK(strcmp(send("19,42\n"),
+        "19,42,0,0,"
+        "0,0,0.000000,0,-1,0,-1,"
+        "0,0,0.000000,0,-1,0,-1\n") == 0);
+}
+
 int main(void) {
     proto_session_init();
 
@@ -505,6 +518,7 @@ int main(void) {
     test_select_config_policy();
     test_select_config_invalid();
     test_select_config_idempotent();
+    test_step_check_disabled();
     test_wire_contract();
 
     printf("%d checks, %d failures\n", g_checks, g_failures);

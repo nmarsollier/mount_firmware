@@ -25,6 +25,8 @@ PERF01 contract — is authoritative in `mount_panel`.
 - **Protocol** — [`specifications/PROTO01_SPECIFICATION.md`](specifications/PROTO01_SPECIFICATION.md)
   and [`specifications/PROTO01_COMMON.md`](specifications/PROTO01_COMMON.md) (firmware-owned).
 - **MA09** — [`specifications/MA09_SPECIFICATION.md`](specifications/MA09_SPECIFICATION.md).
+- **PCNT01** — [`specifications/PCNT01_SPECIFICATION.md`](specifications/PCNT01_SPECIFICATION.md)
+  (step-pulse verification diagnostic).
 - **Historical audit** — [`audit/ASTRO01_AUDIT.md`](audit/ASTRO01_AUDIT.md).
 - **Hardware reference** — [`reference/TMC.md`](reference/TMC.md),
   [`reference/MOTOR_17HM19-1684S.md`](reference/MOTOR_17HM19-1684S.md).

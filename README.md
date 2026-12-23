@@ -75,6 +75,11 @@ idf.py -B build/monturita -D MOUNT_PROFILE=monturita flash
 
 ## Tests
 
+### Test
+```sh
+idf.py -B build/test -D MOUNT_PROFILE=test flash
+```
+
 ```sh
 make -C test test-host      # host harness — production C, no hardware
 make -C test test-proto     # protocol unit tests — no hardware

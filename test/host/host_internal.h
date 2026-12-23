@@ -23,6 +23,9 @@ int host_step_count(void);
 void host_step_get(int index, host_step_t *out);
 void host_step_clear(void);
 
+/* Per-axis STEP rising-edge count (the PCNT mock's counter B source). */
+int host_step_count_axis(int axis);
+
 /* TMC stub reset (tmc_stubs.c): reset the cached resolution/chopper mode and
  * fault-injection flags to the post-init canonical defaults. */
 void host_tmc_reset(void);

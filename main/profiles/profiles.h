@@ -30,6 +30,7 @@ typedef struct {
     int uart_num;           /* ESP-IDF UART controller                    */
     int uart_tx_gpio;       /* UART TX into the driver's PDN_UART         */
     int uart_rx_gpio;       /* UART RX from the driver's PDN_UART         */
+    int stepcheck_gpio;     /* PCNT step-feedback input GPIO (-1 unused)  */
     bool dir_positive_level;/* DIR level that yields positive rotation    */
     float hard_min_deg;     /* physical travel floor                      */
     float hard_max_deg;     /* physical travel ceiling                    */
@@ -66,6 +67,8 @@ typedef struct {
     float high_max_rpm;            /* High maximum motor RPM                  */
     float hybrid_threshold_rpm;    /* nominal hybrid chopper return threshold */
     float max_transition_time_s;   /* full 0→max-velocity transition time     */
+
+    bool stepcheck_enabled;        /* PCNT01 step-diagnostic availability      */
 
     HardwareProfile hardware;       /* board electronics + per-axis data        */
 } MountProfile;

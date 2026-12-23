@@ -350,13 +350,13 @@ class MoveAxisAuthorizationTests(unittest.TestCase):
 
     def test_unexpected_limit_invalidates_authorizations(self):
         h = self.h
-        # A fast-but-admissible manual velocity (2.0 deg/s, the MoveAxis functional ceiling,
-        # below the 2.5 deg/s continuous ceiling) with the limit close to the origin so RA
-        # reaches it (0.2 deg in ~100 ms) well before the 250 ms authorization expires — a
-        # margin larger than the coordinator's 50 ms poll, so the injected limit (not lease
-        # expiry) deterministically terminates the move across host clock ratios.
-        self.assertEqual(self._authorize(0, 2.0, 42), MOTOR_OK)
-        h.lib.host_gen_set_ra_max_limit(0.2)
+        # A "fine" manual velocity (1.0 deg/s, below every profile's hybrid-chopper rapid
+        # threshold) moves the axis at constant velocity — no transition/acceleration curve — so
+        # the injected limit is reached deterministically.  0.1 deg is reached in ~100 ms, well
+        # before the 250 ms authorization expires, so the limit (not lease expiry) terminates
+        # the move across host clock ratios.
+        self.assertEqual(self._authorize(0, 1.0, 42), MOTOR_OK)
+        h.lib.host_gen_set_ra_max_limit(0.1)
         h.wait_status(STATUS_READY, timeout=5.0)
         # The LIMIT termination (not lease expiry) is responsible for invalidating the
         # authorization: expiry leaves termination_reason NONE.
@@ -364,10 +364,11 @@ class MoveAxisAuthorizationTests(unittest.TestCase):
                          "the injected limit must terminate the movement, not lease expiry")
         self.assertEqual(self._auth_id(0), 0)
         self.assertEqual(self._renew(0, 42), MOTOR_ERR_INVALID_AUTHORIZATION)
-        # Proximity to the injected limit (0.2°) and below the ~0.5° expiry point.
+        # Proximity to the injected limit (0.1 deg) and below the ~0.25 deg the 1.0 deg/s lease
+        # would cover, so the axis stopped at the limit, not at expiry.
         ra_deg = h.lib.host_ra_steps() / self._steps_per_deg()
-        self.assertGreater(ra_deg, 0.1, "RA reached the injected limit")
-        self.assertLess(ra_deg, 0.5, "RA stopped at the limit (0.2°), not at expiry (~0.5°)")
+        self.assertGreater(ra_deg, 0.05, "RA reached the injected limit")
+        self.assertLess(ra_deg, 0.25, "RA stopped at the limit (0.1 deg), not at expiry (~0.25 deg)")
 
     def test_limit_not_erased_by_expiry(self):
         # Production safety invariant (K.3.137): an already-occurring limit termination

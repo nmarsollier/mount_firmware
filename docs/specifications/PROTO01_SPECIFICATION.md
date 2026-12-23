@@ -119,6 +119,7 @@ adds `proto`).
 | 16 | UNPARK | 0 | 0 | §5.13 |
 | 17 | RESET | 0 | 0 | §5.13 |
 | 18 | SELECT_CONFIG | 1 | 0 | §5.14 |
+| 19 | STEP_CHECK | 0 | 15 | §5.15 |
 
 ### 5.1 `0 HANDSHAKE` — see §4
 
@@ -310,6 +311,38 @@ Request: `18,<id>,<policy>` — `policy` §6.7 (`0` Fine / `1` High). Sets the c
 session (a selector change does not promote or restore) — it only affects the next session started
 from REST. Idempotent via the cache; `policy > 1` or a non-numeric value is `INVALID_REQUEST`.
 
+### 5.15 `19 STEP_CHECK` (read) — 15 fields
+
+Request: `19,<id>`
+
+Response (success): `19,<id>,0,<available>,` then, in order, for RA then DEC:
+
+`<valid>,<elapsed_us>,<expected>,<emitted_valid>,<detected_valid>,<emitted_total>,<detected_total>`
+
+The PCNT01 step diagnostic (see `docs/specifications/PCNT01_SPECIFICATION.md`): a read-only
+cross-check of three per-axis references — emitted (generator counter A), detected (PCNT counter B)
+and expected (fractional reference C) — as raw counters, with the validity state. No derived data is
+transmitted; the host computes every frequency and relative error from these counters.
+
+- `available` — enum `0`/`1`: the PCNT **physical detection** is available (profile
+  `stepcheck_enabled` and PCNT init succeeded).  When `0`, the detected counters are the `−1`
+  sentinel; the mathematical counters (expected/emitted) are still present.
+- `valid` — enum `0` none / `1` measuring / `2` invalidated: the current evaluation-window state.
+- `elapsed_us` — uint64, monotonic µs of valid measuring time.
+- `expected` — float, 6 decimals, the fractional reference C (valid periods only).
+- `emitted_valid`, `detected_valid` — int64, A/B over valid periods (`detected_valid` is `−1` when
+  `available` is 0).
+- `emitted_total`, `detected_total` — int64, absolute A/B (every motion mode, never reset;
+  `detected_total` is `−1` when `available` is 0).
+
+`expected`, `emitted_valid` and `detected_valid` are all over the same valid period, so the host's
+pairwise evaluations — A−C (`emitted_valid − expected`), B−A (`detected_valid − emitted_valid`) and
+B−C (`detected_valid − expected`) — are coherent; the absolute B−A across every mode is
+`detected_total − emitted_total`.  The host's independent expected-frequency check uses CAPS
+`fine_resolution_arcsec` (`expected_hz = |v|·3600 / res`), not the firmware's arithmetic.
+`STEP_CHECK` is additive: the wire version stays 6; a client treats an old firmware's
+`INVALID_REQUEST` on id 19 as "not available".
+
 ### 5.14 Exact examples
 
 ```
@@ -322,6 +355,7 @@ from REST. Idempotent via the cache; `policy > 1` or a non-numeric value is `INV
 # MOVE_AXIS_RENEW (ra stale): 11,6,999,0\n          →  11,6,0,13,0\n
 # PULSE_GUIDE (DEC, 250 ms):  12,7,1,0.001000000,250\n  →  12,7,0\n
 # STOP:                       13,8\n               →  13,8,0\n
+# STEP_CHECK (available):     19,9\n               →  19,9,0,1,1,60000000,5402.4,5402,5402,5402,5402,1,60000000,0.0,0,0,0,0\n
 ```
 
 ---
