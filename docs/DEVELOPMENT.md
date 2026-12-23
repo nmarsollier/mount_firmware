@@ -53,7 +53,7 @@ test/
 
 One codebase, three profiles selected by the mandatory `MOUNT_PROFILE` variable:
 
-- **H300** — German equatorial, harmonic drives + GT2 3:1 (303:1 total).
+- **H300** — German equatorial, harmonic drives + GT2 3:1 (302.35:1 total).
 - **BFT** — fork, harmonic drives + GT2 5:1 (500:1 total).
 - **Monturita** — German equatorial, GT2 4:1 (bench development).
 

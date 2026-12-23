@@ -82,7 +82,7 @@ project rules and development guidelines.
 ## Definicion del proyecto
 
 - Logica para manejar montura ecuatorial con harmonic drives para astrofotografia
-- Monturas H300 con harmonic drives de reduccion 100:1 y poleas GT2 9mm 3:1 (20T→60T) reduccion 303:1 en ambos ejes
+- Monturas H300 con harmonic drives de reduccion 100:1 y poleas GT2 9mm 3:1 (20T→60T) reduccion 302.35:1 en ambos ejes
 - Montura BFT con harmonic de reduccion 100:1 y poleas GT2 9mm 5:1 (20T-100T), reduccion 500:1 en ambos ejes
 - Montura Monturita con poleas GT2 reduccion total 4:1
 - Utiliza una placa ESP32-S3 44 pines
@@ -99,7 +99,7 @@ En las monturas que lo poseen :
 - Motores Nema 17 de 1.8° o 0.9° dependiendo de la montura, controlados por drivers TMC2209 (StealthChop/SpreadCycle)
 - Los drivers se configuran por UART single-wire (TX por resistor 1kΩ, RX directo a PDN_UART)
 - Microsteps dinámicos via CHOPCONF.MRES (la resolución se selecciona por la velocidad máxima prevista)
-- Reduccion total 303:1, 500:1 y 4:1
+- Reduccion total 302.35:1, 500:1 y 4:1
 - Documentacion de referencia del TMC2209: ver `docs/reference/TMC.md` (datasheet rev 1.09)
 - Corrientes IRUN/IHOLD en el perfil de las monturas 
 

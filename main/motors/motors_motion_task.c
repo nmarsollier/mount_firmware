@@ -39,10 +39,6 @@ static const char *TAG = "MOTORS_MOTION_TASK";
 
 TaskHandle_t motors_motion_task_handle = NULL;
 
-/* TEMPORARY: wall-clock (µs) when the generator was last seen running; 0 while at
- * rest.  Used only by the stuck diagnostic. */
-static int64_t s_running_since_us = 0;
-
 /* Admitted continuous-session components.  Guarded by motors_state_lock so the asynchronous
  * fault path (which holds motors_state_lock, not the control mutex) can clear them atomically
  * with the ERROR latch, and so the STATE snapshot can read them coherently (E483). */
@@ -2626,43 +2622,9 @@ static void coordinator_finalize_motion(void) {
     }
 
     if (ra.running || dec.running) {
-        /* TEMPORARY stuck detection: a finite trajectory should never stay running
-         * this long.  Log the generator state once per minute of continuous
-         * running so a stuck axis can be diagnosed on hardware.  Remove after the
-         * root cause is fixed. */
-        if (s_running_since_us == 0) {
-            s_running_since_us = (int64_t) esp_timer_get_time();
-        } else if ((int64_t) esp_timer_get_time() - s_running_since_us
-                   > 60LL * 1000000LL) {
-            ESP_LOGW(TAG,
-                     "generator stuck: ra(run=%d fin=%d pulse=%d finish=%d "
-                     "exec=%lld pend=%lld seg=%d/%d t=%lld/%lld q=%u "
-                     "orig=%lld dest=%lld) "
-                     "dec(run=%d fin=%d pulse=%d finish=%d "
-                     "exec=%lld pend=%lld seg=%d/%d t=%lld/%lld q=%u "
-                     "orig=%lld dest=%lld)",
-                     (int) ra.running, (int) ra.finite, (int) ra.pulse_high,
-                     (int) ra.finish, (long long) ra.executed,
-                     (long long) (ra.pending_q / CURVE_Q_ONE),
-                     (int) ra.seg, (int) ra.count, (long long) ra.t,
-                     (long long) ra.n_total, (unsigned) ra.quantum,
-                     (long long) (ra.origin_q / CURVE_Q_ONE),
-                     (long long) (ra.dest_q / CURVE_Q_ONE),
-                     (int) dec.running, (int) dec.finite, (int) dec.pulse_high,
-                     (int) dec.finish, (long long) dec.executed,
-                     (long long) (dec.pending_q / CURVE_Q_ONE),
-                     (int) dec.seg, (int) dec.count, (long long) dec.t,
-                     (long long) dec.n_total, (unsigned) dec.quantum,
-                     (long long) (dec.origin_q / CURVE_Q_ONE),
-                     (long long) (dec.dest_q / CURVE_Q_ONE));
-            s_running_since_us = (int64_t) esp_timer_get_time();
-        }
         motors_control_unlock();
         return;   /* still in flight */
     }
-
-    /* Both axes at rest: the continuous-running window closes. */
-    s_running_since_us = 0;
 
     bool active;
     bool pending;

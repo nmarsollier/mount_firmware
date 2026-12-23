@@ -8,12 +8,12 @@
 const MountProfile mount_profile = {
     .id = "H300",
     .name = "H300",
-    .profile_revision = 2,
+    .profile_revision = 3,
     .geometry = GEOMETRY_GERMAN,
     .ra_reference_offset_deg = 90.0f,
 
     .full_step_deg = 0.9f,
-    .gear_ratio = 303.0f,
+    .gear_ratio = 302.35f,
 
     .fine_mres = 64,
     .fine_max_rpm = 80.0f,

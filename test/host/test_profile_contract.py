@@ -12,7 +12,7 @@ from harness import Harness, PROFILE
 # reduction, polarity, speed, limit or fixed-configuration result cannot silently
 # shift the assertions.
 EXPECTED = {
-    "H300": {"gear": 303, "full_step_deg": 0.9,
+    "H300": {"gear": 302.35, "full_step_deg": 0.9,
                "dir_positive": (1, 0),
                "fine_mres": 64, "high_mres": 4,
                "fine_max_rpm": 80.0, "high_max_rpm": 350.0,

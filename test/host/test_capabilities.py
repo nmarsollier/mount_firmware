@@ -31,13 +31,13 @@ SYN_PPR_32 = 12800.0
 # MoveAxis velocity and max_transition_time_s).  Independent literals, never derived from the
 # firmware.
 EXPECTED = {
-    "H300": {"full_step_deg": 0.9, "gear_ratio": 303.0,
-             "max_transition_time_s": 2.0, "accel": 3.4653465,
+    "H300": {"full_step_deg": 0.9, "gear_ratio": 302.35,
+             "max_transition_time_s": 2.0, "accel": 3.4727964,
              "fine": {"mres": 64, "max_rpm": 80.0,
-                      "velocity": 0.9282178, "step_hz": 20000.0, "res": 0.1670792,
+                      "velocity": 0.9302133, "step_hz": 20000.0, "res": 0.1674384,
                       "budget": 1.0, "limiting_factor": LIMIT_STEP},
              "high": {"mres": 4, "max_rpm": 350.0,
-                      "velocity": 6.9306931, "step_hz": 9333.333, "res": 2.6732673,
+                      "velocity": 6.9455929, "step_hz": 9333.333, "res": 2.6790144,
                       "budget": 0.4666667, "limiting_factor": LIMIT_RPM}},
     "bft": {"full_step_deg": 0.9, "gear_ratio": 500.0,
             "max_transition_time_s": 2.0, "accel": 2.1,
