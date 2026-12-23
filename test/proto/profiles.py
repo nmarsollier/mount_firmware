@@ -82,10 +82,19 @@ MONTURITA = {
                            "dec_min": -150.0, "dec_max": 150.0},
 }
 
-# Test — identical content to H300 (test-only profile).
+# Test — H300 content with the reduction corrected to 300:1 (100:1 harmonic × 3:1 GT2)
+# and the PCNT feedback bridge enabled for the stepcheck diagnostic.  Only the
+# scale-dependent capability values the reduction drives are overridden; everything
+# else is shared with H300.
 TEST = dict(H300)
 TEST["name"] = "test"
 TEST["device_id"] = "test"
 TEST["build_profile"] = "test"
+TEST["fine_velocity_dps"] = 0.9375
+TEST["high_velocity_dps"] = 7.0
+TEST["fine_resolution_arcsec"] = 0.16875
+TEST["high_resolution_arcsec"] = 2.7
+TEST["accel_dps2"] = 3.5
+TEST["rapid_threshold_dps"] = 2.0
 
 PROFILES = {"H300": H300, "bft": BFT, "monturita": MONTURITA, "test": TEST}

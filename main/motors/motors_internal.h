@@ -270,14 +270,7 @@ typedef struct {
     bool guide_active;     /* the PulseGuide correction is still producing displacement */
     int64_t guide_d1;      /* Q: signed active guide velocity per tick; 0 when inactive */
     gen_finish_t finish;   /* how the last finite motion finished (NONE while running) */
-    /* TEMPORARY stuck diagnostics (finite trajectories only). */
-    uint8_t seg;           /* current segment index                 */
-    uint8_t count;         /* trajectory segment count              */
-    int64_t t;             /* ticks consumed within the segment     */
-    int64_t n_total;       /* trajectory total ticks                */
     uint32_t quantum;      /* canonical steps per emitted pulse     */
-    int64_t dest_q;        /* Q: relative destination               */
-    int64_t origin_q;      /* Q: desired position at motion start   */
     int64_t d1;            /* Q: instantaneous displacement per tick (0 at rest) */
     int64_t d2;            /* Q: current second difference (0 for an open velocity) */
     bool transition;       /* the motion is a velocity-transition curve (not a Slew) */
