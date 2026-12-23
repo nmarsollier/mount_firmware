@@ -597,7 +597,7 @@ validation-completed.
 | # | Finding | Contract | Implementation [Impl] | Discrepancy | Safety | Stage (impl/validation) | Status |
 |---|---|---|---|---|---|---|---|
 | DEF-01 | `position_uncertain` not enforced | SAFE-002 | never checked by admission | confirmed | high | ASTRO01.7 / 1.8 | contract defined; implementation pending |
-| DEF-02 | `guide_truncated` never set | FUNC-003 | only cleared (`motors_motion_task.c:695`) | confirmed | low-medium | ASTRO01.7 / 1.8 | contract defined; implementation pending |
+| DEF-02 | `guide_truncated` never set | FUNC-003 | only cleared (`motors_motion_task.c:695`) | confirmed | low-medium | ASTRO01.7 / 1.8 (obsolete via MOUNT v3 migration) | obsolete through migration (field removed) |
 | DEF-03 | Tracking during active MoveAxis | FUNC-004/CON-002 | `motors_motion_tracking` ignores `motors_manual_move` (`:445-455`) | confirmed | medium | ASTRO01.7 / 1.8 (obsolete via D15/D23) | obsolete through migration |
 | DEF-04 | Power sensing skipped during motion | SAFE-002/003, DRV-001 | probe skipped while `motors_is_slewing()` (`runtime_loop.c:38-42`) | confirmed | high | ASTRO01.7 / 1.8 | contract defined; implementation pending (safety) |
 | DEF-05 | STOP blocked during ERROR | D09/D25 | `mount_is_error()` gates STOP (`mount_stop.c:12`) | confirmed | medium | ASTRO01.7 / 1.8 | contract defined; implementation pending |
@@ -610,7 +610,7 @@ validation-completed.
 |---|---|---|---|---|---|---|---|
 | F1 | Idempotency collision precedence | COMMON §4 (same-id/different-args → `INVALID_REQUEST` before static range) | handlers validate range before `proto_action_admit` (GOTO `proto_action.c:107-118`, GUIDE `:149-159`, STOP `:71-77`, MOVE `:268-278`, LIMITS `:307-313`) | confirmed | defect | ASTRO01.5 (D33 replay) | proto_unit collision vector |
 | F2 | Cached replay stores result byte only | COMMON §4 (complete-response replay) | ring `uint8_t result` (`proto_session.c:31-37`), replay only it (`proto_action.c:24-27`) | confirmed (latent) | defect | ASTRO01.5 | proto_unit complete-response |
-| F3 | `guide_truncated` never set | = DEF-02 | = DEF-02 | = DEF-02 | alias of DEF-02 | = DEF-02 | = DEF-02 |
+| F3 | `guide_truncated` never set | = DEF-02 | = DEF-02 | = DEF-02 | alias of DEF-02 | = DEF-02 | obsolete through migration (field removed) |
 | F4 | Text decoder accepts ≤ bound−1 | COMMON §6.3 | `proto_csv.c:275-277` rejects the `cap`-th decoded byte | confirmed (latent) | defect | ASTRO01.5 | proto_unit boundary |
 | F5 | Pier-side convention duplicated | DOM-002 | `proto_state.c:32-33` vs `geometry_german.c:162-169` | confirmed | defect | ASTRO01.5/1.6 | geometry equivalence |
 | F6 | `at_home` 1° tolerance | none (target: exact canonical, E373) | `proto_state.c:34-36` (1.0° + READY) | confirmed | non-safety | ASTRO01.5 (E373) / 1.7 / 1.8 | state coherence; **contract defined, implementation + validation pending** |
@@ -898,7 +898,7 @@ Accessories unchanged. CLEAN01 removed the obsolete JSON client.
 |---|---|---|---|
 | F1 | collision precedence | admit before range | proto_unit |
 | F2 | complete-response replay | store/replay full | proto_unit |
-| F3/DEF-02 | limit truncation observable | set reason | CDC |
+| F3/DEF-02 | limit truncation observable | removed (obsolete via MOUNT v3 migration) | n/a |
 | F4 | full `bound` decode | fix decoder | proto_unit |
 | F5 | single pier-side source | remove firmware derivation | geometry |
 | F6 | `at_home` exact canonical | remove 1° tolerance (E373) | state coherence |

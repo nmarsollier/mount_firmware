@@ -97,19 +97,6 @@ double curve_peak_velocity(int64_t distance, double v_max, double a_accel,
 bool curve_plan_velocity_transition(int64_t v0_d1, int64_t v1_d1, int64_t d2_mag,
                                     curve_trajectory_t *traj);
 
-/* Raw integral (Q, relative to the start) at tick `t`: the finite-difference
- * sum of the segments, independent of the destination.  For t >= n_total the
- * result is the final integral `disp` (the deceleration is never extrapolated).
- * Returns false (leaving *out untouched) if the evaluation would overflow. */
-bool curve_trajectory_integral(const curve_trajectory_t *traj, int64_t t, int64_t *out);
-
-/* Effective desired position (Q) at tick `t`, with the destination boundary
- * condition: while the trajectory runs the integral is clamped so it never
- * exceeds `destination` in the direction of motion, and once t >= n_total it is
- * fixed to `destination` exactly.  This is the position a generator compares
- * against the executed counter to decide emission.  Returns false on overflow. */
-bool curve_trajectory_desired(const curve_trajectory_t *traj, int64_t t, int64_t *out);
-
 /* ── PulseGuide: independent temporal correction ─────────────────────────── */
 
 /* A guide is a constant-velocity correction active over [start, start+duration),

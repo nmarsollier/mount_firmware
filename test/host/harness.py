@@ -60,7 +60,6 @@ class Harness:
         self._bind("host_motors_guide", C.c_int, [C.c_int, C.c_float, C.c_uint32])
         self._bind("host_status", C.c_int, [])
         self._bind("host_guiding", C.c_int, [])
-        self._bind("host_guide_truncated", C.c_int, [])
         self._bind("host_position_uncertain", C.c_int, [])
         self._bind("host_tracking_maintained", C.c_int, [])
         self._bind("host_continuous_config", C.c_int, [])
@@ -80,8 +79,6 @@ class Harness:
         self._bind("host_fault_reason", C.c_int, [])
         self._bind("host_gen_fault", C.c_int, [])
         self._bind("host_advance_us", None, [C.c_int64])
-        self._bind("host_ra_speed", C.c_float, [])
-        self._bind("host_dec_speed", C.c_float, [])
         self._bind("host_continuous_begin", C.c_int, [])
         self._bind("host_continuous_begin_dynamic", C.c_int, [])
         self._bind("host_continuous_begin_moveaxis", C.c_int,

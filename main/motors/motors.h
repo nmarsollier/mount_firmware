@@ -78,11 +78,6 @@ typedef struct {
     float dec_speed;
     /* True when a PulseGuide is active on either axis. */
     bool guiding;
-    /* Latched: the most recent PulseGuide was cut short because an axis hit
-     * its configured limit.  Cleared when the next guide starts, so a client
-     * polling `guiding == false` can tell a limit truncation from a normal
-     * completion. */
-    bool guide_truncated;
 
     /* Operational limits enforced by the motors module. */
     struct {
@@ -212,8 +207,9 @@ static inline bool motors_status_is_parked(MotorsStatus status) {
 
 /*
  * Arm a PulseGuide correction on one axis.  Requires maintained tracking and no
- * active manual component on either axis (D28/§12); rejected with INVALID_STATE
- * otherwise, never deferred or queued.
+ * active manual component on either axis (D28/§12); rejected with
+ * MOTOR_ERR_NOT_READY (projects to INVALID_STATE on the wire) otherwise, never
+ * deferred or queued.
  *
  * axis: 0 = RA, 1 = DEC
  * offset_dps: signed angular speed offset in deg/s
@@ -241,7 +237,8 @@ MotorResultCode motors_set_current_as_home(void);
 
 /* ── MOUNT v3 principal operations (D17/D27/D33) ─────────────────────────── */
 
-/* Principal-operation termination reason (D33/E375); internal wire projection deferred. */
+/* Principal-operation termination reason (D33/E375); projected through the
+ * coherent motors_state_snapshot (D32/E483). */
 typedef enum {
     MOTORS_TERM_NONE = 0,
     MOTORS_TERM_COMPLETED,
@@ -256,7 +253,7 @@ typedef enum {
 MotorResultCode motors_slew_to(float ra_axis_deg, float dec_axis_deg, uint32_t operation_id);
 
 /* Composite finite positioning + maintained tracking (SLEW_AND_TRACK, D17).  The fixed
- * Fine/Dynamic configuration selection is firmware-owned. */
+ * Fine/High configuration selection is firmware-owned. */
 MotorResultCode motors_slew_and_track(float ra_axis_deg, float dec_axis_deg,
                                       float tracking_ra_dps, float tracking_dec_dps,
                                       uint32_t operation_id);

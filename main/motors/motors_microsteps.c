@@ -28,7 +28,7 @@ uint16_t motors_microsteps_active(void) {
 /* Canonical steps represented by one emitted pulse at the active resolution. */
 uint32_t motors_steps_per_pulse(void) {
     /* Precondition: the active resolution is verified (non-zero).  The caller
-     * (motors_config_apply) refuses motion before this is ever reached. */
+     * (apply_motion_configuration) refuses motion before this is ever reached. */
     return (uint32_t) MOTORS_AXIS_CANONICAL_MICROSTEPS
            / (uint32_t) tmc2209_get_microsteps();
 }

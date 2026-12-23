@@ -74,7 +74,6 @@ MotorsState motors_current_state(void) {
         .ra_speed = 0.0f,
         .dec_speed = 0.0f,
         .guiding = false,
-        .guide_truncated = false,
         .limits = { .ra_min = -100.0f, .ra_max = 100.0f,
                     .dec_min = -150.0f, .dec_max = 150.0f },
     };

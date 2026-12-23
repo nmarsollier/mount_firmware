@@ -289,9 +289,9 @@ bool curve_plan_finite(int64_t distance, double v_max, double a_accel,
     traj->destination = distance;
 
     /* Bounded integral/destination error: the raw integral must stay within one
-     * canonical step of the destination.  The destination boundary condition in
-     * curve_trajectory_desired() turns this bound into an exact pulse count, so
-     * a >= 1-step residual (degenerate input) is refused rather than emitted. */
+     * canonical step of the destination.  The generator's destination boundary
+     * condition (gen_relative_desired) turns this bound into an exact pulse count,
+     * so a >= 1-step residual (degenerate input) is refused rather than emitted. */
     const int64_t target = distance * CURVE_Q_ONE;   /* |distance| <= 2^25, safe */
     const int64_t err = disp - target;
     if (err >= CURVE_Q_ONE || err <= -CURVE_Q_ONE) {
@@ -375,63 +375,6 @@ bool curve_plan_velocity_transition(int64_t v0_d1, int64_t v1_d1, int64_t d2_mag
     traj->n_total = n_total;
     traj->destination = disp / CURVE_Q_ONE;   /* travelled distance (diagnostic) */
     traj->v_peak_d1 = v1_d1;
-    return true;
-}
-
-/* Raw integral at tick `t` (the timing shape, independent of destination). */
-bool curve_trajectory_integral(const curve_trajectory_t *traj, int64_t t, int64_t *out) {
-    if (out == NULL) {
-        return false;
-    }
-    int64_t p = 0;
-    for (uint8_t i = 0; i < traj->count && t > 0; i++) {
-        const int64_t n = traj->seg[i].n;
-        int64_t d1 = traj->seg[i].d1_start;
-        if (t <= n) {
-            if (!curve_advance_n(&p, &d1, traj->seg[i].d2, t)) {
-                return false;
-            }
-            t = 0;
-        } else {
-            if (!curve_advance_n(&p, &d1, traj->seg[i].d2, n)) {
-                return false;
-            }
-            t -= n;
-        }
-    }
-    *out = p;   /* t >= n_total: final integral `disp`, no extrapolation */
-    return true;
-}
-
-/* Effective desired position at tick `t`, clamped and then snapped to the
- * destination once the trajectory expires. */
-bool curve_trajectory_desired(const curve_trajectory_t *traj, int64_t t, int64_t *out) {
-    if (out == NULL) {
-        return false;
-    }
-    /* Once the trajectory expires, the desired position is exactly the
-     * destination — a short integral is snapped so the last owed pulse is still
-     * emitted. */
-    if (t >= traj->n_total) {
-        /* destination is bounded by CURVE_MAX_DISTANCE (< 2^27), so this never
-         * fails; propagate the failure anyway for a defensive caller. */
-        return curve_q_from_int64(traj->destination, out);
-    }
-    int64_t p;
-    if (!curve_trajectory_integral(traj, t, &p)) {
-        return false;
-    }
-    int64_t dest_q;
-    if (!curve_q_from_int64(traj->destination, &dest_q)) {
-        return false;
-    }
-    /* Clamp so the desired position never exceeds the destination in the
-     * direction of motion (an overshooting integral is held at the destination). */
-    if (traj->destination >= 0) {
-        *out = (p > dest_q) ? dest_q : p;
-    } else {
-        *out = (p < dest_q) ? dest_q : p;
-    }
     return true;
 }
 

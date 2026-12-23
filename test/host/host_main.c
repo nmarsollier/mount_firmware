@@ -84,7 +84,6 @@ void host_reset(void) {
     motors_state.dec_speed = 0.0f;
     motors_state.ra_steps = 0;
     motors_state.dec_steps = 0;
-    motors_state.guide_truncated = false;
     motors_state.position_uncertain = false;
     motors_state.limits.ra_min  = HOST_RA_MIN;
     motors_state.limits.ra_max  = HOST_RA_MAX;
@@ -289,7 +288,6 @@ const ProfileSnapshot *host_profile_snapshot(void) {
 /* State accessors. */
 int host_status(void) { return (int) motors_current_state().status; }
 int host_guiding(void) { return motors_current_state().guiding ? 1 : 0; }
-int host_guide_truncated(void) { return motors_current_state().guide_truncated ? 1 : 0; }
 int host_position_uncertain(void) { return motors_current_state().position_uncertain ? 1 : 0; }
 
 /* Continuous-session component observability (E482): the v3 snapshot's tracking-maintained
@@ -371,12 +369,10 @@ int host_gen_fault(void) { return gen_hw_fault() ? 1 : 0; }
 void host_advance_us(int64_t us) {
     host_time_advance_us((uint64_t) us);
 }
-float host_ra_speed(void) { return motors_current_state().ra_speed; }
-float host_dec_speed(void) { return motors_current_state().dec_speed; }
 
 /* ── Unified continuous-motion test surface (E450/E451/D22/D23) ──────────── */
 
-/* Begin a maintained continuous session (fixed Fine/Dynamic selection), using the
+/* Begin a maintained continuous session (fixed Fine/High selection), using the
  * production session admission (resolution, chopper, state). */
 int host_continuous_begin(void) {
     if (!motors_control_lock()) {
@@ -554,7 +550,7 @@ int64_t host_time_now_us(void) {
 
 /* Admit the complete SlewAndTrack operation (absolute mechanical destination + explicit
  * maintained tracking parameters), with an originating operation id.  The fixed
- * Fine/Dynamic configuration selection is profile-owned. */
+ * Fine/High configuration selection is profile-owned. */
 int host_slew_and_track(float ra_deg, float dec_deg,
                         float track_ra, float track_dec,
                         unsigned int operation_id) {
@@ -668,7 +664,7 @@ int host_set_home(void) {
 }
 
 /* Establish/update a maintained tracking session through the production entry point
- * (unified TRACKING).  The fixed Fine/Dynamic configuration selection is profile-owned. */
+ * (unified TRACKING).  The fixed Fine/High configuration selection is profile-owned. */
 int host_tracking_start(float ra_dps, float dec_dps, unsigned int operation_id) {
     return (int) motors_tracking_start(ra_dps, dec_dps, (uint32_t) operation_id);
 }
